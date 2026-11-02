@@ -427,8 +427,6 @@ export default function Prototype() {
       case "about": return <div className="qt-page-body">
         <div className="qt-device-summary qt-assistant-summary"><IconBox icon={DesktopIcon} /><h1>QuietTV 助手</h1><p>连接、安装与维护，一部手机完成。</p></div>
         <div className="qt-info-table"><Row title="当前版本" value={assistantVersion} /><Row title="发布渠道" value="GitHub Releases" /><Row title="运行平台" value="Android 手机" /></div>
-        <div className="qt-group"><Row icon={ReloadIcon} title="检查助手更新" onClick={() => go("updates")} /><Row icon={FileTextIcon} title="使用帮助与反馈" onClick={() => go("help")} /></div>
-        <Notice>设备资料与恢复记录由你管理。反馈内容可先预览，选择后再分享。</Notice>
       </div>;
       case "updates": return <div className="qt-page-body">
         <div className="qt-heading"><h1>版本更新</h1><p>更新这部手机上的 QuietTV 助手。</p></div>
