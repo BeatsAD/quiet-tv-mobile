@@ -13,7 +13,9 @@
 - [原生开发实施状态](docs/IMPLEMENTATION_STATUS.zh-CN.md)
 - [原型还原与后续开发进度](docs/DEVELOPMENT_PROGRESS.zh-CN.md)
 
-已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。浏览器原型以Sony既有记录和场景数据展示体验；`android/`已开始原生基础实现，使用真实连接与本机状态，不把原型计时或样例数据迁入生产逻辑。当前实现及构建/手机/电视验证范围分别见[实施状态](docs/IMPLEMENTATION_STATUS.zh-CN.md)，完整产品仍按开发方案分阶段完成。
+已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。浏览器原型以Sony既有记录和场景数据展示体验；`android/`已按M0～M7接入手机端分阶段实现，使用真实连接与本机状态，不把原型计时或样例数据迁入生产逻辑。当前实现及构建/手机/电视验证范围分别见[实施状态](docs/IMPLEMENTATION_STATUS.zh-CN.md)，完整产品仍按开发方案分阶段完成。
+
+当前开发包为`0.1.0`构建14，已安装到授权手机；手机22项、JVM25项、本机Go2项通过。保留深色外观开关和个性化图标，其余按原型还原；电视配套、完整逐状态视觉/设备及异地验收仍有待办，当前暂停电视验证。没有远程发布或付费模型调用。详见[开发进度](docs/DEVELOPMENT_PROGRESS.zh-CN.md)。
 
 ## 独立边界
 

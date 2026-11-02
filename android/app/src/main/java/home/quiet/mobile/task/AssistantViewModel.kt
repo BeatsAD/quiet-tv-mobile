@@ -13,6 +13,7 @@ import home.quiet.mobile.apps.*
 import home.quiet.mobile.rules.AppAction
 import home.quiet.mobile.personal.*
 import home.quiet.mobile.remote.*
+import home.quiet.mobile.ai.*
 import org.json.JSONObject
 import java.io.IOException
 import java.io.File
@@ -66,6 +67,7 @@ data class AssistantState(
     val remoteBinding: RemoteBinding? = null,
     val remoteConnected: Boolean = false,
     val remoteCheckedAt: Long = 0,
+    val ai: AiState = AiState(),
 )
 data class Capture(val path: String, val deviceKey: String, val createdAt: Long)
 data class TransferProgress(val bytes: Long, val total: Long) { val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f }
@@ -93,6 +95,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var pendingPersonal: PersonalSettings? = null
     @Volatile private var settingsClient: SettingsClient? = null
     @Volatile private var remoteClient: RemoteBindingClient? = null
+    @Volatile private var aiClient: AiClient? = null
+    private var aiJob: Job? = null
     private var personalBaseline: PersonalSettings? = null
     private val personalFields = linkedMapOf<String, Long>()
     private var personalSequence = 0L
@@ -130,6 +134,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             mutable.update { it.copy(appChanges = changes) }
             val remote = withContext(Dispatchers.IO) { dao.items("REMOTE_BINDING").firstOrNull()?.json?.let { runCatching { RemoteBinding.parse(it) }.getOrNull() } }
             mutable.update { it.copy(remoteBinding = remote) }
+            val ai = withContext(Dispatchers.IO) { val config = dao.item("ai-config")?.json?.let { runCatching { AiConfig.parse(it) }.getOrNull() }; val key = config?.let { runCatching { SecretStore(app).read(it.credentialName) }.getOrNull() }; val has = key!=null; key?.fill(0); AiState(config=config,hasKey=has) }
+            mutable.update { it.copy(ai=ai) }
             finishMobileUpdate(false)
         }
     }
@@ -399,6 +405,54 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
     fun stopSearch() { searchJob?.cancel(); discovery.close(); mutable.update { it.copy(searching = false) } }
+
+    fun saveAi(endpoint:String,model:String,key:String) {
+        if(mutable.value.ai.busy || mutable.value.ai.saving) return
+        mutable.update { it.copy(ai=it.ai.copy(saving=true)) }
+        viewModelScope.launch {
+            try {
+                val config=AiConfig(endpoint.trim(),model.trim())
+                withContext(Dispatchers.IO) {
+                    if(key.isNotEmpty()) { require(key.length in 8..4096 && key.all {it.code in 33..126}) { "请填写有效 API Key" }; val bytes=key.toByteArray();try{SecretStore(app).put(config.credentialName,bytes)}finally{bytes.fill(0)} }
+                    else { require(config.endpoint==mutable.value.ai.config?.endpoint && mutable.value.ai.hasKey) { "请为此服务地址填写 API Key" } }
+                    saveDocument("ai-config","AI_CONFIG",config.json())
+                }
+                mutable.update { it.copy(ai=it.ai.copy(config=config,hasKey=true,saved=true,saving=false,message="模型配置已在本机保存  尚未发起模型请求")) }
+            } catch(e:Exception) { if(e is CancellationException)throw e;mutable.update { it.copy(ai=it.ai.copy(saved=false,saving=false,message="配置未能保存，请核对 HTTPS 地址、模型名称与访问凭据")) } }
+        }
+    }
+    fun clearAiKey() {
+        val config=mutable.value.ai.config ?: return
+        if(mutable.value.ai.saving) return
+        stopAi()
+        mutable.update { it.copy(ai=it.ai.copy(hasKey=false,message="正在移除此手机的模型凭据")) }
+        viewModelScope.launch { try { withContext(Dispatchers.IO){SecretStore(app).revoke(config.credentialName)};mutable.update{it.copy(ai=it.ai.copy(hasKey=false,saved=false,message="此手机的模型凭据已移除"))} }catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(ai=it.ai.copy(message="凭据移除未完成，请重试"))}} }
+    }
+    fun aiContext(includeApp:Boolean):String {
+        val s=mutable.value
+        return buildString {
+            s.device?.let { appendLine("设备：${it.manufacturer.take(80)} ${it.model.take(80)}  Android ${it.release.take(40)}  API ${it.api}  当前用户 ${it.user}") } ?: appendLine("当前未连接电视，没有现场设备读取结果。")
+            appendLine("安装状态：${if(!s.installRead) "未读取" else s.setup?.let { "QuietTV ${it.versionCode}  已读取，配置${if(it.configured) "已保存" else "尚未完成"}  使用观察${it.checks.count { c->c.value=="PASS" }}/4" } ?: "当前用户未安装"}")
+            appendLine("默认桌面配置资格：${if(s.homeSupported) "现场接口已核对，实际使用需另验" else "尚未核对或不支持"}")
+            if(includeApp) s.appDetails?.let { appendLine("用户选择的应用：${it.state.packageName}  版本 ${it.state.versionCode}  当前用户已安装 ${it.state.installed}  启用状态 ${it.state.enabled}") }
+            appendLine("系统组件资格来自本机精确规则，模型不能新增规则或改变资格。没有截图、IP、设备序列号、密钥、完整应用列表或文件内容。")
+        }.take(8000)
+    }
+    fun askAi(question:String,context:String,expectedKey:String?) {
+        val current=mutable.value.ai;val config=current.config ?: return
+        if(current.busy || current.saving || !current.hasKey || mutable.value.device?.key!=expectedKey) { mutable.update{it.copy(ai=it.ai.copy(message="目标或模型状态已变化，请重新预览请求"))};return }
+        if(question.isBlank() || question.length>2000 || context.length>8000)return
+        val client=AiClient(config,SecretStore(app));aiClient=client
+        mutable.update{it.copy(ai=it.ai.copy(busy=true,question=question,answer="",message="正在请求 ${config.destination}",usage="",targetKey=expectedKey,sourceContext=context))}
+        aiJob=viewModelScope.launch {
+            try {
+                val result=withContext(Dispatchers.IO){ client.ask(question,context,coroutineContext::ensureActive) { text->mutable.update { old->if(aiClient===client) old.copy(ai=old.ai.copy(answer=text)) else old } } }
+                mutable.update{it.copy(ai=it.ai.copy(busy=false,answer=result.text,message=result.outcome,usage=result.usage))}
+            } catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(ai=it.ai.copy(busy=false,message="模型请求未完成，已收到内容保留。请核对网络、服务协议、访问凭据或额度。"))}}
+            finally {client.close();if(aiClient===client)aiClient=null}
+        }
+    }
+    fun stopAi() { aiClient?.close();aiClient=null;aiJob?.cancel();aiJob=null;mutable.update{it.copy(ai=it.ai.copy(busy=false,message=if(it.ai.busy) "已停止本次模型请求  已收到内容保留" else it.ai.message))} }
 
     fun bindRemote(raw: String) {
         if(raw.toByteArray().size !in 1..8192) return
@@ -1082,7 +1136,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }
-    override fun onCleared() { personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
+    override fun onCleared() { aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
     private fun errorMessage(failure: Exception): String = when (failure) {
         is SocketTimeoutException -> "连接或授权超时，请核对电视地址、调试端口和授权提示"
         is SecurityException -> "局域网访问被系统拒绝，请在手机设置中检查权限"

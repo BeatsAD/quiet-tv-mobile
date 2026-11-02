@@ -3,6 +3,11 @@ package home.quiet.mobile.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,11 +43,11 @@ import kotlinx.coroutines.withContext
     when(route) {
         "remote" -> {
             QtHeading("Tailscale 组网", "手机与电视内置连接，在外也能管理家里的电视。")
-            Row(Modifier.fillMaxWidth().padding(vertical=18.dp),verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(home.quiet.mobile.R.drawable.qt_tailscale),null,Modifier.size(48.dp)); Spacer(Modifier.width(14.dp)); Column { Text("两端内置，无需另装",color=LocalPrototypeColors.current.ink,fontSize=17.sp); Text("在助手与电视 QuietTV 中开启，扫码完成绑定。",color=LocalPrototypeColors.current.muted,fontSize=13.sp) } }
+            QtGroup { Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=17.dp),verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(home.quiet.mobile.R.drawable.qt_tailscale),null,Modifier.size(34.dp),colorFilter=ColorFilter.tint(LocalPrototypeColors.current.ink)); Spacer(Modifier.width(14.dp)); Column(Modifier.weight(1f)) { Text("两端内置，无需另装",color=LocalPrototypeColors.current.ink,fontSize=16.sp,fontWeight=FontWeight(550)); Text("在助手与电视 QuietTV 中开启，扫码完成绑定。",color=LocalPrototypeColors.current.muted,fontSize=13.sp,modifier=Modifier.padding(top=4.dp)) } } }
             QtSection("设置远程访问")
             QtGroup {
                 QtRow("开启远程访问","登录你的 Tailscale 私有网络",value=node.label,icon=Glyph.Lock,onClick={go("remote-login")})
-                QtRow("扫码绑定电视","在电视 QuietTV 中打开远程访问",value=if(binding!=null) "已绑定" else "待绑定",icon=Glyph.Image,onClick={go("remote-bind")})
+                QtRow("扫码绑定电视","在电视 QuietTV 中打开远程访问",value=if(binding!=null) "已绑定" else "待绑定",icon=Glyph.Camera,onClick={go("remote-bind")})
                 QtRow("完成管理授权","在电视上允许此手机进行 ADB 调试",value=if(state.remoteConnected) "远程已连接" else "待连接核对",icon=Glyph.Tv,enabled=node.running && binding!=null && !state.busy,onClick={model.connectRemote();go("remote-status")})
                 QtRow("检查远程连接","切换移动网络后核对连接",value=if(state.remoteCheckedAt>0) "已检查" else "待检查",icon=Glyph.Success,last=true,onClick={go("remote-check")})
             }
@@ -50,6 +55,7 @@ import kotlinx.coroutines.withContext
             QtNotice("首次设置请在电视旁完成。电视需要先安装支持远程访问的 QuietTV。")
         }
         "remote-login" -> {
+            Box(Modifier.padding(top=10.dp,bottom=25.dp).size(72.dp).clip(RoundedCornerShape(20.dp)).background(LocalPrototypeColors.current.surface),contentAlignment=Alignment.Center) {QtIcon(Glyph.Lock,size=38.dp)}
             QtHeading("登录私有网络","使用你的 Tailscale 账号，为手机助手开启加密连接。")
             QtGroup { QtRow("登录对象",value="QuietTV 手机助手"); QtRow("授权方式",value="浏览器登录"); QtRow("连接范围",value="本助手的远程管理",last=true) }
             QtNotice("开启后与 Tailscale 控制服务交换账号授权、节点公钥与连接元信息。登录地址由内置节点实际返回，电视入网和 ADB 授权分别确认。")
@@ -59,7 +65,10 @@ import kotlinx.coroutines.withContext
         }
         "remote-bind" -> {
             QtHeading("扫码绑定电视","在电视 QuietTV 中打开“设置 → 远程访问”，显示二维码。")
-            QtEmpty("将电视二维码放入框内","仅识别 QuietTV 的远程绑定信息",Glyph.Image)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LocalPrototypeColors.current.surface).padding(start=16.dp,end=16.dp,top=24.dp,bottom=18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max=230.dp).fillMaxWidth().aspectRatio(1f).border(2.dp,LocalPrototypeColors.current.accent,RoundedCornerShape(22.dp)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(18.dp,Alignment.CenterVertically)) {QtIcon(Glyph.Camera,size=48.dp);Text("将电视二维码放入框内",color=LocalPrototypeColors.current.accent,fontSize=14.sp)}
+                Text("仅识别 QuietTV 的远程绑定信息",color=LocalPrototypeColors.current.muted,fontSize=12.sp,modifier=Modifier.padding(top=16.dp))
+            }
             QrCapture(state.device!=null && !state.remoteConnected && !state.busy,model::bindRemote)
             if(binding!=null) { QtGroup { QtRow("绑定目标",value=binding.service.peer.packageName); QtRow("当前用户",value=binding.service.peer.androidUser.toString()); QtRow("助手绑定",value="已批准",last=true) }; QtButton("查看远程状态") { go("remote-status") } }
             QtNotice(if(state.device==null || state.remoteConnected) "首次绑定请先通过局域网连接并核对电视。" else "二维码需要电视配套接口。电视明确批准后才保存绑定，入网不代替 ADB 授权。")

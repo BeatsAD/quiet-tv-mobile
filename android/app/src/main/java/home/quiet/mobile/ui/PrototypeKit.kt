@@ -55,7 +55,7 @@ enum class Glyph(val drawable: Int) {
     Upload(R.drawable.qt_upload), Package(R.drawable.qt_box), Stop(R.drawable.qt_stop), File(R.drawable.qt_file),
     Video(R.drawable.qt_video), Share(R.drawable.qt_share1), Close(R.drawable.qt_cross2), Up(R.drawable.qt_arrow_up),
     Down(R.drawable.qt_arrow_down), Left(R.drawable.qt_arrow_left), Right(R.drawable.qt_arrow_right), Menu(R.drawable.qt_hamburger_menu), Sun(R.drawable.qt_sun),
-    Backpack(R.drawable.qt_backpack),
+    Backpack(R.drawable.qt_backpack), Camera(R.drawable.qt_camera),
 }
 data class PrototypeColors(val background: Color, val surface: Color, val soft: Color, val ink: Color, val muted: Color,
     val line: Color, val accent: Color, val good: Color, val warning: Color, val danger: Color)

@@ -52,6 +52,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     val history = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf<String>() }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var floatingAi by rememberSaveable { mutableStateOf(false) }
     var host by rememberSaveable { mutableStateOf("") }
     var port by rememberSaveable { mutableStateOf("5555") }
     var auto by rememberSaveable { mutableStateOf(true) }
@@ -124,6 +125,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     }
     AssistantTheme(state.preferences.dark, route == "home") {
         val c = LocalPrototypeColors.current
+        Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = c.background, contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = { QtBottomBar(selected, true) { go(it) } }) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
@@ -196,14 +198,21 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "updates" -> UpdateScreen(state, model)
                         "help" -> HelpScreen(state, { value -> report = value; sheet = "feedback" })
                         "remote", "remote-login", "remote-bind", "remote-tv-auth", "remote-status", "remote-check" -> RemoteScreens(route, state, model, ::go)
-                        "ai" -> { QtHeading("AI 助手", "解释安装方案与管理问题"); QtRow("模型设置", "配置自己的模型服务", icon = Glyph.Settings, last = true, onClick = { go("ai-settings") }); QtNotice("基础连接与管理无需模型账号。模型服务正在接入。") }
-                        "ai-settings" -> { QtHeading("模型设置", "模型账号与密钥只在这台手机保存。") }
+                        "ai", "ai-settings" -> AiScreens(route,state,model,::go) { floatingAi=true;go("home") }
                         "remote-control" -> RemoteControlScreen(state, model)
                         "screenshot" -> ScreenshotScreen(state, model)
                     }
                     state.error?.let { Text(it, color = c.danger, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
                 }
             }
+        }
+        if(floatingAi && route != "ai" && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)==0) {
+            Row(Modifier.align(Alignment.BottomEnd).padding(end=18.dp,bottom=WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()+88.dp)
+                .widthIn(min=68.dp).height(48.dp).clip(RoundedCornerShape(24.dp)).background(c.surface).border(1.dp,c.line,RoundedCornerShape(24.dp))
+                .clickable(enabled=!state.busy,role=Role.Button){go("ai")}.semantics{contentDescription="展开 AI 小浮窗"}.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                QtIcon(Glyph.Ai,size=19.dp);Text("AI",color=c.accent,fontSize=13.sp)
+            }
+        }
         }
         InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null })
         if (sheet == "devices") QtSheet("你的电视", "连接后重新核对设备身份与当前安卓用户。", { sheet = null }) {

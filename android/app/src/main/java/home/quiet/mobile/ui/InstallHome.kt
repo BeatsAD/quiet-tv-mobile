@@ -44,7 +44,7 @@ import home.quiet.mobile.task.*
         QtIcon(Glyph.Chevron, color = c.muted, size = 18.dp)
     }
     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        QtIcon(Glyph.Link, color = c.muted, size = 13.dp); Text(if (connected) "局域网已连接" else "局域网连接", color = c.muted, fontSize = 12.sp)
+        QtIcon(Glyph.Link, color = c.muted, size = 13.dp); Text(if(state.remoteConnected) "远程已连接" else if (connected) "局域网已连接" else "局域网连接", color = c.muted, fontSize = 12.sp)
         state.device?.let { Text("Android ${it.release}", color = c.muted, fontSize = 12.sp) }
         if (state.installRead && connected) Text(if (installed) "QuietTV 已安装" else "QuietTV 未安装", color = c.muted, fontSize = 12.sp)
     }
