@@ -5,7 +5,7 @@ import {
   CameraIcon, ChevronLeftIcon, ChevronRightIcon, Cross2Icon, DesktopIcon, DownloadIcon,
   ExclamationTriangleIcon, FileIcon, FileTextIcon, GearIcon, GridIcon,
   HamburgerMenuIcon, HomeIcon, ImageIcon, InfoCircledIcon, Link2Icon,
-  LockClosedIcon, MixerHorizontalIcon,
+  LockClosedIcon, MagicWandIcon, MixerHorizontalIcon,
   PlayIcon, PlusIcon, ReloadIcon, ResetIcon,
   RocketIcon, Share1Icon, StarIcon, StopIcon, SunIcon, TrashIcon,
   UploadIcon, VideoIcon,
@@ -13,13 +13,37 @@ import {
 import { BottomSheet, Carousel, KeyboardInput, KeyboardTextarea, MobileScroll, useKeyboard, useKeyboardInsets } from "./mobile";
 
 type Theme = "dark" | "light";
-type Tab = "home" | "apps" | "files" | "tools";
-type Page = Tab | "connect" | "authorize" | "device" | "app-detail" | "file-detail" | "recovery" | "restore" | "restored" | "remote" | "remote-login" | "remote-bind" | "remote-tv-auth" | "remote-status" | "remote-check" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
+type Tab = "home" | "personal" | "apps" | "files" | "tools";
+type Page = Tab | "personal-wallpaper" | "personal-saver" | "personal-display" | "personal-greeting" | "connect" | "authorize" | "device" | "app-detail" | "file-detail" | "recovery" | "restore" | "restored" | "remote" | "remote-login" | "remote-bind" | "remote-tv-auth" | "remote-status" | "remote-check" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
 type AppState = "installed" | "disabled" | "removed";
 type AppItem = { id: string; name: string; pkg: string; source: "用户应用" | "预装应用"; state: AppState; size: string; protected?: boolean; unknown?: boolean; exported?: boolean; icon: typeof BoxIcon; color: string };
 type TvFile = { id: string; name: string; kind: "image" | "apk" | "text"; size: string };
 type RecordItem = { id: number; name: string; detail: string; kind: "app" | "desktop" | "info"; target?: string; restored?: boolean };
 type Confirm = { title: string; detail: string; label: string; danger?: boolean; action: () => void };
+type PersonalMedia = { id: string; name: string; kind: "theme" | "daily" | "image" | "video"; image?: string; video?: string };
+type PersonalSettings = {
+  wallpaper: string; staticWallpaper: string; staticRotation: number; rotation: number; sound: boolean;
+  saverMedia: string; saverWait: number; saverTime: boolean; saverWeather: boolean;
+  layout: "classic" | "gallery"; greeting: boolean; greetingText: string; avatar: boolean; avatarImage: string;
+  time: boolean; date: boolean; weather: boolean; homeApps: boolean; dock: boolean; appTitles: boolean;
+  secondNames: boolean; input: boolean; network: boolean; settings: boolean; keySounds: boolean;
+  homeBlur: number; homeBrightness: number; homeFade: number; secondBlur: number; secondBrightness: number; secondFade: number;
+};
+// UI fixtures mapped to TV main 8178b7b. No settings are sent to a device.
+const initialPersonal: PersonalSettings = {
+  wallpaper: "coast", staticWallpaper: "coast", staticRotation: 0, rotation: 0, sound: false,
+  saverMedia: "coast", saverWait: 5, saverTime: true, saverWeather: true,
+  layout: "classic", greeting: true, greetingText: "欢迎回家", avatar: false, avatarImage: "",
+  time: true, date: true, weather: true, homeApps: true, dock: true, appTitles: true,
+  secondNames: true, input: true, network: true, settings: true, keySounds: false,
+  homeBlur: 0, homeBrightness: 100, homeFade: 600, secondBlur: 35, secondBrightness: 80, secondFade: 600,
+};
+const initialPersonalMedia: PersonalMedia[] = [
+  { id: "default", name: "默认颜色主题", kind: "theme" },
+  { id: "daily", name: "每日壁纸", kind: "daily", image: "/assets/personalization/mountains.jpg" },
+  { id: "coast", name: "大苏尔海岸", kind: "image", image: "/assets/personalization/coast.jpg" },
+  { id: "mountains", name: "大苏尔群山", kind: "image", image: "/assets/personalization/mountains.jpg" },
+];
 
 const initialApps: AppItem[] = [
   { id: "player", name: "云视听小电视", pkg: "com.xiaodianshi.tv.yst", source: "用户应用", state: "installed", size: "68.4 MB", icon: VideoIcon, color: "violet" },
@@ -49,6 +73,7 @@ const installLogs = [
 const assistantVersion = "0.1.0";
 const assistantUpdate = { version: "0.1.1", size: "18.6 MB" };
 const pageTitles: Partial<Record<Page, string>> = {
+  "personal-wallpaper": "壁纸", "personal-saver": "屏保", "personal-display": "桌面显示", "personal-greeting": "首页问候语",
   "remote-login": "登录私有网络", "remote-tv-auth": "电视入网授权", "remote-check": "远程连接检查",
   about: "关于", updates: "版本更新",
   adb: "ADB 工具", "adb-guide": "电视端调试设置", "adb-close": "关闭网络 ADB",
@@ -134,19 +159,49 @@ export default function Prototype() {
   const [helpTopic, setHelpTopic] = useState<string | null>(null);
   const [feedback, setFeedback] = useState("");
   const [includeDevice, setIncludeDevice] = useState(false);
+  const [personal, setPersonal] = useState<PersonalSettings>(initialPersonal);
+  const [personalConfirmed, setPersonalConfirmed] = useState<PersonalSettings>(initialPersonal);
+  const [personalMedia, setPersonalMedia] = useState(initialPersonalMedia);
+  const [personalCandidate, setPersonalCandidate] = useState("coast");
+  const [personalCategory, setPersonalCategory] = useState<"image" | "video">("image");
+  const [personalSecond, setPersonalSecond] = useState(false);
+  const [personalLive, setPersonalLive] = useState(true);
+  const [personalRequest, setPersonalRequest] = useState<{ settings: PersonalSettings; label: string } | null>(null);
+  const [personalSync, setPersonalSync] = useState<"preview" | "sending" | "synced" | "interrupted">("preview");
+  const [personalFadeKey, setPersonalFadeKey] = useState(0);
+  const [greetingDraft, setGreetingDraft] = useState(initialPersonal);
+  const personalFile = useRef<HTMLInputElement>(null);
+  const avatarFile = useRef<HTMLInputElement>(null);
+  const personalObjectUrls = useRef<string[]>([]);
   const recordId = useRef(1);
   const busy = homeInstalling;
   const setupComplete = installed && configured && desktop && checks.every(value => value === "已通过");
-  const isRoot = ["home", "apps", "files", "tools"].includes(page);
+  const isRoot = ["home", "personal", "apps", "files", "tools"].includes(page);
   const currentApp = apps.find(item => item.id === selectedApp)!;
   const currentFile = files.find(item => item.id === selectedFile);
   const networkLabel = connected ? connection === "lan" ? "局域网已连接" : "远程已连接" : "未连接  上次读取";
   const remoteReady = remoteSignedIn && remoteEnabled && remoteBound;
   const remoteConnected = remoteReady && connected && connection === "remote";
   const remoteLabel = remoteBound ? remoteEnabled ? "已开启" : "已暂停" : remoteSignedIn ? "待绑定" : "未开启";
+  const personalReady = connected && installed && !busy;
+  const personalDirty = JSON.stringify(personal) !== JSON.stringify(personalConfirmed);
   const feedbackReport = `QuietTV 助手反馈\n助手版本：${assistantVersion}\n\n问题描述：\n${feedback.trim()}${includeDevice ? "\n\n电视信息（上次读取）：\nSony KD-65X9000H\nBRAVIA VH1  Android 12 / API 31" : ""}`;
 
   useEffect(() => { localStorage.setItem("quiettv-prototype-theme", theme); }, [theme]);
+  useEffect(() => () => { personalObjectUrls.current.forEach(url => URL.revokeObjectURL(url)); }, []);
+  useEffect(() => {
+    if (!personalReady) {
+      if (personalRequest) setPersonalRequest(null);
+      if (personalSync === "sending" || personalSync === "synced") setPersonalSync("interrupted");
+      return;
+    }
+    if (!personalRequest) return;
+    const timer = window.setTimeout(() => {
+      setPersonalConfirmed(personalRequest.settings); setPersonalRequest(null); setPersonalSync("synced");
+      addRecord("调整电视个性化", personalRequest.label + "  设置已读回", "info");
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, [personalRequest, personalReady, personalSync]);
   useEffect(() => {
     if (!remoteConnected) { setRemoteCheck("idle"); return; }
     if (remoteCheck !== "checking") return;
@@ -218,6 +273,47 @@ export default function Prototype() {
     action();
   }
   function ask(value: Confirm) { keyboard.hide(); setConfirm(value); }
+  function changePersonal(patch: Partial<PersonalSettings>, label: string) {
+    const next = { ...personal, ...patch }; setPersonal(next);
+    if (personalReady && personalLive) { setPersonalRequest({ settings: { ...(personalRequest?.settings ?? personalConfirmed), ...patch }, label }); setPersonalSync("sending"); }
+    else { setPersonalRequest(null); setPersonalSync("preview"); }
+  }
+  function applyPersonal() {
+    if (!personalReady) { setToast("连接并核对 QuietTV 后，再应用当前预览"); return; }
+    setPersonalRequest({ settings: personal, label: "应用当前个性化预览" }); setPersonalSync("sending");
+  }
+  function openPersonal(next: "personal-wallpaper" | "personal-saver" | "personal-display" | "personal-greeting") {
+    setPersonalCandidate(next === "personal-saver" ? personal.saverMedia : personal.wallpaper);
+    const media = personalMedia.find(item => item.id === (next === "personal-saver" ? personal.saverMedia : personal.wallpaper));
+    setPersonalCategory(media?.kind === "video" ? "video" : "image"); setGreetingDraft(personal); go(next);
+  }
+  function importPersonalMedia(file: File | undefined) {
+    if (!file) return;
+    const video = file.type.startsWith("video/");
+    if (!video && !file.type.startsWith("image/")) { setToast("请选择图片或视频文件"); return; }
+    const url = URL.createObjectURL(file); personalObjectUrls.current.push(url);
+    const item: PersonalMedia = { id: `phone-${Date.now()}`, name: file.name, kind: video ? "video" : "image", ...(video ? { video: url } : { image: url }) };
+    setPersonalMedia(previous => [...previous, item]); setPersonalCandidate(item.id); setPersonalCategory(video ? "video" : "image");
+    setToast("文件已载入预览，应用前会核对电视支持的格式");
+  }
+  function selectPersonalMedia(item: PersonalMedia, saver = false) {
+    if (saver) { changePersonal({ saverMedia: item.id }, "设置屏保素材"); return; }
+    const wasVideo = personalMedia.find(media => media.id === personal.wallpaper)?.kind === "video";
+    changePersonal(item.kind === "video" ? { wallpaper: item.id, rotation: 0, ...(!wasVideo ? { staticWallpaper: personal.wallpaper, staticRotation: personal.rotation } : {}) } : { wallpaper: item.id, staticWallpaper: item.id, staticRotation: 0, rotation: 0 }, "应用壁纸");
+  }
+  function removePersonalMedia(item: PersonalMedia) {
+    const remaining = personalMedia.filter(media => media.id !== item.id);
+    const images = remaining.filter(media => media.kind === "image"), videos = remaining.filter(media => media.kind === "video");
+    const patch: Partial<PersonalSettings> = {};
+    const active = personalMedia.find(media => media.id === personal.wallpaper);
+    if (personal.wallpaper === item.id) {
+      patch.wallpaper = item.kind === "video" ? personal.staticWallpaper : personal.rotation && images.length ? images[0].id : "default";
+      patch.rotation = item.kind === "video" ? images.length >= 2 ? personal.staticRotation : 0 : images.length >= 2 ? personal.rotation : 0;
+    } else if ((active?.kind === "video" ? videos : images).length < 2) patch.rotation = 0;
+    if (personal.staticWallpaper === item.id) { patch.staticWallpaper = "default"; patch.staticRotation = 0; }
+    if (personal.saverMedia === item.id) patch.saverMedia = "default";
+    setPersonalMedia(remaining); changePersonal(patch, "移除单项壁纸"); setPersonalCandidate("default");
+  }
   function startRemoteConnection() {
     if (!remoteReady) { go(remoteBound ? "remote-status" : "remote"); return; }
     setConnectViaRemote(true); setPairingRequired(false); setRemoteCheck("idle"); go("authorize");
@@ -329,6 +425,63 @@ export default function Prototype() {
     setSheet("home-verify");
   }
 
+  function personalPreview() {
+    const saver = page === "personal-saver", greeting = page === "personal-greeting";
+    const options = greeting ? greetingDraft : personal;
+    const id = page === "personal-wallpaper" || saver ? personalCandidate : personal.wallpaper;
+    const media = personalMedia.find(item => item.id === id) ?? initialPersonalMedia[0];
+    const second = page === "personal-display" && personalSecond;
+    const blur = saver ? 0 : second ? personal.secondBlur : personal.homeBlur;
+    const brightness = saver ? 100 : second ? personal.secondBrightness : personal.homeBrightness;
+    const fade = saver ? 600 : second ? personal.secondFade : personal.homeFade;
+    const time = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    return <section className="qt-personal-preview" aria-label="电视桌面预览">
+      <div className="qt-personal-preview-label"><span>{saver ? "屏保预览" : second ? "第二屏预览" : "首页预览"}</span><span role="status" aria-live="polite">{!personalReady ? "仅预览" : personalSync === "sending" ? "正在同步" : personalSync === "synced" ? personalDirty ? "部分预览未应用" : "设置已读回" : personalSync === "interrupted" ? "待重新核对" : personalLive ? "调整后同步" : "待手动应用"}</span></div>
+      <div className={`qt-personal-tv ${options.layout} ${saver ? "saver" : ""}`} key={`${personalFadeKey}-${saver}-${second}`} style={{ animationDuration: `${fade}ms` }}>
+        <div className="qt-personal-backdrop" style={{ filter: `blur(${blur / 8}px) brightness(${brightness / 100})` }}>{media.video ? <video src={media.video} autoPlay loop muted={!personal.sound || saver} playsInline aria-label={media.name} /> : media.image ? <img src={media.image} alt="" /> : null}</div>
+        <div className="qt-personal-shade" />
+        {saver ? <div className="qt-saver-info">{personal.saverTime && <strong>{time}</strong>}{personal.saverWeather && <span>晴  23°</span>}</div> : second ? <div className="qt-personal-app-grid">{initialApps.slice(0, 8).map(item => <span key={item.id}><IconBox icon={item.icon} color={item.color} />{options.secondNames && <small>{item.name}</small>}</span>)}</div> : <>
+          <div className="qt-personal-home-info">{options.greeting && <div className="qt-personal-greeting">{options.avatar && options.avatarImage && <img src={options.avatarImage} alt="首页头像" />}<span>{options.greetingText}</span></div>}{options.time && <strong>{time}</strong>}{options.date && <small>11月2日  星期一</small>}{options.weather && <small>晴  23°</small>}</div>
+          <div className="qt-personal-shortcuts">{options.input && <DesktopIcon />}{options.network && <Link2Icon />}{options.settings && <GearIcon />}</div>
+          {options.homeApps && <div className={`qt-personal-dock ${options.dock ? "with-bg" : ""}`}>{initialApps.slice(0, 4).map(item => <span key={item.id}><IconBox icon={item.icon} color={item.color} />{options.appTitles && <small>{item.name}</small>}</span>)}</div>}
+        </>}
+      </div>
+    </section>;
+  }
+  function personalToggle(key: keyof PersonalSettings, title: string, detail?: string) {
+    return <Row key={key} title={title} detail={detail}><button className="qt-switch" role="switch" aria-label={title} aria-checked={Boolean(personal[key])} onClick={() => changePersonal({ [key]: !personal[key] }, title)}><span /></button></Row>;
+  }
+  function personalRange(key: "homeBlur" | "homeBrightness" | "homeFade" | "secondBlur" | "secondBrightness" | "secondFade", title: string, min: number, max: number, step: number) {
+    const value = personal[key], fade = key.endsWith("Fade");
+    return <label className="qt-personal-range" key={key}><span>{title}<output>{fade ? `${(value / 1000).toFixed(1)} 秒` : `${value}%`}</output></span><input data-scroll-drag="ignore" type="range" aria-label={`${key.startsWith("home") ? "首页" : "第二屏"}${title}`} min={min} max={max} step={step} value={value} onChange={event => { changePersonal({ [key]: Number(event.target.value) }, title); if (fade) setPersonalFadeKey(previous => previous + 1); }} /></label>;
+  }
+  function personalApplyBar() {
+    return <>
+      {!personalReady && <Notice>{!connected ? "连接电视后可同步调整。当前仅在手机中预览。" : "电视需安装支持个性化设置的 QuietTV。"}</Notice>}
+      {personalSync === "interrupted" && <Notice warning>连接已中断。请重新核对电视设置，再决定是否应用当前预览。</Notice>}
+      {personalDirty && <Primary disabled={!personalReady || personalSync === "sending"} onClick={applyPersonal}>{personalSync === "sending" ? "正在同步调整" : "应用当前预览"}</Primary>}
+      {personalDirty && personalSync !== "sending" && <button className="qt-text-button" onClick={() => { setPersonal(personalConfirmed); setPersonalCandidate(personalConfirmed.wallpaper); setPersonalSync("preview"); }}>放弃未应用调整</button>}
+    </>;
+  }
+  function personalLibrary(saver: boolean) {
+    const candidate = personalMedia.find(item => item.id === personalCandidate) ?? initialPersonalMedia[0];
+    const selected = saver ? personal.saverMedia : personal.wallpaper;
+    const pool = personalMedia.filter(item => personalCategory === "video" ? item.kind === "video" : item.kind !== "video");
+    return <>
+      <div className="qt-segment" aria-label="壁纸类型">{(["image", "video"] as const).map(kind => <button key={kind} aria-pressed={personalCategory === kind} onClick={() => { setPersonalCategory(kind); const current = personalMedia.find(item => item.id === selected); const first = personalMedia.find(item => kind === "video" ? item.kind === "video" : item.kind !== "video"); setPersonalCandidate(current && (kind === "video" ? current.kind === "video" : current.kind !== "video") ? current.id : first?.id ?? "default"); }}>{kind === "image" ? "静态壁纸" : "动态壁纸"}</button>)}</div>
+      {pool.length ? <Carousel className="qt-personal-media-rail" contentClassName="qt-personal-media-track" ariaLabel="电视壁纸资料库">{pool.map(item => <button className="qt-personal-media" key={item.id} aria-pressed={personalCandidate === item.id} onClick={() => setPersonalCandidate(item.id)}><span className="qt-personal-thumbnail">{item.image ? <img src={item.image} alt="" /> : item.video ? <video src={item.video} muted playsInline preload="metadata" /> : <MagicWandIcon />}{selected === item.id && <CheckCircledIcon className="qt-personal-media-check" />}</span><strong>{item.name}</strong><small>{item.id === selected ? saver ? "当前屏保" : "当前壁纸" : item.kind === "daily" ? "必应中国" : item.kind === "video" ? "视频" : ""}</small></button>)}</Carousel> : <div className="qt-empty compact"><VideoIcon /><h2>添加一段喜欢的视频</h2><p>从手机选择，核对电视格式后使用。</p></div>}
+      <input ref={personalFile} className="qt-file-input" type="file" aria-label="选择手机壁纸文件" accept={personalCategory === "video" ? "video/*" : "image/*"} onChange={event => { importPersonalMedia(event.target.files?.[0]); event.target.value = ""; }} />
+      <Primary secondary onClick={() => personalFile.current?.click()}><UploadIcon />从手机添加{personalCategory === "video" ? "视频" : "图片"}</Primary>
+      <Primary disabled={!pool.length || selected === candidate.id} onClick={() => {
+        selectPersonalMedia(candidate, saver);
+      }}>{selected === candidate.id ? saver ? "当前屏保" : "当前壁纸" : saver ? "设为屏保" : "应用壁纸"}</Primary>
+      {!saver && <><h2 className="qt-section-title">播放设置</h2><div className="qt-group"><Row title="轮播间隔" detail={personalCategory === "video" ? "至少两个视频" : "至少两张图片"} value={personal.rotation ? `${personal.rotation} 分钟` : "关闭"} /></div><Carousel className="qt-personal-choices" contentClassName="qt-personal-choice-track" ariaLabel="壁纸轮播间隔">{[0, 1, 5, 15, 30, 60].map(minutes => <button key={minutes} aria-pressed={personal.rotation === minutes} disabled={minutes !== 0 && personalMedia.filter(item => item.kind === personalCategory).length < 2} onClick={() => { const first = candidate.kind === personalCategory ? candidate : personalMedia.find(item => item.kind === personalCategory); changePersonal({ rotation: minutes, ...(personalCategory === "image" ? { staticRotation: minutes } : {}), ...(minutes && first ? { wallpaper: first.id, ...(personalCategory === "image" ? { staticWallpaper: first.id, staticRotation: minutes } : {}) } : {}) }, "壁纸轮播间隔"); }}>{minutes === 0 ? "关闭" : minutes === 60 ? "1 小时" : `${minutes} 分钟`}</button>)}</Carousel>{personalCategory === "video" && <div className="qt-group"><Row title="启用动态壁纸"><button className="qt-switch" role="switch" aria-label="启用动态壁纸" aria-checked={personalMedia.find(item => item.id === personal.wallpaper)?.kind === "video"} disabled={!pool.length} onClick={() => { if (personalMedia.find(item => item.id === personal.wallpaper)?.kind === "video") changePersonal({ wallpaper: personal.staticWallpaper, rotation: personal.staticRotation }, "关闭动态壁纸"); else selectPersonalMedia(candidate.kind === "video" ? candidate : pool[0]); }}><span /></button></Row>{personalToggle("sound", "壁纸声音")}</div>}</>}
+      {candidate.kind !== "theme" && candidate.kind !== "daily" && <button className="qt-text-button danger-text" disabled={!personalReady} onClick={() => ask({ title: `移除「${candidate.name}」？`, detail: "仅移除此项电视壁纸资料，手机原文件保留。正在使用的视频回到之前的静态壁纸；图片按剩余轮播资料处理，屏保引用回到默认主题。", label: "移除这项壁纸", danger: true, action: () => {
+        removePersonalMedia(candidate);
+      } })}>移除所选壁纸</button>}
+    </>;
+  }
+
   function homeScreen() {
     const waitingForConnection = !connected && !homeInterrupted && !homeInstalling;
     const completed = !waitingForConnection && setupComplete;
@@ -389,6 +542,41 @@ export default function Prototype() {
   function content(): ReactNode {
     switch (page) {
       case "home": return homeScreen();
+      case "personal": return <div className="qt-page-body qt-personal-page">
+        <div className="qt-heading"><h1>个性化</h1><p>壁纸、屏保与桌面显示，随调整即时预览。</p></div>
+        {personalPreview()}
+        <div className="qt-group qt-personal-links"><Row icon={ImageIcon} title="壁纸" value={personalMedia.find(item => item.id === personal.wallpaper)?.name} onClick={() => openPersonal("personal-wallpaper")} /><Row icon={PlayIcon} title="屏保" value={personal.saverWait ? `${personal.saverWait} 分钟后` : "自动进入已关闭"} onClick={() => openPersonal("personal-saver")} /><Row icon={DesktopIcon} title="桌面显示" value={personal.layout === "classic" ? "经典布局" : "艺术画廊"} onClick={() => openPersonal("personal-display")} /></div>
+        <h2 className="qt-section-title">与电视同步</h2><div className="qt-group"><Row title="实时调整" detail="连接电视后，调整会自动发送"><button className="qt-switch" role="switch" aria-label="实时调整" aria-checked={personalLive} onClick={() => { setPersonalLive(!personalLive); setPersonalRequest(null); setPersonalSync("preview"); }}><span /></button></Row><Row title="当前连接" value={!connected ? "未连接" : !installed ? "QuietTV 待安装" : connection === "remote" ? "远程已连接" : "局域网已连接"} /></div>
+        {!personalReady && <Primary onClick={() => !connected ? go("connect", connection === "remote") : root("home")}>{!connected ? "连接电视" : "前往安装 QuietTV"}</Primary>}
+        {personalApplyBar()}
+      </div>;
+      case "personal-wallpaper": return <div className="qt-page-body qt-personal-page">
+        {personalPreview()}{personalLibrary(false)}{personalApplyBar()}
+      </div>;
+      case "personal-saver": return <div className="qt-page-body qt-personal-page">
+        {personalPreview()}
+        <h2 className="qt-section-title first">自动进入屏保</h2><Carousel className="qt-personal-choices" contentClassName="qt-personal-choice-track" ariaLabel="自动进入屏保时间">{[0, 1, 5, 10, 15].map(minutes => <button key={minutes} aria-pressed={personal.saverWait === minutes} onClick={() => changePersonal({ saverWait: minutes }, "屏保等待时间")}>{minutes === 0 ? "关闭" : `${minutes} 分钟`}</button>)}</Carousel>
+        <div className="qt-group">{personalToggle("saverTime", "屏保显示时间")}{personalToggle("saverWeather", "屏保显示天气")}</div>
+        <h2 className="qt-section-title">屏保素材</h2>{personalLibrary(true)}{personalApplyBar()}
+      </div>;
+      case "personal-display": return <div className="qt-page-body qt-personal-page">
+        {personalPreview()}
+        <h2 className="qt-section-title first">布局方式</h2><div className="qt-segment" aria-label="桌面布局">{(["classic", "gallery"] as const).map(layout => <button key={layout} aria-pressed={personal.layout === layout} onClick={() => changePersonal({ layout }, "桌面布局")}>{layout === "classic" ? "经典布局" : "艺术画廊"}</button>)}</div>
+        <h2 className="qt-section-title">首页信息</h2><div className="qt-group">{personalToggle("greeting", "显示问候语")}{personalToggle("time", "显示时间")}{personalToggle("date", "显示日期")}{personalToggle("weather", "显示天气")}<Row title="首页问候语" value={personal.greetingText || "未设置"} onClick={() => openPersonal("personal-greeting")} /></div>
+        <h2 className="qt-section-title">应用显示</h2><div className="qt-group">{personalToggle("homeApps", "首屏应用")}{personalToggle("dock", "Dock 背景")}{personalToggle("appTitles", "首页应用标题")}{personalToggle("secondNames", "第二屏应用名称")}</div>
+        <h2 className="qt-section-title">壁纸效果</h2><div className="qt-segment" aria-label="调整哪一屏">{[false, true].map(second => <button key={String(second)} aria-pressed={personalSecond === second} onClick={() => setPersonalSecond(second)}>{second ? "第二屏" : "首页"}</button>)}</div>
+        <div className="qt-group qt-personal-ranges">{personalSecond ? <>{personalRange("secondBlur", "模糊度", 0, 100, 5)}{personalRange("secondBrightness", "亮度", 20, 100, 5)}{personalRange("secondFade", "淡入时间", 0, 1200, 100)}</> : <>{personalRange("homeBlur", "模糊度", 0, 100, 5)}{personalRange("homeBrightness", "亮度", 20, 100, 5)}{personalRange("homeFade", "淡入时间", 0, 1200, 100)}</>}</div>
+        <h2 className="qt-section-title">右侧快捷按钮</h2><div className="qt-group">{personalToggle("input", "显示信号源")}{personalToggle("network", "显示网络")}{personalToggle("settings", "显示设置")}</div>
+        <h2 className="qt-section-title">操作反馈</h2><div className="qt-group">{personalToggle("keySounds", "按键音")}</div>{personalApplyBar()}
+      </div>;
+      case "personal-greeting": return <div className="qt-page-body qt-personal-page">
+        {personalPreview()}<div className="qt-group"><Row title="显示问候语"><button className="qt-switch" role="switch" aria-label="显示问候语" aria-checked={greetingDraft.greeting} onClick={() => setGreetingDraft(previous => ({ ...previous, greeting: !previous.greeting }))}><span /></button></Row></div>
+        <label className="qt-field">首页显示的文字<KeyboardInput aria-label="首页问候语内容" value={greetingDraft.greetingText} placeholder="输入想在首页显示的文字" onChange={event => setGreetingDraft(previous => ({ ...previous, greetingText: event.target.value }))} onBlur={() => keyboard.hide()} /></label>
+        <div className="qt-group"><Row title="显示头像"><button className="qt-switch" role="switch" aria-label="显示头像" aria-checked={greetingDraft.avatar} disabled={!greetingDraft.avatarImage} onClick={() => setGreetingDraft(previous => ({ ...previous, avatar: !previous.avatar }))}><span /></button></Row></div>
+        <input ref={avatarFile} className="qt-file-input" type="file" accept="image/*" aria-label="选择首页头像" onChange={event => { const file = event.target.files?.[0]; if (!file) return; const url = URL.createObjectURL(file); personalObjectUrls.current.push(url); setGreetingDraft(previous => ({ ...previous, avatarImage: url, avatar: true })); event.target.value = ""; }} />
+        <Primary secondary onClick={() => avatarFile.current?.click()}><ImageIcon />{greetingDraft.avatarImage ? "更换头像" : "添加头像"}</Primary>
+        <Primary onClick={() => { keyboard.hide(); changePersonal({ greeting: greetingDraft.greeting, greetingText: greetingDraft.greetingText.replace(/[\r\n\t]/g, " ").trim(), avatar: greetingDraft.avatar, avatarImage: greetingDraft.avatarImage }, "首页问候语与头像"); back(); }}>保存问候语</Primary><button className="qt-text-button" onClick={back}>取消编辑</button>
+      </div>;
       case "adb": return <div className="qt-page-body">
         <div className="qt-heading"><p>管理手机连接与电视调试通道。</p></div>
         <div className="qt-info-table"><Row title="管理连接" value={connected ? "已连接" : "未连接"} /><Row title={connected ? "连接地址" : "上次连接地址"} value={`${ip}:${port}`} /><Row title="网络 ADB 状态" value={connected ? "当前通道可用" : adbCloseResult === "pending" ? "关闭结果待确认" : adbCloseResult === "confirmed" ? "现场确认" : "未核实"} /></div>
@@ -595,7 +783,7 @@ export default function Prototype() {
     <div className={`qt-scroll-region ${keyboard.visible ? "keyboard-open" : ""}`} key={page}>
       <MobileScroll className="qt-scroll"><main className="qt-screen-content">{content()}</main></MobileScroll>
     </div>
-    {!keyboard.visible && <nav className="qt-nav" aria-label="主导航" style={{ bottom: bottomInset }}>{([{ key: "home", label: "电视", icon: DesktopIcon }, { key: "apps", label: "应用", icon: GridIcon }, { key: "files", label: "文件", icon: ArchiveIcon }, { key: "tools", label: "工具", icon: MixerHorizontalIcon }] as const).map(({ key, label, icon: Icon }) => <button disabled={busy} key={key} aria-current={tab === key ? "page" : undefined} onClick={() => root(key)}><Icon /><span>{label}</span></button>)}</nav>}
+    {!keyboard.visible && <nav className="qt-nav" aria-label="主导航" style={{ bottom: bottomInset }}>{([{ key: "home", label: "电视", icon: DesktopIcon }, { key: "personal", label: "个性化", icon: MagicWandIcon }, { key: "apps", label: "应用", icon: GridIcon }, { key: "files", label: "文件", icon: ArchiveIcon }, { key: "tools", label: "工具", icon: MixerHorizontalIcon }] as const).map(({ key, label, icon: Icon }) => <button disabled={busy} key={key} aria-current={tab === key ? "page" : undefined} onClick={() => root(key)}><Icon /><span>{label}</span></button>)}</nav>}
     {floating && page !== "ai" && !keyboard.visible && <button disabled={busy} className="qt-ai-float" aria-label="展开 AI 小浮窗" style={{ bottom: bottomInset + 88 }} onClick={() => go("ai")}><StarIcon /><span>AI</span></button>}
     {toast && <div className="qt-toast" role="status" style={{ bottom: bottomInset + (keyboard.visible ? 16 : 90) }}>{toast}</div>}
 
