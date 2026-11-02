@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityLogIcon, ArchiveIcon, ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon,
   ArrowUpIcon, BackpackIcon, BellIcon, BoxIcon, CheckCircledIcon, CheckIcon,
-  ChevronDownIcon, ChevronRightIcon, Cross2Icon, DesktopIcon, DownloadIcon,
+  ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, Cross2Icon, DesktopIcon, DownloadIcon,
   ExclamationTriangleIcon, FileIcon, FileTextIcon, GearIcon, GridIcon,
   HamburgerMenuIcon, HomeIcon, ImageIcon, InfoCircledIcon, Link2Icon,
   LockClosedIcon, MagnifyingGlassIcon, MixerHorizontalIcon, MoonIcon,
@@ -40,11 +40,12 @@ const pageTitles: Partial<Record<Page, string>> = {
   connect: "连接电视", authorize: "等待电视授权", device: "设备详情", install: "安装计划", installing: "安装 QuietTV", interrupted: "结果待核对", configure: "配置 QuietTV", verify: "验证使用效果", result: "验证结果", "app-detail": "应用详情", "file-detail": "文件详情", recovery: "恢复中心", restore: "恢复原桌面", restored: "恢复结果", remote: "远程访问", "remote-bind": "首次绑定", "remote-status": "远程连接", ai: "AI 助手", "ai-settings": "AI 设置", "remote-control": "电视遥控器", screenshot: "屏幕截图", logs: "连接诊断", records: "操作记录", help: "使用帮助",
 };
 
-function IconBox({ icon: Icon, color = "blue" }: { icon: typeof BoxIcon; color?: string }) {
-  return <span className={`qt-icon-box ${color}`}><Icon aria-hidden="true" /></span>;
+function IconBox({ icon: Icon, color }: { icon: typeof BoxIcon; color?: string }) {
+  const tone = color ?? (Icon === GearIcon || Icon === MixerHorizontalIcon ? "slate" : Icon === StarIcon || Icon === Share1Icon ? "violet" : Icon === ResetIcon || Icon === HomeIcon || Icon === CheckCircledIcon ? "green" : Icon === ActivityLogIcon || Icon === ArchiveIcon ? "orange" : "blue");
+  return <span className={`qt-icon-box ${tone}`}><Icon aria-hidden="true" /></span>;
 }
 function Row({ icon, title, detail, value, onClick, children, danger = false }: { icon?: typeof BoxIcon; title: string; detail?: string; value?: string; onClick?: () => void; children?: ReactNode; danger?: boolean }) {
-  const content = <>{icon && <IconBox icon={icon} color={danger ? "red" : "blue"} />}<span className="qt-row-copy"><strong>{title}</strong>{detail && <small>{detail}</small>}</span>{children}{value && <span className="qt-row-value">{value}</span>}{onClick && <ChevronRightIcon className="qt-chevron" aria-hidden="true" />}</>;
+  const content = <>{icon && <IconBox icon={icon} color={danger ? "red" : undefined} />}<span className="qt-row-copy"><strong>{title}</strong>{detail && <small>{detail}</small>}</span>{children}{value && <span className="qt-row-value">{value}</span>}{onClick && <ChevronRightIcon className="qt-chevron" aria-hidden="true" />}</>;
   return onClick ? <button type="button" className={`qt-row ${danger ? "qt-danger-text" : ""}`} onClick={onClick}>{content}</button> : <div className="qt-row">{content}</div>;
 }
 function Notice({ children, warning = false }: { children: ReactNode; warning?: boolean }) {
@@ -81,6 +82,7 @@ export default function Prototype() {
   const [selectedApp, setSelectedApp] = useState("recommend");
   const [filter, setFilter] = useState("全部");
   const [search, setSearch] = useState("");
+  const [settingsSearch, setSettingsSearch] = useState("");
   const [files, setFiles] = useState(initialFiles);
   const [selectedFile, setSelectedFile] = useState("wallpaper");
   const [transfers, setTransfers] = useState<string[]>([]);
@@ -180,22 +182,30 @@ export default function Prototype() {
   const visibleApps = apps.filter(item => (!search || `${item.name} ${item.pkg}`.toLowerCase().includes(search.toLowerCase())) && (filter === "全部" || filter === item.source || filter === "已处理" && item.state !== "installed"));
 
   function homeScreen() {
-    return <div className={`qt-home ${theme === "light" ? "light-home" : ""}`}>
-      <button className="qt-device-title" onClick={() => setSheet("devices")}><h1>客厅电视</h1><ChevronRightIcon /></button>
-      <div className="qt-home-meta"><span><Link2Icon />{networkLabel}</span><span>Android 9</span><span>{installed ? "QuietTV 已安装" : "QuietTV 未安装"}</span></div>
-      <button className="qt-tv-preview" onClick={() => go("device")} aria-label="查看电视设备详情"><img src={theme === "light" ? "/assets/quiettv/tv-coast-light.png" : "/assets/quiettv/tv-coast.png"} alt={theme === "light" ? "晴日海岸电视预览" : "海岸夕景电视预览"} draggable={false} /></button>
-      <section className="qt-next">
-        {theme === "dark" && <p className="qt-eyebrow">下一步</p>}
-        <h2>{!connected ? "连接你的电视" : configured ? "让电视保持简单" : installed ? "继续配置 QuietTV" : theme === "light" ? "让电视回归简单" : "安装 QuietTV"}</h2>
-        <p>{!connected ? "重新连接后，继续管理这台电视" : configured ? "配置已保存，继续验证实际使用效果" : installed ? "QuietTV 已安装，继续完成桌面配置" : theme === "light" ? "连接已就绪，开始安装 QuietTV" : "已识别电视，按适配方案安装与配置"}</p>
-        <Primary onClick={() => go(!connected ? "connect" : configured ? "verify" : installed ? "configure" : "install")}>{!connected ? "连接电视" : configured ? "查看验证结果" : installed ? "继续配置" : theme === "light" ? "安装 QuietTV" : "开始安装"}</Primary>
-        <button className="qt-ai-link" onClick={() => go("ai")}><span>AI 帮我安装配置</span><ChevronRightIcon /><small>可选</small></button>
-      </section>
-      <button className="qt-remote-home" onClick={() => go(remoteReady ? "remote-status" : "remote")}>
-        {theme === "dark" ? <span className="qt-tailscale"><img src="/assets/quiettv/tailscale.svg" alt="" /></span> : <Link2Icon className="qt-link-icon" />}
-        <span><strong>远程访问</strong><small>Tailscale / Headscale</small></span><em>{remoteReady ? "已设置" : "未设置"}</em><ChevronRightIcon />
-      </button>
-      {theme === "light" && <p className="qt-home-footnote">操作记录与恢复在工具中查看</p>}
+    const entries = [
+      { title: "连接电视", icon: Link2Icon, detail: networkLabel, target: "connect" as Page },
+      { title: "远程访问", icon: Share1Icon, detail: remoteReady ? provider : "未设置", target: (remoteReady ? "remote-status" : "remote") as Page },
+      { title: "安装与配置", icon: BoxIcon, detail: configured ? "已配置" : installed ? "待配置" : "未安装", target: (configured ? "configure" : installed ? "configure" : "install") as Page },
+      { title: "使用效果验证", icon: CheckCircledIcon, detail: configured ? `${checks.filter(value => value === "已通过").length}/4 项` : "待配置", target: (configured ? "verify" : installed ? "configure" : "install") as Page },
+      { title: "AI 助手", icon: StarIcon, detail: "可选", target: "ai" as Page },
+      { title: "恢复中心", icon: ResetIcon, detail: "", target: "recovery" as Page },
+      { title: "操作记录", icon: ActivityLogIcon, detail: `${records.length} 条`, target: "records" as Page },
+    ];
+    const renderEntry = (entry: typeof entries[number]) => <Row key={entry.title} icon={entry.icon} title={entry.title} value={entry.detail} onClick={() => go(entry.target)} />;
+    const matches = entries.filter(entry => entry.title.includes(settingsSearch.trim()));
+    return <div className="qt-home qt-settings-home">
+      <h1 className="qt-large-title">QuietTV 助手</h1>
+      <label className="qt-search qt-settings-search"><MagnifyingGlassIcon /><KeyboardInput aria-label="搜索功能" placeholder="搜索" value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} onBlur={() => keyboard.hide()} />{settingsSearch && <button className="qt-search-clear" aria-label="清除功能搜索" onClick={() => { keyboard.hide(); setSettingsSearch(""); }}><Cross2Icon /></button>}</label>
+      {settingsSearch.trim() ? <><h2 className="qt-section-title">搜索结果</h2>{matches.length ? <div className="qt-group">{matches.map(renderEntry)}</div> : <div className="qt-empty"><MagnifyingGlassIcon /><h2>未找到相关功能</h2><p>试试“安装”“远程”或“恢复”。</p></div>}</> : <>
+        <button className="qt-device-account" onClick={() => setSheet("devices")}><IconBox icon={DesktopIcon} /><span><strong>客厅电视</strong><small>{networkLabel}</small></span><ChevronRightIcon /></button>
+        <button className="qt-tv-preview" onClick={() => go("device")} aria-label="查看电视设备详情"><img src={theme === "light" ? "/assets/quiettv/tv-coast-light.png" : "/assets/quiettv/tv-coast.png"} alt={theme === "light" ? "晴日海岸电视预览" : "海岸夕景电视预览"} draggable={false} /></button>
+        <div className="qt-group qt-settings-section" aria-label="连接与访问">{entries.slice(0, 2).map(renderEntry)}</div>
+        <h2 className="qt-section-title">QuietTV</h2>
+        <div className="qt-group">{entries.slice(2, 5).map(renderEntry)}</div>
+        <h2 className="qt-section-title">维护</h2>
+        <div className="qt-group">{entries.slice(5).map(renderEntry)}</div>
+        <p className="qt-section-footnote">所有操作使用演示数据。</p>
+      </>}
     </div>;
   }
 
@@ -258,7 +268,7 @@ export default function Prototype() {
   return <div className="qt-app" data-theme={theme} data-page={page}>
     <header className="qt-header">
       <div className="qt-header-main">
-        {isRoot ? <><button className="qt-wordmark" aria-label="QuietTV 首页" onClick={() => root("home")}>Quiet<span>TV</span></button><span className="qt-demo-label">演示数据</span></> : <><button className="qt-icon-button" aria-label="返回上一页" onClick={back}><ArrowLeftIcon /></button><strong className="qt-page-title">{pageTitles[page]}</strong></>}
+        {isRoot ? <><span className="qt-demo-label">演示数据</span></> : <><button className="qt-icon-button" aria-label="返回上一页" onClick={back}><ChevronLeftIcon /><span>返回</span></button><strong className="qt-page-title">{pageTitles[page]}</strong></>}
         <div className="qt-header-actions"><button className="qt-icon-button theme-toggle" aria-label={theme === "dark" ? "切换为浅色" : "切换为深色"} title={theme === "dark" ? "切换为浅色" : "切换为深色"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <SunIcon /> : <MoonIcon />}</button>{isRoot && <button className="qt-icon-button" aria-label="使用帮助" onClick={() => go("help")}><QuestionMarkCircledIcon /></button>}</div>
       </div>
       {page !== "home" && <button className="qt-context" onClick={() => { if (!busy) setSheet("devices"); }} disabled={busy}><DesktopIcon /><span>客厅电视</span><small>{networkLabel}</small><ChevronDownIcon /></button>}

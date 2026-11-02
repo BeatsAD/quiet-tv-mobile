@@ -1,78 +1,58 @@
-# QuietTV 手机助手原型验收
+# QuietTV 手机助手设置页风格复核
 
-日期：2026-11-02。范围：浏览器交互原型，不包含 APK、ADB、VPN、模型服务或电视真机验收。
+日期：2026-11-02。范围：修改现有可交互原型的列表、按钮与配色，保留电视预览及全部模拟流程。
 
-## 比较目标与证据
+## 视觉依据与比较
 
-- Source visual truth：`design/references/home-dark.png`、`design/references/home-light.png`，均为 852 × 1846 px。
-- 实现：`http://127.0.0.1:5188/`，Codex 应用内浏览器。
-- 同状态首页：客厅电视、已连接、QuietTV 未安装、远程未设置；分别检查深色和浅色。
-- 1:1 检查时浏览器 viewport 为 1400 × 1200 CSS px，deviceScaleFactor 为 1；已读取并确认 iPhone screen 为 393 × 852 CSS px，截图为 393 × 852 px。原图按宽度等比归一化到 393 × 852，不拉伸界面。
-- 模板系统状态栏、相机开口、底部系统区域按约定保留，因此它们造成的安全区差异不算应用偏差。截图限定 `data-testid="device-screen"`，未将整个桌面机框作为内容比例依据。
-- 最终实现截图：`evidence/home-dark-final.jpg`、`evidence/home-light-final.jpg`。
-- 同一比较输入中的完整对照：`evidence/comparison-dark-final.png`、`evidence/comparison-light-final.png`。
-- 同一比较输入中的局部对照：`evidence/focused-dark.png`、`evidence/focused-light.png`，检查标题、主按钮、AI 入口、远程入口与底栏。
-- 安卓补充：Pixel 10 的 screen 为 427 × 952 CSS px；搜索输入时键盘可见，手机遮罩 scrollTop 为 0，无横向溢出。证据 `evidence/android-search-keyboard.jpg`。
-- 其他流程证据：`evidence/verification-mixed-results.jpg`、`evidence/app-disabled.jpg`、`evidence/user-app-removed.jpg`、`evidence/remote-node-only.jpg`、`evidence/remote-awake.jpg`、`evidence/desktop-restored-light.jpg`。
+- 最新用户要求为 iPhone“设置”页的列表、按钮风格，同时明确首页必须保留电视预览。
+- 样式来源：`design/references/iphone-settings-apple.png`，Apple iPhone 使用手册，490 × 1008 px。来源链接记录在 README；图片仅用于本地比较，不进入产品界面。
+- 电视预览来源：原有 `design/references/home-dark.png`、`home-light.png` 及两张生成的透明电视素材。
+- 实现：http://127.0.0.1:5188/ 。应用内浏览器检查实际操作；原尺寸视觉对照使用独立浏览器，避免受应用内面板缩放影响。
+- 原尺寸浏览器 viewport 为 1400 × 1200 CSS px，deviceScaleFactor=1。已实读屏幕位置 x=503.5、y=174、宽393、高852；两张截图均为393 × 852 px，未将缩放机框当作原尺寸界面。
+- 实现证据：`evidence/settings-home-light.png`、`evidence/settings-home-dark.png`。
+- 同一输入的完整比较：`evidence/settings-comparison.png`，将苹果参考的屏幕区域裁出并按宽度等比归一化，与深浅色实现并排查看。
+- 局部比较：`evidence/settings-focused.png`，同一输入对照彩色图标、列表行、缩进分隔线、尾部状态与箭头。
+- 成果预览：`evidence/settings-preview.png`。过程图片保留在本地忽略目录。
 
-截图及过程资料保留于本地忽略目录 `evidence/`，不作为应用运行输入。
+本次是将设置页的设计语言用于电视助手，内容、电视预览和四个底部入口按用户产品需求保留，不声称逐像素克隆 Apple 设置应用。
 
 ## Findings
 
-无待修复的 P0/P1/P2 项。两种主题均保持设备、电视图、单个主动作、上下文 AI、远程入口和四个底部导航的层级。
+无待修复的 P0/P1/P2 视觉问题。
 
-### 逐项视觉检查
-
-| 表面 | 检查结果 |
+| 表面 | 复核结果 |
 | --- | --- |
-| Fonts and typography | 中文使用系统 PingFang SC/Noto Sans SC 回退，标题 26–31 px、正文 14–16 px，标题与按钮无非预期折行；辅助元信息较小。字重和主要层级符合参考，未引入额外装饰字体。 |
-| Spacing and layout rhythm | 默认 20 px 页边距，主按钮约 49 px 高。首页远程入口完整显示在固定底栏之上；长页在 MobileScroll 内滚动，不带动状态栏或手机遮罩。 |
-| Colors and tokens | 深色使用 #0d1829 底色、#45a9f9 强调，浅色使用 #ffffff 底色、#0071e3 强调；前景、提示、分隔线、选中与禁用均随主题切换。截图编码下蓝色观感与源图有差异，不宣称像素级颜色校准。 |
-| Image quality and asset fidelity | 深色夕景、浅色晴日均为独立透明 PNG，保留完整电视与支脚，等比放置，无占位图、CSS 电视或整页截图覆盖。图片主题和光照分别匹配；海岸细节为重新生成，并非像素复制。 |
-| Copy and content | 深色安装任务与浅色居中标题分别保留；未连接、已安装待配置、已配置、待验证、恢复结果分别有对应文案，所有设备能力为演示状态。 |
-| Icons and interaction | 使用现有 Radix 图标库及 Simple Icons Tailscale 标识；部分工具/文件图标形状与视觉稿不同，功能含义明确。主题按钮有可访问名称，四个标签均可操作。 |
+| Fonts and typography | 使用系统字体与中文回退；首页34px大标题，列表17px正常字重，状态使用次级文字，详情标题与返回栏分层；无横向溢出或标题覆盖。 |
+| Spacing and layout rhythm | 页面16px边距，分组12px圆角，常规行至少52px；细分隔线从图标之后缩进。电视预览190px高，长列表在内部滚动，固定底栏保留。 |
+| Colors and tokens | 浅色#f2f2f7底、白色分组；深色黑底、#1c1c1e分组；彩色实底图标、灰色状态、蓝色操作与绿色开关统一。 |
+| Image quality and asset fidelity | 电视预览保留且可点，深色夕景与浅色晴日分别显示；图片等比放置，未将界面栅格化或用CSS绘制电视。 |
+| Copy and content | 电视管理、安装配置、AI、恢复等原有语义保留；模拟状态与当前设备保持明确。没有借样式修改增加真实设备权限。 |
+| Controls and navigation | 分组列表、右侧箭头、搜索框、顶部主题按钮、返回按钮、底部导航与配置开关均保持可操作。 |
 
-### 比较历史与修复
+### 比较历史
 
-1. **初轮 blocked / P2：远程入口贴近底栏。** 初始深色对照 `evidence/comparison-dark-initial.png` 中远程副标题接近遮挡。缩小电视区和相邻间距，保留主要内容；最终 DOM 读回远程行底部不超过底栏顶部，最终完整/局部对照均可见该行。
-2. **第二轮 blocked / P1：聚焦后手机遮罩被程序滚动。** 长页自动聚焦时，原遮罩 `overflow:hidden` 接受了滚动，观测到 screen.scrollTop=267.5，导致固定头部移出、关闭的键盘进入画面。仅在应用 CSS 为含 QuietTV 的遮罩使用 `overflow:clip`，保留内部 MobileScroll；未编辑任何受保护运行时文件。修复后重复连接表单、长页确认、安卓搜索与键盘开关，screen.scrollTop=0。
-3. **第三轮 blocked / P2：浅色仍复用夕景。** 根据浅色参考补充 `tv-coast-light.png`，与深色夕景分开选择。新一轮浅色完整和局部比较显示晴日海岸，保持白底与居中标题。
-4. **最终 passed。** 在相同默认设备状态、相同 393 × 852 视口重新捕获深浅色。固定控件无覆盖，图片、字体和文案检查完成，未继续修改布局后沿用旧截图。
+1. 初轮设置风格已完成，但新用户补充要求明确保留电视预览。将电视预览恢复到设备资料行下方，并保持双主题图片；完成后重新拍摄两张原尺寸截图。
+2. 复核发现通用h1规则覆盖大标题字号，已提高应用大标题选择器优先级；最终截图读到34px大标题。
+3. 最终完整与局部比较：列表形态、图标、分隔线和电视预览符合本轮范围，无需继续调整P3细节。
 
-## 交互验证
+## 实际检查
 
-在应用内浏览器实际点击并核对：
+- 应用内浏览器实际操作：首页功能搜索“恢复”后仅显示匹配项，并可进入恢复中心。
+- 由新的“安装与配置”列表入口进入原安装计划，确认后正常经过进度并进入配置页；安装、配置与验收的状态机制保留。
+- 深浅色主题切换，电视预览与分组颜色分别变化。
+- 浏览器 error/warn 日志查询为空。
+- `npm run build`通过 TypeScript、Vite 与运行时完整性检查，28个受保护文件完整。原有主JS体积提示仍存在，本次未扩大为运行时重构。
+- `git diff --check`与提交前暂存差异检查通过。
 
-- 深浅色切换，主题按钮与工具页外观选项共用状态。
-- 错误 IP 提示、IP/配对模式、独立端口与配对码、模拟授权、设备身份页。
-- 安装计划、顺序进度、安装读回后的配置、独立场景验证、通过/未通过混合结果。
-- 预装停用与原状态恢复；用户应用 APK 导出、卸载与重装说明。
-- 示例文件发送与传输记录；文件传输与安装区分。
-- 原桌面恢复确认、结果中“系统桌面”“兼容接管已暂停”“实体 HOME 待确认”分别呈现。
-- Tailscale 首次绑定、节点在线但 ADB 不可用、授权过期、不支持唤醒时管理仍可用、请求与亮屏结果分开。
-- 安卓搜索、键盘、受保护应用只读；AI 上下文解释、模型演示配置、应用内小浮窗。
+没有重新执行整套模板测试或真实ADB/VPN/电视操作；上一版完整流程的交互证据与报告可从本地提交`05dea18`查阅，本轮未将那些历史证据当作新增测试。
 
-浏览器 error/warn 日志查询为空。`npm run check:runtime` 通过，28 个受保护文件完整；`npm run build` 通过 TypeScript 与 Vite 构建。构建仅提示主 JS 超过 500 kB，未因此扩展为依赖升级或运行时重构。
+## 产品结构观察
 
-未执行模板完整运行时测试或 Sites 部署测试；未穷举所有中断时点、Headscale/网关的每种界面组合或真实网络。未进行手机安装、电视操作、系统权限或厂商兼容验证。
-
-## Open Questions
-
-没有阻止本次原型交付的待定问题。真实应用的 ADB、VPN、后台与模型接入仍属于后续开发。
-
-## Implementation Checklist
-
-- [x] 两套选定视觉可切换。
-- [x] 核心管理与恢复流程可点击。
-- [x] 关键模拟状态明确，不冒充设备结果。
-- [x] 同视口完整与局部对照完成。
-- [x] 安卓键盘和长页滚动复核。
-- [x] 构建、运行时完整性与差异检查。
+用户指出首页与工具页重复。现有“远程访问、恢复中心、操作记录”确实指向相同页面；“AI助手”与“AI设置”用途不同。已在对话中建议首页聚焦设备预览、连接、安装配置与待办，工具集中承载日常控制和维护。此问题属于下一步入口分工讨论，本轮样式修改保留原有入口与流程。
 
 ## Follow-up Polish
 
-- P3：正式设计交付时可进一步校准元信息字号、图标轮廓与光学间距；截图的蓝色色彩观感未作跨显示器校准。
-- P3：深色主按钮沿用视觉稿的浅蓝配白字，正式应用可在视觉定稿时一并提高对比度。
-- P3：正式实现阶段再按路由拆包；当前原型保留完整移动运行时。
+- P3：细化图标与字体的光学一致性，当前采用已有可复用图标库。
+- P3：后续按用户选定的信息架构收拢首页与工具页的重复入口。
 
 final result: passed

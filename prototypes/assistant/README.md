@@ -1,6 +1,6 @@
 # QuietTV 手机助手交互原型
 
-依据本仓库的[完整功能设计](../../docs/FUNCTIONAL_DESIGN.zh-CN.md)制作。默认使用选定的深色首页，浅色使用白底蓝色方案。它是浏览器中的手机交互原型，不是 Android APK。
+依据本仓库的[完整功能设计](../../docs/FUNCTIONAL_DESIGN.zh-CN.md)制作。最新界面按用户要求调整为 iPhone“设置”页风格：大标题、搜索、设备资料、彩色图标与分组圆角列表，支持深浅色。它是浏览器中的手机交互原型，不是 Android APK。
 
 ## 本地运行
 
@@ -42,8 +42,8 @@ git diff --check
 
 - 应用界面与模拟状态：[src/Prototype.tsx](src/Prototype.tsx)。
 - 深浅色、间距与布局：[src/prototype.css](src/prototype.css)。
-- 选定参考图：[深色](design/references/home-dark.png)、[浅色](design/references/home-light.png)。
-- 海岸电视为根据选定视觉生成的透明 PNG，深色夕景与浅色晴日分别使用 `public/assets/quiettv/tv-coast.png`、`tv-coast-light.png`，没有用 CSS 绘制电视或用整张截图覆盖界面。
+- 当前风格参考：[苹果官方设置页](design/references/iphone-settings-apple.png)，来源为 [Apple iPhone 使用手册](https://support.apple.com/guide/iphone/find-settings-iph079e1fe9d/18.0/ios/18.0)。仅作本地视觉比较，不进入应用界面。此前的[深色](design/references/home-dark.png)、[浅色](design/references/home-light.png)效果图保留为历史。
+- 首页保留可点击的电视预览，深色夕景与浅色晴日分别使用此前生成的透明 PNG；列表和按钮采用设置页样式。文件预览和示例截图仍使用原素材，没有用整张截图覆盖可交互界面。
 - UI 使用模板自带的 [Radix Icons](https://www.radix-ui.com/icons)，Tailscale 标识来自 [Simple Icons 源文件](https://github.com/simple-icons/simple-icons/blob/develop/icons/tailscale.svg)。标识仅表示功能入口，不代表与第三方建立官方合作。
 - `src/mobile/`、设备图片、键盘与系统状态栏属于保留的模板运行时。应用 CSS 仅阻止手机遮罩被聚焦操作滚动，保留内部 `MobileScroll` 的独立滚动与键盘行为。
 
