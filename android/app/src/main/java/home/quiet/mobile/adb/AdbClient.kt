@@ -118,6 +118,71 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     @Synchronized fun assertCurrentUser(expected: Int) {
         require(currentUser() == expected) { "电视当前用户已变化，请重新连接并核对" }
     }
+    @Synchronized fun packageState(pkg: String, user: Int): PackageState? {
+        PackageState.packageName(pkg); require(user >= 0)
+        val names = checked("pm list packages -u --user $user $pkg").lineSequence().filter { it.isNotBlank() }.map {
+            require(it.startsWith("package:")) { "包列表响应无法核对" }; PackageState.packageName(it.removePrefix("package:"))
+        }.toList()
+        if (pkg !in names) return null
+        val dump = checked("dumpsys package $pkg")
+        // A package retained by the system can be absent for this user. Never equate that with deletion.
+        val paths = checked("pm path $pkg").lineSequence().filter { it.isNotBlank() }.map {
+            require(it.startsWith("package:")) { "安装包路径响应无法核对" }; PackageState.apkPath(it.removePrefix("package:"))
+        }.toList()
+        require(paths.size in 1..100) { "安装包路径无法核对" }
+        return PackageState.parseDump(pkg, user, dump, paths)
+    }
+    @Synchronized fun pullInstalledApk(path: String, output: OutputStream, progress: (Long) -> Unit = {}): Long {
+        PackageState.apkPath(path)
+        return openService("sync:").use { SyncProtocol(it.input, it.output).receive(path, output, 512L * 1024 * 1024, progress) }
+    }
+    @Synchronized fun supportedAbis(): List<String> {
+        val list = readShell("getprop ro.product.cpu.abilist").trim().ifEmpty { readShell("getprop ro.product.cpu.abi").trim() }
+        val values = list.split(',').map { it.trim() }.distinct()
+        require(values.isNotEmpty() && values.all { it in setOf("armeabi", "armeabi-v7a", "arm64-v8a", "x86", "x86_64", "mips", "mips64") }) { "电视实际系统架构无法核对" }
+        return values
+    }
+    @Synchronized fun installSpace(): Long {
+        val output = checked("df -k /data")
+        val lines = output.lineSequence().map { it.trim().split(Regex("\\s+")) }.toList()
+        val row = lines.lastOrNull { it.size >= 4 && it[1].toLongOrNull() != null && it[2].toLongOrNull() != null && it[3].toLongOrNull() != null }
+            ?: throw IOException("电视可用空间无法核对，停止安装")
+        return requireNotNull(row[3].toLongOrNull()).also { require(it >= 0 && it <= Long.MAX_VALUE / 1024) } * 1024
+    }
+    @Synchronized fun defaultHome(user: Int, api: Int): String? {
+        require(user >= 0)
+        if (api < 24) return null // older default-HOME routes require firmware-specific evidence.
+        val output = checked("cmd package resolve-activity --brief --user $user -a android.intent.action.MAIN -c android.intent.category.HOME")
+        val components = output.lineSequence().map { it.trim() }.filter { '/' in it && it.none(Char::isWhitespace) }.toList()
+        return components.singleOrNull()?.let(PackageState::component)?.takeUnless { it.contains("ResolverActivity") }
+    }
+    @Synchronized fun canSetHome(api: Int): Boolean = api >= 24 && readShell("cmd package help").contains("set-home-activity")
+    @Synchronized fun setHome(component: String, user: Int) {
+        PackageState.component(component); require(user >= 0)
+        checked("cmd package set-home-activity --user $user " + RemotePaths.quote(component))
+    }
+    @Synchronized fun stageApk(id: String, input: InputStream, bytes: Long, progress: (Long) -> Unit): String {
+        require(id.matches(Regex("[a-f0-9-]{36}")))
+        val path = "/data/local/tmp/quiet-mobile-$id.apk"
+        checked("test -d /data/local/tmp && test ! -e " + RemotePaths.quote(path))
+        openService("sync:").use { SyncProtocol(it.input, it.output).send(path, input, bytes, progress) }
+        return path
+    }
+    @Synchronized fun stagedApkHash(path: String, bytes: Long): String {
+        require(path.matches(Regex("/data/local/tmp/quiet-mobile-[a-f0-9-]{36}\\.apk")))
+        val digest = MessageDigest.getInstance("SHA-256")
+        val sink = object : OutputStream() { override fun write(b: Int) { digest.update(b.toByte()) }
+            override fun write(b: ByteArray, offset: Int, count: Int) { digest.update(b, offset, count) } }
+        val count = openService("sync:").use { SyncProtocol(it.input, it.output).receive(path, sink, bytes) {} }
+        require(count == bytes) { "电视安装包读回长度不一致" }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+    @Synchronized fun installStagedApk(path: String, api: Int, user: Int) {
+        require(path.matches(Regex("/data/local/tmp/quiet-mobile-[a-f0-9-]{36}\\.apk")) && user >= 0)
+        require(api >= 17 || user == 0) { "此旧系统没有当前用户安装能力" }
+        val output = checked("pm install -r " + (if (api >= 17) "--user $user " else "") + RemotePaths.quote(path))
+        require(output.lineSequence().any { it.trim() == "Success" }) { "系统未确认安装成功，保留结果待核对" }
+    }
     @Synchronized fun deleteDownload(file: RemoteFile) {
         RemotePaths.download(file.path)
         require(file.regular && listDownload().firstOrNull { it.path == file.path } == file) { "文件状态已变化，请重新读取后核对" }

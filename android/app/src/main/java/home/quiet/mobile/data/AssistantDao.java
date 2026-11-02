@@ -8,6 +8,9 @@ import java.util.List;
 
 @Dao
 public interface AssistantDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) void saveItem(SavedItem item);
+    @Query("SELECT * FROM saved_items WHERE kind=:kind ORDER BY updatedAt DESC LIMIT 100") List<SavedItem> items(String kind);
+    @Query("SELECT * FROM saved_items WHERE `key`=:key LIMIT 1") SavedItem item(String key);
     @Insert long insertTask(TaskEntry task);
     @Query("UPDATE tasks SET state=:state, detail=:detail, sent=:sent, deviceKey=:deviceKey, updatedAt=:now WHERE id=:id")
     void updateTask(long id, String state, String detail, boolean sent, String deviceKey, long now);

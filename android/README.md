@@ -21,7 +21,7 @@ cd android
 
 ## 运行与检查
 
-当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号7。产物在`app/build/outputs/apk/debug/`。这只是原生基础开发包，不是完整局域网版。开发包在前台保持亮屏便于真机验证，release没有该调试行为。
+当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号8。产物在`app/build/outputs/apk/debug/`。这只是原生基础开发包，不是完整局域网版。开发包在前台保持亮屏便于真机验证，release没有该调试行为。
 
 先用ADB设备清单确认手机唯一目标，再以明确序列号安装，不对清单中的其他设备执行：
 
@@ -60,3 +60,5 @@ APK安装/升级、桌面配置、应用状态写入/恢复、个性化电视同
 传统流处理另对照[AOSP协议](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/protocol.md)：收到CLSE后不再回复，已关闭流的在途消息不能污染下一条串行查询。历史只读路径曾通过索尼实测；当前暂停电视验证，新功能只做本机协议与手机检查；TLS与配对现在使用独立手机适配及固定原生依赖，见[连接实现与验证](../docs/TLS_CONNECTION.zh-CN.md)。
 
 Sync实现对照[AOSP文件协议](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/sync.md)。当前目录映射限定用户0；非零用户尚未适配时停止文件操作。手机文件选择后的设备身份再次核对，不能跨目标沿用。
+
+安装来源、完整APK验签、绑定目标的安装计划、默认HOME与原桌面恢复、逐项观察记录、前台传输及当前边界见[安装实施记录](../docs/INSTALLATION_PIPELINE.zh-CN.md)。

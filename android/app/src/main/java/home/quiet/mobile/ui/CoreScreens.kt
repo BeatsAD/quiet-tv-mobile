@@ -130,18 +130,24 @@ import home.quiet.mobile.task.*
         }
     }
 }
-@Composable fun RecoveryScreen(route: String, state: AssistantState, go: (String) -> Unit) {
+@Composable fun RecoveryScreen(route: String, state: AssistantState, go: (String) -> Unit, restore: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
     if (route == "recovery") {
         QtHeading("每次改变，都有来路", "只恢复有记录、且与当前设备匹配的状态。")
-        QtRow("恢复原桌面", "尚无已应用的桌面配置", icon = Glyph.Home, last = true, onClick = { go("restore") })
+        QtRow("恢复原桌面", if (state.setup?.configured == true) "按此设备的原状态记录恢复" else "尚无已应用的桌面配置", icon = Glyph.Home, last = true, onClick = { go("restore") })
         QtSection("应用恢复"); QtEmpty("暂时没有待恢复应用", "停用或移除后的记录会出现在这里。")
         QtRow("查看完整操作记录", value = "${state.records.size} 条", icon = Glyph.Record, last = true, onClick = { go("records") })
         QtNotice("APK 副本、配置记录与应用私有数据备份各不相同。")
     } else {
         QtHeading("回到熟悉的桌面", state.device?.let { "${it.model}  当前用户 ${it.user}" } ?: "连接后核对当前设备")
-        QtRow("恢复目标", value = "尚无记录"); QtRow("原状态记录", value = "尚无可恢复记录"); QtRow("QuietTV 安装", value = "保留", last = true)
+        QtRow("恢复目标", detail = state.setup?.originalHome ?: "尚无可恢复记录"); QtRow("原状态记录", value = if (state.setup?.originalHome != null) "现场匹配后可恢复" else "尚无记录"); QtRow("QuietTV 安装", value = "保留", last = true)
         QtNotice("不会卸载 QuietTV、清空应用数据或恢复出厂。无记录时不猜测原值。", true)
-        QtButton("恢复原桌面", enabled = false) {}
+        QtButton("恢复原桌面", enabled = state.device?.uniqueIdentity == true && !state.busy && state.setup?.let { it.originalHome != null && it.originalHome != it.desiredHome && it.observedHome == it.desiredHome } == true) { confirm = true }
+    }
+    if (confirm) QtSheet("恢复原默认桌面？", "只恢复此设备与当前用户有记录的默认桌面，其他应用与数据保留。", { confirm = false }) {
+        QtRow("恢复目标", detail = state.setup?.originalHome.orEmpty(), last = true)
+        QtButton("确认恢复") { confirm = false; restore() }
+        QtTextButton("取消") { confirm = false }
     }
 }
 @Composable fun AboutScreen() {

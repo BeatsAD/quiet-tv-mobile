@@ -2,6 +2,7 @@ package home.quiet.mobile.ui
 
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -70,6 +71,20 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         route = next
     }
     fun back() { focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected }
+    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val name = withContext(Dispatchers.IO) { runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull() } ?: "手机安装包.apk"
+            model.chooseApk(uri, name)
+        }
+    }
+    fun homeAction() {
+        if (state.device == null) { go("connect"); return }
+        go("home")
+        if (!state.installRead) { model.readInstallation(); sheet = "home-plan" }
+        else sheet = if (state.setup == null) "home-plan" else if (state.setup?.configured != true || state.setup?.observedHome != state.setup?.desiredHome) "home-configure" else "home-verify"
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { if (pendingPermission == "search") model.search() else {
             model.connect(host, port, if (pairing) pairPort else null, if (pairing) pairCode else null); pairCode = ""
@@ -101,7 +116,8 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     BackHandler(history.isNotEmpty()) { back() }
     LaunchedEffect(route, auto) { if (route == "connect" && auto) networkAction("search") }
     LaunchedEffect(state.busy) { if (state.busy && route == "connect") go("authorize") }
-    LaunchedEffect(state.device) { if (state.device != null && route in setOf("connect", "authorize")) go("home") }
+    LaunchedEffect(state.device?.key) { if (state.device != null && route in setOf("connect", "authorize")) { go("home"); model.readInstallation() } }
+    LaunchedEffect(state.installRead) { if (state.installRead && route == "home" && sheet == "home-plan" && state.setup != null && state.artifact == null) sheet = if (state.setup?.configured == true) "home-verify" else "home-configure" }
     LaunchedEffect(state.preferences.dark) {
         val style = if (state.preferences.dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         (context as? ComponentActivity)?.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
@@ -125,7 +141,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                 if (route.startsWith("personal")) PersonalScreen(route, state, model, ::go, ::back)
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 28.dp)) {
                     when (route) {
-                        "home" -> HomeScreen(state, { sheet = "devices" }, { go(if (state.device == null) "connect" else "device") }, { go("adb-guide") })
+                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { model.disconnect("任务已停止，重新连接后先核对已发送的步骤") })
                         "connect" -> {
                             QtHeading("先连接你的电视", "手机与电视需要在同一可互通的局域网。")
                             QtRow("在电视上开启 ADB 调试", "查看地址、端口和授权方法", icon = Glyph.Info, last = true, onClick = { go("adb-guide") })
@@ -162,7 +178,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                             QtButton(if (state.busy) "等待授权与设备核对" else if (pairing) "返回核对配对信息" else "重新连接", enabled = !state.busy) { if (pairing) go("connect") else networkAction("connect") }
                             QtTextButton("取消连接") { model.disconnect(); pairCode = ""; back() }
                         }
-                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; go("app-detail") }, { notice = "请先选择安装包，核对包名、签名、安卓版本和 ABI 后生成安装计划。" })
+                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; go("app-detail") }, { sheet = "package" })
                         "app-detail" -> AppDetailScreen(state.apps.firstOrNull { it.packageName == appPackage }, { go("ai") })
                         "files" -> FilesScreen(state, model) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey) { go("files") }
@@ -175,7 +191,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                             state.records.forEach { r -> QtGroup { QtRow(r.title, "${recordTime(r.updatedAt)}\n${r.detail}", value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; Spacer(Modifier.height(8.dp)) }
                             QtButton("保存记录文本", secondary = true, onClick = ::saveRecords)
                         }
-                        "recovery", "restore" -> RecoveryScreen(route, state, ::go)
+                        "recovery", "restore" -> RecoveryScreen(route, state, ::go, model::restoreDesktop)
                         "about" -> AboutScreen()
                         "updates" -> {
                             QtHeading("版本更新", "保持手机助手为最新版本。")
@@ -194,6 +210,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                 }
             }
         }
+        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null })
         if (sheet == "devices") QtSheet("你的电视", "连接后重新核对设备身份与当前安卓用户。", { sheet = null }) {
             state.device?.let { QtRow(it.model, "Android ${it.release}  当前用户 ${it.user}", value = "已连接", icon = Glyph.Tv, last = true) }
             state.cached?.let { if (state.device == null) QtRow(it.model, "上次读取 ${recordTime(it.readAt)}", value = "未连接", icon = Glyph.Tv, last = true) }
@@ -236,42 +253,6 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     }
 }
 
-@Composable private fun HomeScreen(state: AssistantState, menu: () -> Unit, action: () -> Unit, guide: () -> Unit) {
-    val c = LocalPrototypeColors.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = menu), verticalAlignment = Alignment.CenterVertically) {
-        Text(state.device?.model ?: "尚未连接电视", Modifier.weight(1f), color = c.ink, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.7).sp)
-        QtIcon(Glyph.Chevron, color = c.muted, size = 18.dp)
-    }
-    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        QtIcon(Glyph.Link, color = c.muted, size = 13.dp); Text(if (state.device == null) "局域网连接" else "局域网已连接", color = c.muted, fontSize = 12.sp)
-        state.device?.let { Text("Android ${it.release}", color = c.muted, fontSize = 12.sp) }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 20.dp).height(232.dp).clickable(role = Role.Button, onClick = action), contentAlignment = Alignment.Center) {
-        val pictureWidth = maxWidth
-        val pictureHeight = pictureWidth * (992f / 1586f)
-        Box(Modifier.requiredSize(pictureWidth, pictureHeight)) {
-            Image(painterResource(if (state.preferences.dark) R.drawable.tv_coast_dark else R.drawable.tv_coast_light), "电视连接预览", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            Box(Modifier.offset(x = pictureWidth * .063f, y = pictureHeight * .114f).width(pictureWidth * .874f).height(pictureHeight * .741f)
-                .background(Color(0xF2080E18)), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    QtIcon(if (state.device == null) Glyph.Link else Glyph.Success, color = Color(0xFF64B4FF), size = 23.dp)
-                    Text(if (state.device == null) "等待连接电视" else "设备信息已读取", color = Color(0xFFF5F7FA), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (state.device == null) "连接后即可安装与管理 QuietTV" else "下一步核对安装与配置条件", color = Color(0xFFBDC6D5), fontSize = 11.sp)
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(22.dp))
-    Text(if (state.device == null) "开始使用" else "下一步", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
-    Text(if (state.device == null) "开始使用 QuietTV" else "核对电视信息", color = c.ink, fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.SemiBold)
-    Text(if (state.device == null) "手机与电视接入同一局域网，并在电视上开启 ADB 调试。" else "已识别电视，核对系统与安装条件后继续。", color = c.muted, fontSize = 14.sp, lineHeight = 23.sp, modifier = Modifier.padding(top = 8.dp))
-    QtButton(if (state.device == null) "连接电视" else "查看设备信息", enabled = state.ready && !state.busy, home = true, onClick = action)
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = guide).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-        Text("如何开启电视 ADB", color = c.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-        QtIcon(Glyph.Chevron, color = c.accent, size = 18.dp)
-    }
-}
 @Composable private fun ToolsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     QtHeading("工具", "日常控制与维护，按需使用。")
     QtSection("电视控制", true)
