@@ -11,24 +11,31 @@ import java.net.Socket
 import java.security.MessageDigest
 
 /** A single, serial, traditional TCP ADB session. No automatic retry or writes. */
-class AdbClient : Closeable {
+class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Socket)? = null) : Closeable {
     @Volatile private var socket: Socket? = null
+    @Volatile private var closed = false
     private var nextId = 1
     private var maxPayload = 4096
-    fun connect(endpoint: Endpoint, identity: AdbIdentity, awaitingAuthorization: () -> Unit) {
+    @Volatile var tlsNegotiated = false
+        private set
+    fun connect(endpoint: Endpoint, identity: AdbIdentity, requireTls: Boolean = false, awaitingAuthorization: () -> Unit) {
+        check(!closed && socket == null) { "连接已停止，请创建新会话" }
         val connection = Socket()
         socket = connection
         try {
+            if (closed) throw IOException("连接已取消")
             connection.connect(InetSocketAddress(endpoint.host, endpoint.port), 8000)
             connection.soTimeout = 60000
             connection.tcpNoDelay = true
             send(AdbPacket(AdbPacket.CNXN, 0x01000000, 4096, "host::\u0000".toByteArray()))
             var challenges = 0
+            var encrypted = false
             while (true) {
                 val packet = receive()
                 when (packet.command) {
-                    AdbPacket.CNXN -> { require(packet.arg1 in 1..AdbPacket.MAX_PAYLOAD) { "ADB 最大帧长无效" }; maxPayload = minOf(packet.arg1, 65536); connection.soTimeout = 15000; return }
+                    AdbPacket.CNXN -> { require(!requireTls || encrypted) { "配对后的连接端口未提供 TLS，请核对连接端口" }; require(packet.arg1 in 1..AdbPacket.MAX_PAYLOAD) { "ADB 最大帧长无效" }; maxPayload = minOf(packet.arg1, 65536); socket?.soTimeout = 15000; return }
                     AdbPacket.AUTH -> {
+                        require(!encrypted && !requireTls) { "此端口要求传统授权，请核对无线调试连接端口" }
                         require(packet.arg0 == 1 && packet.payload.size == 20) { "ADB 认证响应无效" }
                         when (++challenges) {
                             1 -> send(AdbPacket(AdbPacket.AUTH, 2, 0, identity.sign(packet.payload)))
@@ -36,7 +43,12 @@ class AdbClient : Closeable {
                             else -> throw IOException("电视未接受授权，请在电视上核对调试确认框")
                         }
                     }
-                    AdbPacket.STLS -> throw IOException("此端口要求 TLS 无线配对，当前开发包尚未开放该连接方式")
+                    AdbPacket.STLS -> {
+                        val upgrade = tlsUpgrade ?: throw IOException("此客户端未配置 TLS 配对连接通道")
+                        require(!encrypted && packet.arg0 == 0x01000000) { "TLS 握手版本或状态无效" }
+                        send(AdbPacket(AdbPacket.STLS, 0x01000000, 0))
+                        socket = upgrade(connection, identity, endpoint); encrypted = true; tlsNegotiated = true
+                    }
                     else -> throw IOException("目标未返回有效 ADB 握手，请核对调试端口")
                 }
             }
@@ -70,7 +82,7 @@ class AdbClient : Closeable {
     private fun readShell(command: String) = serviceBytes("shell:$command", 1024 * 1024).toString(Charsets.UTF_8).trim()
     private fun checked(command: String): String {
         val marker = "QT" + UUID.randomUUID().toString().replace("-", "")
-        val raw = readShell(command + "; __qt_rc=$?; printf '\\n" + marker + ":%s\\n' \"$" + "__qt_rc\"")
+        val raw = readShell("( $command ); __qt_rc=$?; echo; echo \"$marker:" + "$" + "__qt_rc\"")
         val result = Regex("(?:^|\\r?\\n)" + marker + ":([0-9]{1,3})$").find(raw)
             ?: throw IOException("电视没有返回可核对的退出状态，结果待核对")
         val code = result.groupValues[1].toInt()
@@ -104,7 +116,7 @@ class AdbClient : Closeable {
         checked("input text " + RemotePaths.quote(value.replace(" ", "%s")))
     }
     @Synchronized fun assertCurrentUser(expected: Int) {
-        require(readShell("am get-current-user").toIntOrNull() == expected) { "电视当前用户已变化，请重新连接并核对" }
+        require(currentUser() == expected) { "电视当前用户已变化，请重新连接并核对" }
     }
     @Synchronized fun deleteDownload(file: RemoteFile) {
         RemotePaths.download(file.path)
@@ -124,9 +136,7 @@ class AdbClient : Closeable {
         val abi = property("ro.product.cpu.abi")
         val fingerprint = property("ro.build.fingerprint")
         val serial = property("ro.serialno")
-        val userText = readShell("am get-current-user")
-        val user = userText.toIntOrNull()?.takeIf { it >= 0 }
-            ?: throw IOException("无法核对当前安卓用户，当前固件需补充用户识别适配")
+        val user = currentUser()
         require(model.isNotBlank() && fingerprint.isNotBlank() && abi.isNotBlank()) { "设备身份字段不完整，暂不保存连接结论" }
         // Some vendors omit a unique serial. Such a profile cannot be safely identified after reconnect.
         val verifiedIdentity = serial.isNotBlank() && serial != "unknown"
@@ -134,6 +144,8 @@ class AdbClient : Closeable {
             .joinToString("") { "%02x".format(it) }
         return DeviceSnapshot(key, manufacturer, model, api, release, abi, user, endpoint, System.currentTimeMillis(), verifiedIdentity)
     }
+    private fun currentUser(): Int = readShell("am get-current-user").toIntOrNull()?.takeIf { it >= 0 }
+        ?: parseForegroundUser(readShell("dumpsys activity activities"))
     @Synchronized fun listPackages(user: Int, system: Boolean): List<String> {
         require(user >= 0)
         val output = readShell("pm list packages ${if (system) "-s" else "-3"} --user $user")
@@ -143,7 +155,14 @@ class AdbClient : Closeable {
         }
         return lines.map { it.removePrefix("package:") }.distinct().sorted()
     }
-    override fun close() { val previous = socket; socket = null; runCatching { previous?.close() } }
+    override fun close() { closed = true; val previous = socket; socket = null; runCatching { previous?.close() } }
+}
+
+internal fun parseForegroundUser(output: String): Int {
+    val users = Regex("mResumedActivity:[ \\t]*ActivityRecord\\{[^\\r\\n}]*\\bu([0-9]+)\\b").findAll(output)
+        .mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().toList()
+    if (users.size != 1) throw IOException("无法唯一核对前台安卓用户，请打开电视桌面后重新连接")
+    return users.single()
 }
 
 data class DeviceSnapshot(

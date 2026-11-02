@@ -13,6 +13,8 @@ public interface AssistantDao {
     void updateTask(long id, String state, String detail, boolean sent, String deviceKey, long now);
     @Query("UPDATE tasks SET target=:target, baseline=:baseline, expected=:expected, androidUser=:user, state='RUNNING', sent=1, detail='单项计划已保存，发送后中断需核对', updatedAt=:now WHERE id=:id AND sent=0")
     int prepareSend(long id, String target, String baseline, String expected, int user, long now);
+    @Query("UPDATE tasks SET deviceKey=:deviceKey, androidUser=:user WHERE id=:id")
+    void identifyTask(long id, String deviceKey, int user);
     @Query("SELECT * FROM tasks ORDER BY id DESC LIMIT 100") List<TaskEntry> tasks();
     @Query("SELECT * FROM devices ORDER BY readAt DESC LIMIT 10") List<DeviceEntry> devices();
     @Insert(onConflict = OnConflictStrategy.REPLACE) void saveDevice(DeviceEntry device);

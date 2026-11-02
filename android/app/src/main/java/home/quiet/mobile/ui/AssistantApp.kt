@@ -47,6 +47,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     val focus = LocalFocusManager.current
     var route by rememberSaveable { mutableStateOf("home") }
     var selected by rememberSaveable { mutableStateOf("home") }
+    val bodyScroll = rememberSaveable(route, saver = ScrollState.Saver) { ScrollState(0) }
     val history = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf<String>() }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -55,28 +56,33 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     var auto by rememberSaveable { mutableStateOf(true) }
     var pairing by rememberSaveable { mutableStateOf(false) }
     var pairPort by rememberSaveable { mutableStateOf("") }
-    var pairCode by rememberSaveable { mutableStateOf("") }
+    var pairCode by remember { mutableStateOf("") }
     var pendingPermission by remember { mutableStateOf("search") }
     var appPackage by rememberSaveable { mutableStateOf("") }
     var filePath by rememberSaveable { mutableStateOf("") }
     var fileDeviceKey by rememberSaveable { mutableStateOf("") }
     var report by remember { mutableStateOf("") }
+    var selectedRecord by rememberSaveable { mutableStateOf<Long?>(null) }
     fun go(next: String) {
         focus.clearFocus(); model.stopSearch()
+        if (next !in setOf("connect", "authorize")) pairCode = ""
         if (next in rootRoutes) { history.clear(); selected = next } else if (next != route) history.add(route)
         route = next
     }
     fun back() { focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) { if (pendingPermission == "search") model.search() else model.connect(host, port) }
+        if (granted) { if (pendingPermission == "search") model.search() else {
+            model.connect(host, port, if (pairing) pairPort else null, if (pairing) pairCode else null); pairCode = ""
+        } }
         else notice = "局域网访问尚未获准，可在手机设置中允许后重试。"
     }
     fun networkAction(action: String) {
         focus.clearFocus()
         if (Build.VERSION.SDK_INT >= 37 && context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != PackageManager.PERMISSION_GRANTED) {
             pendingPermission = action; permission.launch("android.permission.ACCESS_LOCAL_NETWORK")
-        } else if (action == "search") model.search() else if (pairing) notice = "此版本正在接入 TLS 配对通道，请先使用电视实际支持的传统网络调试。配对码不会被保存。"
-        else model.connect(host, port)
+        } else if (action == "search") model.search() else {
+            model.connect(host, port, if (pairing) pairPort else null, if (pairing) pairCode else null); pairCode = ""
+        }
     }
     val reportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) scope.launch {
@@ -117,7 +123,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                     }
                 }
                 if (route.startsWith("personal")) PersonalScreen(route, state, model, ::go, ::back)
-                else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 28.dp)) {
+                else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 28.dp)) {
                     when (route) {
                         "home" -> HomeScreen(state, { sheet = "devices" }, { go(if (state.device == null) "connect" else "device") }, { go("adb-guide") })
                         "connect" -> {
@@ -128,14 +134,18 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                                 QtEmpty(if (state.searching) "正在搜索附近的电视" else if (state.discoveries.isEmpty()) "未发现广播服务" else "发现 ${state.discoveries.size} 台设备",
                                     if (state.searching) "查找同一局域网内的 ADB 服务" else state.searchMessage, Glyph.Tv)
                                 if (state.discoveries.isNotEmpty()) QtGroup { state.discoveries.forEachIndexed { i, d ->
-                                    QtRow(d.name, "${d.host}:${d.port}", value = "待授权", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = { host = d.host; port = d.port.toString(); auto = false; model.connect(host, port) })
+                                    QtRow(d.name, "${d.host}:${d.port}", value = if (d.kind == home.quiet.mobile.adb.AdbServiceKind.Pairing) "输入配对码" else "待授权", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
+                                        host = d.host; auto = false
+                                        if (d.kind == home.quiet.mobile.adb.AdbServiceKind.Pairing) { pairPort = d.port.toString(); pairing = true; pairCode = "" }
+                                        else { port = d.port.toString(); pairing = false; model.connect(host, port) }
+                                    })
                                 } }
                                 QtButton(if (state.searching) "正在搜索" else "重新搜索", secondary = true, enabled = !state.searching) { networkAction("search") }
                                 QtNotice("未找到电视？请确认已开启 ADB 调试，或使用 IP 连接。")
                             } else {
                                 QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP")
                                 QtField("连接端口", port, { port = it.filter(Char::isDigit).take(5) }, numeric = true)
-                                QtTextButton(if (pairing) "收起无线调试配对" else "电视要求输入配对码？") { pairing = !pairing }
+                                QtTextButton(if (pairing) "收起无线调试配对" else "电视要求输入配对码？") { pairing = !pairing; if (!pairing) pairCode = "" }
                                 if (pairing) {
                                     QtField("配对端口", pairPort, { pairPort = it.filter(Char::isDigit).take(5) }, numeric = true)
                                     QtField("六位配对码", pairCode, { pairCode = it.filter(Char::isDigit).take(6) }, "输入电视上显示的配对码", numeric = true)
@@ -149,7 +159,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                             QtHeading("请看一下电视", "首次连接时，请在电视上允许此手机的调试请求。")
                             QtGroup { QtRow("连接地址", value = "$host:$port"); QtRow("当前阶段", value = state.phase); QtRow("连接方式", value = if (pairing) "无线配对" else "局域网 ADB", last = true) }
                             QtNotice("请核对授权提示。设备响应通过后，助手会自动继续。")
-                            QtButton(if (state.busy) "等待授权与设备核对" else "重新连接", enabled = !state.busy) { networkAction("connect") }
+                            QtButton(if (state.busy) "等待授权与设备核对" else if (pairing) "返回核对配对信息" else "重新连接", enabled = !state.busy) { if (pairing) go("connect") else networkAction("connect") }
                             QtTextButton("取消连接") { model.disconnect(); pairCode = ""; back() }
                         }
                         "apps" -> AppListScreen(state, model::readApps, { appPackage = it; go("app-detail") }, { notice = "请先选择安装包，核对包名、签名、安卓版本和 ABI 后生成安装计划。" })
@@ -162,7 +172,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "records" -> {
                             QtHeading("操作记录", "连接、变更与恢复，保留每一步结果。")
                             if (state.records.isEmpty()) QtEmpty("还没有操作记录", "连接与管理后，可在这里查看结果。", Glyph.Record)
-                            state.records.forEach { r -> QtGroup { QtRow(r.title, "${recordTime(r.updatedAt)}\n${r.detail}", value = recordStatus(r.state), icon = Glyph.Record, last = true) }; Spacer(Modifier.height(8.dp)) }
+                            state.records.forEach { r -> QtGroup { QtRow(r.title, "${recordTime(r.updatedAt)}\n${r.detail}", value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; Spacer(Modifier.height(8.dp)) }
                             QtButton("保存记录文本", secondary = true, onClick = ::saveRecords)
                         }
                         "recovery", "restore" -> RecoveryScreen(route, state, ::go)
@@ -194,6 +204,34 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             Text(report, color = c.ink, fontSize = 13.sp, lineHeight = 21.sp)
             QtButton("保存反馈文件") { sheet = null; reportPicker.launch("QuietTV助手_问题反馈.txt") }
         }
+        state.identityConflict?.let { conflict -> QtSheet("设备身份发生变化", "这个地址的设备、固件或安卓用户与上次记录不同。核对后重新建立连接，历史记录会保留。", model::cancelIdentityChange) {
+            QtSection("上次记录", true)
+            QtGroup {
+                QtRow("设备", value = "${conflict.previous.manufacturer}  ${conflict.previous.model}")
+                QtRow("系统与用户", value = "Android ${conflict.previous.release}  用户 ${conflict.previous.androidUser}", last = true)
+            }
+            QtSection("本次读取")
+            QtGroup {
+                QtRow("设备", value = "${conflict.candidate.manufacturer}  ${conflict.candidate.model}")
+                QtRow("系统与用户", value = "Android ${conflict.candidate.release}  用户 ${conflict.candidate.user}", last = true)
+            }
+            if (!conflict.candidate.uniqueIdentity) QtNotice("缺少稳定设备标识，只能本次只读连接，不保存新的设备绑定。", true)
+            QtButton(if (conflict.candidate.uniqueIdentity) "确认此设备并重新绑定" else "只读连接这台设备", onClick = model::confirmIdentityChange)
+            QtTextButton("取消", onClick = model::cancelIdentityChange)
+        } }
+        selectedRecord?.let { id -> state.records.firstOrNull { it.id == id }?.let { record ->
+            QtSheet(record.title, "${recordTime(record.updatedAt)}  ${recordStatus(record.state)}", { selectedRecord = null }) {
+                QtGroup {
+                    QtRow("执行结果", detail = record.detail)
+                    QtRow("安卓用户", value = if (record.androidUser >= 0) record.androidUser.toString() else "尚未记录")
+                    QtRow("操作目标", detail = record.target.ifBlank { "本次没有写入目标" })
+                    QtRow("原状态", detail = record.baseline.ifBlank { "没有系统变更基线" })
+                    QtRow("预期结果", detail = record.expected.ifBlank { "只读查询" }, last = true)
+                }
+                if (record.state == "UNKNOWN") QtNotice("指令可能已经发出，请重新连接并核对现场结果。此记录不会触发自动重发。", true)
+                QtButton("关闭") { selectedRecord = null }
+            }
+        } }
         notice?.let { message -> QtSheet("QuietTV 助手", message, { notice = null }) { QtButton("知道了") { notice = null } } }
     }
 }
@@ -262,7 +300,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         QtRow("帮助反馈", icon = Glyph.Record, last = true, onClick = { go("help") })
     }
 }
-internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "authorize" to "连接授权", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情",
+internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "authorize" to "等待电视授权", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情",
     "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "首页问候语", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
     "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"

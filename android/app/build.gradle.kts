@@ -11,7 +11,7 @@ android {
         applicationId = "home.quiet.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
+        versionCode = 7
         versionName = "0.1.0"
         resValue("string", "app_name", "QuietTV 助手")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -57,6 +57,9 @@ dependencies {
     annotationProcessor(libs.room.compiler)
     implementation(libs.datastore.preferences)
     implementation(libs.coroutines.android)
+    implementation(libs.adb.pairing)
+    implementation(libs.conscrypt)
+    implementation(libs.bcpkix)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test)

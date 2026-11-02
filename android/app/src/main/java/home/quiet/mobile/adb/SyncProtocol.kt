@@ -53,7 +53,7 @@ internal class SyncProtocol(input: InputStream, private val output: OutputStream
     }
     fun send(path: String, source: InputStream, length: Long, progress: (Long) -> Unit): Long {
         require(length in 0..512L * 1024 * 1024) { "单文件传输上限为 512 MB" }
-        request("SEND", "$path,33204") // regular file, 0644; never a block device or symlink.
+        request("SEND", "$path,33188") // regular file, 0644; never a block device or symlink.
         val buffer = ByteArray(65536); var total = 0L
         while (true) {
             val n = source.read(buffer); if (n == -1) break; if (n == 0) continue

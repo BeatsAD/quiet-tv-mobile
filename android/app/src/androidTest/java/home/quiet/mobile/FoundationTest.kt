@@ -90,6 +90,26 @@ class FoundationTest {
         try { assertEquals("FAILED", reopened.assistantDao().tasks().first().state) }
         finally { reopened.close() }
     }
+    @Test fun pairingCodeIsNotRestoredAndInvalidCodeDoesNotCreateANetworkTask() {
+        lateinit var model: AssistantViewModel
+        ui.activityRule.scenario.onActivity { model = ViewModelProvider(it)[AssistantViewModel::class.java] }
+        ui.waitUntil(10000) { model.state.value.ready }
+        val application = ui.activity.application as QuietApplication
+        val records = application.database.assistantDao().tasks().map { it.id }
+        ui.onNode(hasText("连接电视") and hasClickAction()).performClick()
+        ui.onNodeWithText("IP 连接").performClick()
+        ui.onNodeWithContentDescription("电视 IP 地址").performTextReplacement("127.0.0.1")
+        ui.onNodeWithText("电视要求输入配对码？").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("配对端口").performScrollTo().performTextReplacement("1")
+        ui.onNodeWithContentDescription("六位配对码").performScrollTo().performTextReplacement("123456")
+        ui.activityRule.scenario.recreate()
+        val code = ui.onNodeWithContentDescription("六位配对码").performScrollTo().fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text
+        assertEquals("", code)
+        ui.onNodeWithText("配对并连接").performScrollTo().performClick()
+        ui.onNodeWithText("请输入电视显示的六位配对码").assertExists()
+        assertEquals(records, application.database.assistantDao().tasks().map { it.id })
+        assertFalse(model.state.value.busy); assertNull(model.state.value.device)
+    }
     @Test fun themeSwitchWorksBothWaysAndSurvivesRecreation() {
         lateinit var model: AssistantViewModel
         ui.activityRule.scenario.onActivity { model = ViewModelProvider(it)[AssistantViewModel::class.java] }

@@ -11,10 +11,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,6 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -64,6 +67,7 @@ import kotlinx.coroutines.withContext
     val scope = rememberCoroutineScope()
     var pickingAvatar by rememberSaveable { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
+    val pageScroll = rememberSaveable(route, saver = LazyListState.Saver) { LazyListState() }
     fun change(value: PersonalSettings) = model.setPersonal(value)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -97,7 +101,7 @@ import kotlinx.coroutines.withContext
         change(if (saver) p.copy(saverMedia = m.id) else if (m.kind == "video") p.copy(wallpaper = m.id, rotation = 0)
             else p.copy(wallpaper = m.id, staticWallpaper = m.id, rotation = p.staticRotation))
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = pageScroll, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp)) {
         if (route == "personal") item { QtHeading("个性化", "壁纸、屏保与桌面显示，随调整即时预览。") }
         stickyHeader {
             PersonalPreview(if (route == "personal-greeting") draft else p,
@@ -235,21 +239,26 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
     val c = LocalPrototypeColors.current
     Column(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
         Row { Text(title, Modifier.weight(1f), color = c.ink, fontSize = 15.sp); Text(if (title == "淡入时间") String.format(Locale.CHINA, "%.1f 秒", value / 1000f) else "$value%", color = c.muted, fontSize = 13.sp) }
-        Slider(value.toFloat(), { change((it / step).toInt() * step) }, valueRange = min.toFloat()..max.toFloat(), steps = (max - min) / step - 1,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$screen$title" },
-            colors = SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent, inactiveTrackColor = c.soft))
+        Spacer(Modifier.height(9.dp))
+        QtRangeSlider("$screen$title", value, min, max, step, change)
     }
 }
 @Composable private fun PersonalPreview(p: PersonalSettings, media: PersonalMedia?, saver: Boolean, second: Boolean) {
     val c = LocalPrototypeColors.current
     var clock by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); clock = Date() } }
+    val fade = if (saver) 600 else if (second) p.secondFade else p.homeFade
+    val fadeAlpha = remember { Animatable(0f) }
+    LaunchedEffect(media?.id, saver, second, fade) {
+        fadeAlpha.snapTo(if (fade == 0) 1f else 0f)
+        if (fade > 0) fadeAlpha.animateTo(1f, tween(fade, easing = CubicBezierEasing(.25f, .1f, .25f, 1f)))
+    }
     Column(Modifier.fillMaxWidth().background(c.background).padding(top = 8.dp, bottom = 14.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp).padding(bottom = 9.dp)) {
             Text(if (saver) "屏保预览" else if (second) "第二屏预览" else "首页预览", Modifier.weight(1f), color = c.muted, fontSize = 12.sp)
             Text("仅预览", color = c.accent, fontSize = 12.sp)
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9).border(2.dp, Color(0xFF3B3C40), RoundedCornerShape(9.dp)).clip(RoundedCornerShape(9.dp)).background(Color(0xFF080D17))) {
+        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9).graphicsLayer { alpha = fadeAlpha.value }.border(2.dp, Color(0xFF3B3C40), RoundedCornerShape(9.dp)).clip(RoundedCornerShape(9.dp)).background(Color(0xFF080D17))) {
             val width = maxWidth; val height = maxHeight
             val blur = if (saver) 0 else if (second) p.secondBlur else p.homeBlur
             val brightness = if (saver) 100 else if (second) p.secondBrightness else p.homeBrightness
@@ -260,7 +269,7 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
                 if (p.saverTime) Text(SimpleDateFormat("HH:mm", Locale.CHINA).format(clock), fontSize = 44.sp, color = Color.White)
                 if (p.saverWeather) Text("天气待同步", fontSize = 12.sp, color = Color.White)
             } else if (second) Column(Modifier.fillMaxSize().padding(horizontal = width * .14f, vertical = height * .12f), verticalArrangement = Arrangement.SpaceAround) {
-                repeat(2) { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { repeat(4) { PreviewApp(it, p.secondNames) } } }
+                repeat(2) { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { repeat(4) { PreviewApp(row * 4 + it, p.secondNames) } } }
             } else {
                 Column(Modifier.align(if (p.layout == "gallery") Alignment.TopCenter else Alignment.TopStart).padding(top = height * .11f, start = if (p.layout == "gallery") 0.dp else width * .06f),
                     horizontalAlignment = if (p.layout == "gallery") Alignment.CenterHorizontally else Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -286,11 +295,14 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
     }
 }
 @Composable private fun PreviewApp(index: Int, title: Boolean) {
-    val icons = listOf(Glyph.Play, Glyph.Tv, Glyph.Files, Glyph.Settings)
-    val names = listOf("视频", "电视", "文件", "设置")
+    // The prototype's scene labels are only used inside the explicitly marked phone preview.
+    // They never populate the queried TV package list or install/eligibility decisions.
+    val icons = listOf(Glyph.Video, Glyph.Play, Glyph.Video, Glyph.Download, Glyph.Backpack, Glyph.Package, Glyph.Settings, Glyph.Home)
+    val names = listOf("云视听小电视", "飞牛TV", "天光云影", "迅雷云盘", "当贝市场（索尼版）", "打印后台", "系统设置", "索尼当贝桌面")
+    val colors = listOf(0xFFAF52DE, 0xFF007AFF, 0xFFFF9500, 0xFF007AFF, 0xFF007AFF, 0xFF8E8E93, 0xFF8E8E93, 0xFF30B85B)
     Column(Modifier.width(42.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        QtIconBox(icons[index], size = 30.dp)
-        if (title) Text(names[index], color = Color.White, fontSize = 7.sp, lineHeight = 10.sp)
+        QtIconBox(icons[index], Color(colors[index]), size = 30.dp, iconSize = 19.dp)
+        if (title) Text(names[index], color = Color.White, fontSize = 7.sp, lineHeight = 10.sp, maxLines = 1, modifier = Modifier.wrapContentWidth(unbounded = true))
     }
 }
 @Composable fun MediaPicture(media: PersonalMedia?, modifier: Modifier, play: Boolean = false, sound: Boolean = false) {

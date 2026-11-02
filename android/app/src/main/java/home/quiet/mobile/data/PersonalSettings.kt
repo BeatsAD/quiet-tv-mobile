@@ -54,8 +54,8 @@ data class PersonalSettings(
 }
 data class PersonalMedia(val id: String, val name: String, val kind: String, val uri: String = "", val bytes: Long = 0) {
     companion object {
-        val builtIn = listOf(PersonalMedia("default", "默认主题", "theme"), PersonalMedia("daily", "每日一图", "daily"),
-            PersonalMedia("coast", "晴日海岸", "image"), PersonalMedia("mountains", "山间晨雾", "image"))
+        val builtIn = listOf(PersonalMedia("default", "默认颜色主题", "theme"), PersonalMedia("daily", "每日壁纸", "daily"),
+            PersonalMedia("coast", "大苏尔海岸", "image"), PersonalMedia("mountains", "大苏尔群山", "image"))
         fun encode(media: List<PersonalMedia>) = JSONArray().apply { media.forEach { m -> put(JSONObject().apply {
             put("id", m.id); put("name", m.name); put("kind", m.kind); put("uri", m.uri); put("bytes", m.bytes)
         }) } }.toString()

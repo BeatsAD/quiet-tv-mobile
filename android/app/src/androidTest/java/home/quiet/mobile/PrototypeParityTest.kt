@@ -56,8 +56,16 @@ class PrototypeParityTest {
             ui.onNodeWithContentDescription("首页显示的文字").performTextReplacement("欢迎回来")
             ui.onNodeWithText("保存问候语").performScrollTo().performClick()
             ui.waitUntil(5000) { m.state.value.preferences.personal.greetingText == "欢迎回来" }
-            ui.runOnUiThread { m.setPersonal(m.state.value.preferences.personal.copy(homeBlur = 15, secondBlur = 65, homeBrightness = 90, secondBrightness = 45)) }
+            ui.onNodeWithContentDescription("首页模糊度").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(15f) }
+            ui.waitUntil(5000) { m.state.value.preferences.personal.homeBlur == 15 }
+            ui.onNodeWithContentDescription("首页亮度").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(90f) }
+            ui.waitUntil(5000) { m.state.value.preferences.personal.homeBrightness == 90 }
+            ui.onNodeWithText("第二屏").performScrollTo().performClick()
+            ui.onNodeWithContentDescription("第二屏模糊度").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(65f) }
+            ui.waitUntil(5000) { m.state.value.preferences.personal.secondBlur == 65 }
+            ui.onNodeWithContentDescription("第二屏亮度").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(45f) }
             ui.waitUntil(5000) { m.state.value.preferences.personal.secondBrightness == 45 }
+            screenshot("personal-display-ranges")
             ui.activityRule.scenario.recreate()
             ui.waitUntil(10000) { m.state.value.preferences.personal.secondBrightness == 45 }
             val p = m.state.value.preferences.personal

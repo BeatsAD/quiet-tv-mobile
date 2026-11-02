@@ -46,7 +46,10 @@ class SyncProtocolTest {
         fun readInt() = Integer.reverseBytes(input.readInt())
         fun readId(): String { val bytes = ByteArray(4); input.readFully(bytes); return bytes.toString(Charsets.US_ASCII) }
         assertEquals("SEND", readId()); val path = ByteArray(readInt()); input.readFully(path)
-        assertEquals("/sdcard/Download/x,33204", path.toString(Charsets.UTF_8))
+        val target = path.toString(Charsets.UTF_8)
+        assertEquals("/sdcard/Download/x", target.substringBeforeLast(','))
+        val mode = target.substringAfterLast(',').toInt()
+        assertEquals(0x8000, mode and 0xf000); assertEquals(0x1a4, mode and 0x1ff) // regular + 0644
         val reconstructed = ByteArrayOutputStream()
         while (true) { val id = readId(); val n = readInt(); if (id == "DONE") break
             assertEquals("DATA", id); assertTrue(n in 1..65536); val chunk = ByteArray(n); input.readFully(chunk); reconstructed.write(chunk)

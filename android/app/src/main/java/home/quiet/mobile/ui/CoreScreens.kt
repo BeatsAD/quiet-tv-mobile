@@ -99,7 +99,7 @@ import home.quiet.mobile.task.*
                 QtRow("网络通道", value = if (state.device == null) "未连接" else "可达")
                 QtRow("设备身份", detail = state.device?.let { "${it.model}  Android ${it.release}  用户 ${it.user}" }, value = if (state.device == null) "未核对" else "已核对")
                 QtRow("ADB 授权", value = if (state.device == null) "待确认" else "可用", last = true)
-                QtButton("检查连接", secondary = true) { go("connect") }
+                QtButton(if (state.busy) "正在检查" else "检查连接", secondary = true, enabled = !state.busy) { if (state.device == null) go("connect") else model.checkConnection() }
                 if (state.device == null) QtNotice("连接失败不能单独判断电视已关机或 ADB 已关闭。")
                 QtRow("让 AI 分析", icon = Glyph.Ai, last = true, onClick = { go("ai") })
             }

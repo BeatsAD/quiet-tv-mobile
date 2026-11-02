@@ -38,6 +38,30 @@ class ProtocolTest {
         }
         assertThrows(IllegalArgumentException::class.java) { Endpoint.parse("127.0.0.1", "65536") }
     }
+    @Test fun legacyUserFallbackRequiresOneExplicitResumedUser() {
+        assertEquals(10, parseForegroundUser("mResumedActivity: ActivityRecord{abc u10 package.name/.Home t2}"))
+        assertEquals(0, parseForegroundUser("mResumedActivity: ActivityRecord{a u0 pkg/.Home}\nmResumedActivity: ActivityRecord{b u0 pkg/.Home}"))
+        listOf("mResumedActivity: null", "mResumedActivity: ActivityRecord{abc package.name/.Home}", "mResumedActivity: ActivityRecord{a u0 pkg/.Home}\nmResumedActivity: ActivityRecord{b u10 pkg/.Home}").forEach {
+            assertThrows(java.io.IOException::class.java) { parseForegroundUser(it) }
+        }
+    }
+    @Test fun requiredTlsNeverSendsTraditionalAuthorization() {
+        ServerSocket(0).use { listener ->
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val peer = executor.submit<Boolean> { listener.accept().use { socket ->
+                    socket.soTimeout = 5000
+                    AdbPacket.readFrom(socket.getInputStream())
+                    AdbPacket(AdbPacket.AUTH, 1, 0, ByteArray(20)).writeTo(socket.getOutputStream())
+                    socket.getInputStream().read() == -1
+                } }
+                AdbClient().use { client -> assertThrows(IllegalArgumentException::class.java) {
+                    client.connect(Endpoint("127.0.0.1", listener.localPort), identity(), requireTls = true) { fail("No traditional prompt") }
+                } }
+                assertTrue(peer.get(5, TimeUnit.SECONDS))
+            } finally { executor.shutdownNow() }
+        }
+    }
     @Test fun rsaSignatureAndAndroidPublicKeyEncoding() {
         val identity = identity()
         val token = ByteArray(20) { it.toByte() }
@@ -96,6 +120,40 @@ class ProtocolTest {
                     assertEquals("armeabi-v7a", device.abi); assertTrue(device.uniqueIdentity)
                 }
                 assertTrue(authorizationPrompted); assertEquals(8, remote.get(8, TimeUnit.SECONDS).size)
+            } finally { executor.shutdownNow() }
+        }
+    }
+    @Test fun typedCommandsRequireTheirOwnExitMarkerAndRejectNonzeroStatus() {
+        ServerSocket(0).use { listener ->
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val server = executor.submit { listener.accept().use { socket ->
+                    socket.soTimeout = 5000
+                    val input = socket.getInputStream(); val output = socket.getOutputStream()
+                    assertEquals(AdbPacket.CNXN, AdbPacket.readFrom(input).command)
+                    AdbPacket(AdbPacket.CNXN, 0x01000000, 4096).writeTo(output)
+                    listOf(19, 4, 21).forEachIndexed { index, key ->
+                        val open = AdbPacket.readFrom(input)
+                        assertEquals(AdbPacket.OPEN, open.command)
+                        val command = open.payload.toString(Charsets.UTF_8)
+                        assertTrue(command.startsWith("shell:( input keyevent $key );"))
+                        assertTrue(command.contains("; echo; echo"))
+                        val marker = requireNotNull(Regex("QT[a-f0-9]{32}").find(command)).value
+                        AdbPacket(AdbPacket.OKAY, 99, open.arg0).writeTo(output)
+                        val response = when (index) { 0 -> "$marker:0"; 1 -> "QTwrong:0"; else -> "$marker:7" }
+                        AdbPacket(AdbPacket.WRTE, 99, open.arg0, "output\r\n$response\r\n".toByteArray()).writeTo(output)
+                        assertEquals(AdbPacket.OKAY, AdbPacket.readFrom(input).command)
+                        AdbPacket(AdbPacket.CLSE, 99, open.arg0).writeTo(output)
+                    }
+                } }
+                AdbClient().use { client ->
+                    client.connect(Endpoint("127.0.0.1", listener.localPort), identity()) {}
+                    client.key(RemoteKey.Up)
+                    assertThrows(java.io.IOException::class.java) { client.key(RemoteKey.Back) }
+                    val rejected = assertThrows(CommandRejectedException::class.java) { client.key(RemoteKey.Left) }
+                    assertEquals(7, rejected.exitCode)
+                }
+                server.get(10, TimeUnit.SECONDS)
             } finally { executor.shutdownNow() }
         }
     }

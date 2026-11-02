@@ -4,40 +4,66 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import java.io.Closeable
+import java.util.ArrayDeque
 
-data class DiscoveredDevice(val name: String, val host: String, val port: Int)
+enum class AdbServiceKind(val service: String) { Legacy("_adb._tcp."), TlsConnect("_adb-tls-connect._tcp."), Pairing("_adb-tls-pairing._tcp.") }
+data class DiscoveredDevice(val name: String, val host: String, val port: Int, val kind: AdbServiceKind = AdbServiceKind.Legacy)
 
-/** Discovery is limited to advertised traditional ADB services; it never probes a subnet. */
+/** Only advertised ADB services. Resolutions are serial on Android versions with one resolver. */
 class DeviceDiscovery(context: Context) : Closeable {
     private val manager = context.getSystemService(NsdManager::class.java)
-    private var listener: NsdManager.DiscoveryListener? = null
+    private val listeners = mutableMapOf<AdbServiceKind, NsdManager.DiscoveryListener>()
+    private val queue = ArrayDeque<Pair<NsdServiceInfo, AdbServiceKind>>()
+    @Volatile private var generation = 0
+    private var resolving = false
     @Synchronized fun start(found: (DiscoveredDevice) -> Unit, failed: () -> Unit) {
         close()
-        val callback = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(type: String) = Unit
-            override fun onDiscoveryStopped(type: String) = Unit
-            override fun onStartDiscoveryFailed(type: String, error: Int) { failed(); close() }
-            override fun onStopDiscoveryFailed(type: String, error: Int) = Unit
-            override fun onServiceLost(info: NsdServiceInfo) = Unit
-            @Suppress("DEPRECATION") override fun onServiceFound(info: NsdServiceInfo) {
-                if (listener !== this) return
-                val owner = this
-                runCatching { manager.resolveService(info, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(service: NsdServiceInfo, error: Int) = Unit
-                    override fun onServiceResolved(service: NsdServiceInfo) {
-                        if (listener !== owner) return
-                        val host = service.host?.hostAddress ?: return
-                        found(DiscoveredDevice(service.serviceName, host, service.port))
+        val attempt = generation
+        AdbServiceKind.entries.forEach { kind ->
+            val callback = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(type: String) = Unit
+                override fun onDiscoveryStopped(type: String) = Unit
+                override fun onStopDiscoveryFailed(type: String, error: Int) = Unit
+                override fun onServiceLost(info: NsdServiceInfo) = Unit
+                override fun onStartDiscoveryFailed(type: String, error: Int) {
+                    synchronized(this@DeviceDiscovery) {
+                        if (generation != attempt) return
+                        listeners.remove(kind)
+                        if (listeners.isEmpty()) { failed(); close() }
                     }
-                }) }
+                }
+                override fun onServiceFound(info: NsdServiceInfo) {
+                    synchronized(this@DeviceDiscovery) {
+                        if (generation != attempt || queue.size >= 100) return
+                        queue.addLast(info to kind); resolveNext(attempt, found)
+                    }
+                }
             }
+            listeners[kind] = callback
+            try { manager.discoverServices(kind.service, NsdManager.PROTOCOL_DNS_SD, callback) }
+            catch (_: Exception) { listeners.remove(kind) }
         }
-        listener = callback
-        try { manager.discoverServices("_adb._tcp.", NsdManager.PROTOCOL_DNS_SD, callback) }
-        catch (failure: Exception) { failed(); close() }
+        if (listeners.isEmpty()) { failed(); close() }
+    }
+    @Suppress("DEPRECATION") @Synchronized private fun resolveNext(attempt: Int, found: (DiscoveredDevice) -> Unit) {
+        if (resolving || queue.isEmpty() || generation != attempt) return
+        val (info, kind) = queue.removeFirst(); resolving = true
+        fun next() { synchronized(this) { if (generation == attempt) { resolving = false; resolveNext(attempt, found) } } }
+        try { manager.resolveService(info, object : NsdManager.ResolveListener {
+            override fun onResolveFailed(service: NsdServiceInfo, error: Int) = next()
+            override fun onServiceResolved(service: NsdServiceInfo) {
+                if (generation == attempt) {
+                    val host = service.host?.hostAddress
+                    if (host != null && runCatching { Endpoint.parse(host, service.port.toString()) }.isSuccess) {
+                        found(DiscoveredDevice(service.serviceName.replace(Regex("[\\p{Cntrl}]"), " ").take(120), host, service.port, kind))
+                    }
+                }
+                next()
+            }
+        }) } catch (_: Exception) { next() }
     }
     @Synchronized override fun close() {
-        val previous = listener; listener = null
-        if (previous != null) runCatching { manager.stopServiceDiscovery(previous) }
+        generation++; val previous = listeners.values.toList(); listeners.clear(); queue.clear(); resolving = false
+        previous.forEach { runCatching { manager.stopServiceDiscovery(it) } }
     }
 }
