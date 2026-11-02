@@ -485,7 +485,7 @@ export default function Prototype() {
   function homeScreen() {
     const waitingForConnection = !connected && !homeInterrupted && !homeInstalling;
     const completed = !waitingForConnection && setupComplete;
-    const progressVisible = !waitingForConnection && (homeInstalling || homeInterrupted || installed);
+    const progressVisible = !waitingForConnection && !completed && (homeInstalling || homeInterrupted || installed);
     const phoneLogs = homeInterrupted ? [...installLogs[installStage].slice(0, 4), "! channel lost", "> verify on resume"] : homeInstalling ? installLogs[installStage] : ["$ package inspect", "> home.quiet.tv", "> version matched", "> restore saved", configured ? "> config saved" : "$ next: configure", completed ? "> checks: 4/4" : "> ready"];
     const title = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接中断，先核对结果" : !connected ? "开始使用 QuietTV" : completed ? "设置已完成" : configured && !desktop ? "设为默认桌面" : configured ? "验证使用效果" : installed ? "继续配置 QuietTV" : "安装 QuietTV";
     const description = homeInstalling ? "进度显示在电视画面中，请保持连接" : homeInterrupted ? "先重新读取安装状态，再继续未完成的步骤" : !connected ? connection === "remote" ? "检查内置远程通道与电视绑定，再核对管理授权。" : "手机与电视接入同一局域网，并在电视上开启 ADB 调试。" : configured && !desktop ? "QuietTV 已安装，设为默认桌面后继续验证。" : configured ? "配置已保存，请分别确认 HOME、启动与待机表现" : installed ? "QuietTV 已安装，继续完成桌面与权限配置" : "已识别电视，按适配方案安装与配置";
@@ -495,9 +495,9 @@ export default function Prototype() {
     return <div className="qt-home qt-install-home">
       <button className="qt-home-device" disabled={busy} onClick={() => setSheet("devices")}><h1>{waitingForConnection ? "尚未连接电视" : "客厅索尼电视"}</h1><ChevronRightIcon /></button>
       <div className="qt-home-meta">{waitingForConnection ? <><span><Link2Icon />{connection === "remote" ? "远程连接" : "局域网连接"}</span></> : <><span><Link2Icon />{networkLabel}</span><span>Android 12</span><span>{installed ? "QuietTV 已安装" : "QuietTV 未安装"}</span></>}</div>
-      <button className={`qt-tv-preview${progressVisible ? " qt-transfer-scene" : ""}${homeInstalling ? " is-transferring" : homeInterrupted ? " is-paused" : ""}`} disabled={homeInstalling} onClick={() => waitingForConnection || progressVisible ? homeAction() : go("device")} aria-label={waitingForConnection ? "开始连接电视" : progressVisible ? "查看安装配置进度" : "查看电视设备详情"}>
-        <span className="qt-tv-picture"><img src={theme === "light" ? "/assets/quiettv/tv-coast-light.png" : "/assets/quiettv/tv-coast.png"} alt={theme === "light" ? "晴日海岸电视预览" : "海岸夕景电视预览"} draggable={false} />
-          {(waitingForConnection || progressVisible) && <span className="qt-tv-display" role="status" aria-live="polite">
+      <button className={`qt-tv-preview${progressVisible ? " qt-transfer-scene" : ""}${homeInstalling ? " is-transferring" : homeInterrupted ? " is-paused" : ""}`} disabled={homeInstalling} onClick={() => completed ? go("screenshot") : waitingForConnection || progressVisible ? homeAction() : go("device")} aria-label={completed ? "查看电视画面" : waitingForConnection ? "开始连接电视" : progressVisible ? "查看安装配置进度" : "查看电视设备详情"}>
+        <span className="qt-tv-picture"><img src={theme === "light" && !completed ? "/assets/quiettv/tv-coast-light.png" : "/assets/quiettv/tv-coast.png"} alt={completed ? "电视外观" : theme === "light" ? "晴日海岸电视预览" : "海岸夕景电视预览"} draggable={false} />
+          {completed ? <span className="qt-tv-capture"><img src="/assets/quiettv/sony-home.png" alt="QuietTV 电视桌面画面" draggable={false} /></span> : (waitingForConnection || progressVisible) && <span className="qt-tv-display" role="status" aria-live="polite">
             {waitingForConnection ? <Link2Icon /> : homeInstalling ? <ReloadIcon className="qt-tv-busy" /> : homeInterrupted ? <ExclamationTriangleIcon /> : <CheckCircledIcon />}
             <strong>{tvTitle}</strong><span className="qt-tv-detail">{tvDetail}</span>
             {homeInstalling && <><span className="qt-tv-percent">{(installStage + 1) * 25}%</span><span className="qt-tv-progress" role="progressbar" aria-label="电视安装进度" aria-valuenow={(installStage + 1) * 25} aria-valuemin={0} aria-valuemax={100}><span style={{width:`${(installStage + 1) * 25}%`}} /></span></>}

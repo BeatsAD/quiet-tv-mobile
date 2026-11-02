@@ -256,3 +256,14 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 最终截图保存在本地忽略目录 `evidence/completion-redesign/iphone-dark-centered-final.png` 与 `pixel-light-centered-final.png`。此前截图只保留为本地迭代材料，不作为最终设计。
 
 `npm run build`（含运行时完整性检查）及Git差异空白检查通过。28个受保护文件保持完整。此次为浏览器原型视觉修改，未操作真实电视或构建APK。
+
+## 2026-11-02 成功后仅显示电视画面
+
+按用户反馈，安装配置及四项验证完成后，首页移除前景手机、终端日志、数据连接和电视内的任务遮罩，仅保留居中的电视。内屏展示本地 `sony-home.png` 既有 QuietTV 桌面截图，采用 contain 保留完整画面与比例；点击电视进入已有截图大图页。手机主题不再切换成功态电视画面的内容。
+
+- 已目视检查 iPhone 深浅色与 Pixel 10浅色成功首页，电视画面完整显示，居中完成区保留。
+- 浏览器确认成功态中手机、数据流、电视任务遮罩节点数量均为0，截图已解码，原始宽度1920px，使用 contain 展示。
+- 已点击“查看电视画面”进入原有屏幕截图页，展示同一份电视桌面截图，并返回成功首页。
+- 证据位于本地忽略目录 `evidence/completion-tv/iphone-dark.png`、`iphone-light.png`、`pixel-light.png`。本轮只检查成功态与大图入口，未重复安装与中断流程。
+
+`npm run build`（含运行时完整性检查）与Git空白检查通过，28个受保护文件保持完整。此轮没有接入ADB或读取实时电视；所用画面是历史截图，不代表此刻电视状态。功能方案已明确正式实现读取新截图及失败/断连/过期画面的边界。
