@@ -35,30 +35,25 @@ import home.quiet.mobile.task.*
             }
         }
     }
-    val apps = state.apps.filter { when (filter) { "用户应用" -> !it.system; "预装应用" -> it.system; "已处理" -> false; else -> true } }
+    val changes = state.appChanges.filter { it.deviceKey == state.device?.key && it.user == state.device?.user }.distinctBy { it.pkg }
+    val apps = if (filter == "已处理") changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
+        ?: ListedApp(change.pkg, false, change.backup?.label) }
+        else state.apps.filter { when (filter) { "用户应用" -> !it.system; "预装应用" -> it.system; else -> true } }
     if (state.device == null) QtEmpty("连接电视后查看应用", "应用来源与可处理资格会分别核对。", Glyph.Apps)
     else {
         QtButton(if (state.busy) "正在读取" else "读取应用列表", enabled = !state.busy, secondary = true, onClick = refresh)
         Spacer(Modifier.height(12.dp))
         if (state.appsRead && apps.isEmpty()) QtEmpty("此分类下暂无应用", "切换分类，查看其他应用。")
         QtGroup { apps.forEachIndexed { index, app ->
-            QtRow(app.packageName, if (app.system) "系统标记应用  名称与大小待读取" else "用户应用  名称与大小待读取", value = "只读", icon = Glyph.Apps, minHeight = 68.dp, last = index == apps.lastIndex, onClick = { open(app.packageName) })
+            val change = changes.firstOrNull { it.pkg == app.packageName }
+            QtRow(app.label ?: app.packageName, if (filter == "已处理") "操作记录  ${change?.action.orEmpty()}" else
+                (if (app.system) "系统标记应用" else "用户应用") + "  " + (app.bytes?.let(::formatSize) ?: "详情待读取"),
+                value = if (filter == "已处理") when (change?.status) { "APPLIED" -> if (change.expectedInstalled) "已处理" else "已卸载"; "RESTORED" -> "已恢复"; else -> "待核对" }
+                else when (app.enabled) { 0, 1 -> "已启用"; 2, 3, 4 -> "已停用"; else -> "待核对" },
+                icon = Glyph.Apps, minHeight = 68.dp, last = index == apps.lastIndex, enabled = !state.busy, onClick = { open(app.packageName) })
         } }
     }
     QtNotice("预装来源与可处理资格分别判断，未知系统包保持只读。")
-}
-@Composable fun AppDetailScreen(app: ListedApp?, ask: () -> Unit) {
-    val c = LocalPrototypeColors.current
-    if (app == null) { QtEmpty("应用信息尚未读取", "返回列表，重新核对当前设备和应用。"); return }
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        QtIconBox(Glyph.Apps, size = 62.dp); Spacer(Modifier.height(15.dp))
-        Text(app.packageName, color = c.ink, fontSize = 25.sp, textAlign = TextAlign.Center)
-        Text(app.packageName, color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-    }
-    QtRow("应用来源", value = if (app.system) "系统标记应用" else "用户应用")
-    QtRow("当前用户状态", value = "已列出  启用状态待核对", last = true)
-    QtNotice("应用身份、依赖和原状态尚未完整核对，保持只读。", warning = true)
-    QtRow("询问这个应用", "AI 解释用途、影响与恢复条件", icon = Glyph.Ai, last = true, onClick = ask)
 }
 @Composable fun DeviceScreen(state: AssistantState, action: () -> Unit) {
     val c = LocalPrototypeColors.current
@@ -130,12 +125,18 @@ import home.quiet.mobile.task.*
         }
     }
 }
-@Composable fun RecoveryScreen(route: String, state: AssistantState, go: (String) -> Unit, restore: () -> Unit) {
+@Composable fun RecoveryScreen(route: String, state: AssistantState, go: (String) -> Unit, restore: () -> Unit, openApp: (String) -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     if (route == "recovery") {
         QtHeading("每次改变，都有来路", "只恢复有记录、且与当前设备匹配的状态。")
         QtRow("恢复原桌面", if (state.setup?.configured == true) "按此设备的原状态记录恢复" else "尚无已应用的桌面配置", icon = Glyph.Home, last = true, onClick = { go("restore") })
-        QtSection("应用恢复"); QtEmpty("暂时没有待恢复应用", "停用或移除后的记录会出现在这里。")
+        QtSection("应用恢复")
+        val changes = state.appChanges.filter { it.deviceKey == state.device?.key && it.user == state.device?.user && it.status in setOf("APPLIED", "PLANNED") }.distinctBy { it.pkg }
+        if (changes.isEmpty()) QtEmpty("暂时没有待恢复应用", "停用或移除后的记录会出现在这里。")
+        else QtGroup { changes.forEachIndexed { i, change ->
+            QtRow(change.backup?.label ?: change.pkg, if (change.action == "UNINSTALL") "重新安装与私有数据恢复分别处理" else "按原启用状态与现场匹配恢复", value = if (change.status == "PLANNED") "待核对" else "可核对", icon = Glyph.Restore,
+                last = i == changes.lastIndex, enabled = !state.busy, onClick = { openApp(change.pkg) })
+        } }
         QtRow("查看完整操作记录", value = "${state.records.size} 条", icon = Glyph.Record, last = true, onClick = { go("records") })
         QtNotice("APK 副本、配置记录与应用私有数据备份各不相同。")
     } else {

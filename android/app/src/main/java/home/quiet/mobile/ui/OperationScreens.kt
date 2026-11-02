@@ -68,7 +68,7 @@ import java.io.File
     if (state.device?.uniqueIdentity == false) QtNotice("缺少稳定设备标识，当前保持只读。")
     error?.let { Text(it, color = c.danger, fontSize = 14.sp) }
  }
-@Composable fun FileDetailScreen(state: AssistantState, model: AssistantViewModel, file: RemoteFile?, deviceKey: String, back: () -> Unit) {
+@Composable fun FileDetailScreen(state: AssistantState, model: AssistantViewModel, file: RemoteFile?, deviceKey: String, back: () -> Unit, install: () -> Unit) {
     val c = LocalPrototypeColors.current
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -82,6 +82,7 @@ import java.io.File
     Text(formatSize(file.bytes), color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 9.dp, bottom = 22.dp))
     QtRow("位置", detail = file.path, last = true)
     QtButton(if (state.busy) state.phase else "保存到手机", enabled = enabled) { save.launch(file.name) }
+    if (file.name.endsWith(".apk", true)) QtButton("安装此 APK", enabled = enabled && file.regular) { model.prepareRemoteApk(file, deviceKey); install() }
     QtButton("删除此文件", secondary = true, danger = true, enabled = canDelete) { confirmDelete = true }
     if (confirmDelete) QtSheet("删除这一个文件？", "只删除所选文件，无法从此操作恢复。请核对目标设备与完整路径。", { confirmDelete = false }) {
         QtRow("设备", value = state.device?.model ?: "未连接"); QtRow("位置", detail = file.path, last = true)

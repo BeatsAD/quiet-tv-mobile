@@ -183,6 +183,53 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         val output = checked("pm install -r " + (if (api >= 17) "--user $user " else "") + RemotePaths.quote(path))
         require(output.lineSequence().any { it.trim() == "Success" }) { "系统未确认安装成功，保留结果待核对" }
     }
+    @Synchronized fun packageCommands(): Set<String> {
+        val output = readShell("pm help")
+        return setOf("enable", "disable", "disable-user", "disable-until-used", "default-state", "uninstall", "install-existing").filter { name ->
+            Regex("(?m)^\\s*(?:pm )?" + Regex.escape(name) + "(?:\\s|$)").containsMatchIn(output)
+        }.toSet()
+    }
+    @Synchronized fun roleProtection(pkg: String, user: Int): Pair<Boolean, List<String>> {
+        PackageState.packageName(pkg); require(user >= 0)
+        val reasons = mutableListOf<String>(); var complete = true
+        for (name in listOf("default_input_method", "enabled_input_methods", "enabled_accessibility_services")) {
+            val value = try { checked("settings --user $user get secure $name") } catch (_: CommandRejectedException) { complete = false; continue }
+            if (value.isBlank() || value == "null") continue
+            val components = value.split(':').map { it.substringBefore(';') }
+            if (components.any { !it.matches(Regex("[A-Za-z_][A-Za-z0-9_.]*/[A-Za-z_.$][A-Za-z0-9_.$]*")) }) { complete = false; continue }
+            if (components.any { it.substringBefore('/') == pkg }) reasons.add(if (name == "enabled_accessibility_services") "正在启用的无障碍或守护服务" else "正在使用或启用的输入法")
+        }
+        val admins = try { checked("dumpsys device_policy") } catch (_: CommandRejectedException) { complete = false; "" }
+        if (!admins.contains("Device Policy Manager") && !admins.contains("Can't find service: device_policy")) complete = false
+        if (Regex("(?<![A-Za-z0-9_.])" + Regex.escape(pkg) + "(?![A-Za-z0-9_.])").containsMatchIn(admins)) reasons.add("设备管理服务中存在此应用")
+        return complete to reasons.distinct()
+    }
+    @Synchronized fun startApplication(component: String, user: Int, api: Int) {
+        PackageState.component(component); require(user >= 0 && (api >= 17 || user == 0))
+        val out = checked("am start " + (if (api >= 17) "--user $user " else "") + "-n " + RemotePaths.quote(component) + " -a android.intent.action.MAIN")
+        require(!out.contains("Error:") && !out.contains("Exception")) { "系统未接受打开应用的请求" }
+        val foreground = readShell("dumpsys activity activities")
+        require(Regex("(?m)^.*(?:mResumedActivity|mFocusedActivity):[^\\r\\n]*\\bu$user\\b[^\\r\\n]*" + Regex.escape(component.substringBefore('/') + "/")).containsMatchIn(foreground)) { "打开请求已发送，前台应用尚不能核对" }
+    }
+    @Synchronized fun stopApplication(pkg: String, user: Int, api: Int) {
+        PackageState.packageName(pkg); require(user >= 0 && (api >= 17 || user == 0))
+        checked("am force-stop " + (if (api >= 17) "--user $user " else "") + pkg)
+    }
+    @Synchronized fun setApplicationEnabled(pkg: String, value: Int, user: Int, api: Int) {
+        PackageState.packageName(pkg); require(user >= 0 && (api >= 17 || user == 0))
+        val command = when (value) { 0 -> "default-state"; 1 -> "enable"; 2 -> "disable"; 3 -> "disable-user"; 4 -> "disable-until-used"; else -> error("不支持的启用状态") }
+        require(command in packageCommands()) { "本机没有匹配原状态的启用命令，停止修改" }
+        checked("pm $command " + (if (api >= 17) "--user $user " else "") + pkg)
+    }
+    @Synchronized fun uninstallCurrentUser(pkg: String, user: Int, api: Int) {
+        PackageState.packageName(pkg); require(api >= 17 && user >= 0 && "uninstall" in packageCommands()) { "本机当前用户卸载能力尚未核对" }
+        val output = checked("pm uninstall --user $user $pkg")
+        require(output.lineSequence().any { it.trim() == "Success" }) { "系统未确认当前用户卸载，结果待核对" }
+    }
+    @Synchronized fun restoreCurrentUser(pkg: String, user: Int) {
+        PackageState.packageName(pkg); require(user >= 0 && "install-existing" in packageCommands()) { "本机没有已核对的恢复安装能力" }
+        checked("pm install-existing --user $user $pkg")
+    }
     @Synchronized fun deleteDownload(file: RemoteFile) {
         RemotePaths.download(file.path)
         require(file.regular && listDownload().firstOrNull { it.path == file.path } == file) { "文件状态已变化，请重新读取后核对" }

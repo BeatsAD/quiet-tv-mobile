@@ -22,13 +22,15 @@ class ApkValidationException(message: String, cause: Throwable? = null) : IOExce
 data class ApkArtifact(val id: String, val path: String, val name: String, val packageName: String, val label: String,
     val versionName: String, val versionCode: Long, val minimumSdk: Int, val targetSdk: Int, val abis: List<String>,
     val signers: List<String>, val bytes: Long, val sha256: String, val verifiedApi: Int, val homeComponents: List<String>,
-    val splitRequired: Boolean, val origin: String = "LOCAL", val revision: Long = 0) {
+    val splitRequired: Boolean, val origin: String = "LOCAL", val revision: Long = 0,
+    val roles: List<String> = emptyList(), val launchers: List<String> = emptyList()) {
     fun json() = JSONObject().apply {
         put("id", id); put("path", path); put("name", name); put("packageName", packageName); put("label", label)
         put("versionName", versionName); put("versionCode", versionCode); put("minimumSdk", minimumSdk); put("targetSdk", targetSdk)
         put("abis", JSONArray(abis)); put("signers", JSONArray(signers)); put("bytes", bytes); put("sha256", sha256)
         put("verifiedApi", verifiedApi); put("homeComponents", JSONArray(homeComponents)); put("splitRequired", splitRequired)
         put("origin", origin); put("revision", revision)
+        put("roles", JSONArray(roles)); put("launchers", JSONArray(launchers))
     }.toString()
     companion object {
         fun parse(raw: String): ApkArtifact {
@@ -36,11 +38,12 @@ data class ApkArtifact(val id: String, val path: String, val name: String, val p
             fun list(key: String) = j.getJSONArray(key).let { a -> (0 until a.length()).map { a.getString(it) } }
             return ApkArtifact(j.getString("id"), j.getString("path"), j.getString("name"), j.getString("packageName"), j.getString("label"),
                 j.getString("versionName"), j.getLong("versionCode"), j.getInt("minimumSdk"), j.getInt("targetSdk"), list("abis"), list("signers"),
-                j.getLong("bytes"), j.getString("sha256"), j.getInt("verifiedApi"), list("homeComponents"), j.getBoolean("splitRequired"), j.optString("origin", "LOCAL"), j.optLong("revision"))
+                j.getLong("bytes"), j.getString("sha256"), j.getInt("verifiedApi"), list("homeComponents"), j.getBoolean("splitRequired"), j.optString("origin", "LOCAL"), j.optLong("revision"),
+                if (j.has("roles")) list("roles") else emptyList(), if (j.has("launchers")) list("launchers") else emptyList())
         }
     }
 }
-internal data class ManifestShape(val packageName: String, val homes: List<String>, val requiresSplits: Boolean)
+internal data class ManifestShape(val packageName: String, val homes: List<String>, val requiresSplits: Boolean, val roles: List<String>, val launchers: List<String>)
 
 class ApkInspector(private val context: Context) {
     fun copy(uri: Uri, progress: (Long) -> Unit = {}, checkActive: () -> Unit = {}): File {
@@ -108,7 +111,7 @@ class ApkInspector(private val context: Context) {
         if (code < 1 || application.minSdkVersion < 1) throw ApkValidationException("安装包版本或最低系统无法核对")
         return ApkArtifact(UUID.randomUUID().toString(), file.absolutePath, displayName.replace(Regex("[\\p{Cntrl}]"), " ").take(120),
             info.packageName, label.ifBlank { info.packageName }, info.versionName.orEmpty().take(120), code, application.minSdkVersion, application.targetSdkVersion,
-            abis, signerHashes, file.length(), sha256(file), api, shape.homes, shape.requiresSplits || !info.splitNames.isNullOrEmpty())
+            abis, signerHashes, file.length(), sha256(file), api, shape.homes, shape.requiresSplits || !info.splitNames.isNullOrEmpty(), roles = shape.roles, launchers = shape.launchers)
     }
     companion object {
         fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -119,8 +122,8 @@ class ApkInspector(private val context: Context) {
         }
         internal fun parseManifest(bytes: ByteArray): ManifestShape {
             val xml = AndroidBinXmlParser(ByteBuffer.wrap(bytes))
-            var pkg = ""; var component: String? = null; var main = false; var home = false; var splits = false
-            val homes = mutableSetOf<String>()
+            var pkg = ""; var component: String? = null; var main = false; var home = false; var launcher = false; var splits = false
+            val homes = mutableSetOf<String>(); val roles = mutableSetOf<String>(); val launchers = mutableSetOf<String>()
             fun attr(name: String, android: Boolean = true): Int? = (0 until xml.attributeCount).firstOrNull {
                 xml.getAttributeName(it) == name && (if (android) xml.getAttributeNamespace(it) == "http://schemas.android.com/apk/res/android" else xml.getAttributeNamespace(it).isNullOrBlank())
             }
@@ -135,24 +138,33 @@ class ApkInspector(private val context: Context) {
                 if (event == AndroidBinXmlParser.EVENT_START_ELEMENT) when (xml.name) {
                     "manifest" -> { pkg = string("package", false).orEmpty(); splits = !string("split", false).isNullOrEmpty() }
                     "uses-split" -> splits = true
-                    "application" -> splits = splits || truth("isSplitRequired")
+                    "application" -> { splits = splits || truth("isSplitRequired"); if (truth("persistent")) roles.add("持久系统组件") }
                     "meta-data" -> if (string("name") == "com.android.vending.splits.required") splits = splits || truth("value")
                     "activity", "activity-alias" -> component = string("name")
-                    "intent-filter" -> { main = false; home = false }
+                    "service", "receiver" -> when (string("permission")) {
+                        "android.permission.BIND_INPUT_METHOD" -> roles.add("输入法组件")
+                        "android.permission.BIND_ACCESSIBILITY_SERVICE" -> roles.add("无障碍服务组件")
+                        "android.permission.BIND_DEVICE_ADMIN" -> roles.add("设备管理组件")
+                        "android.permission.BIND_VPN_SERVICE" -> roles.add("VPN 与网络组件")
+                        "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" -> roles.add("通知访问组件")
+                    }
+                    "intent-filter" -> { main = false; home = false; launcher = false }
                     "action" -> if (string("name") == "android.intent.action.MAIN") main = true
-                    "category" -> if (string("name") == "android.intent.category.HOME") home = true
+                    "category" -> when (string("name")) { "android.intent.category.HOME" -> home = true; "android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER" -> launcher = true }
                 }
                 if (event == AndroidBinXmlParser.EVENT_END_ELEMENT) when (xml.name) {
-                    "intent-filter" -> if (main && home && component != null) {
+                    "intent-filter" -> if (main && (home || launcher) && component != null) {
                         val name = requireNotNull(component)
                         val full = if (name.startsWith('.')) pkg + name else if ('.' !in name) "$pkg.$name" else name
-                        if (full.matches(Regex("[A-Za-z0-9_.\\$]+"))) homes.add("$pkg/$full") else throw ApkValidationException("桌面入口名称不受支持")
+                        if (full.matches(Regex("[A-Za-z0-9_.\\$]+"))) {
+                            if (home) homes.add("$pkg/$full"); if (launcher) launchers.add("$pkg/$full")
+                        } else throw ApkValidationException("桌面入口名称不受支持")
                     }
                     "activity", "activity-alias" -> component = null
                 }
             }
             if (pkg.isBlank()) throw ApkValidationException("安装包没有有效包名")
-            return ManifestShape(pkg, homes.toList(), splits)
+            return ManifestShape(pkg, homes.toList(), splits, roles.toList(), launchers.toList())
         }
     }
 }

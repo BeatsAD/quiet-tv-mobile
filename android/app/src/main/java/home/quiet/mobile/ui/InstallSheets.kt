@@ -22,7 +22,7 @@ import home.quiet.mobile.task.*
         if (artifact != null) {
             QtGroup {
                 QtRow("签名核验", value = "完整签名已通过")
-                QtRow("文件来源", value = if (artifact.origin == "SIGNED_RELEASE") "官方签名发布清单" else "手机本地文件")
+                QtRow("文件来源", value = when { artifact.origin == "SIGNED_RELEASE" -> "官方签名发布清单"; artifact.origin.startsWith("RECOVERY:") -> "记录中的 APK 副本"; artifact.origin == "TV_DOWNLOAD" -> "电视 Download 目录"; else -> "手机本地文件" })
                 QtRow("最低安卓版本", value = "API ${artifact.minimumSdk}")
                 QtRow("原生架构", value = artifact.abis.joinToString("  ").ifBlank { "不限定架构" })
                 QtRow("文件大小", value = formatSize(artifact.bytes), last = true)
@@ -49,7 +49,7 @@ import home.quiet.mobile.task.*
     }
     if (sheet == "home-configure") QtSheet("配置 QuietTV", "选择桌面与连接配置。", close) {
         QtGroup {
-            QtRow("设为默认桌面", "保留原桌面与恢复记录", icon = Glyph.Home, trailing = { QtSwitch(defaultHome, "设为默认桌面", enabled = !state.busy && state.homeSupported, onChange = { defaultHome = it }) })
+            QtRow("设为默认桌面", "保留原桌面与恢复记录", icon = Glyph.Home, trailing = { QtSwitch(defaultHome, "设为默认桌面", enabled = !state.busy, onChange = { defaultHome = it }) })
             QtRow("兼容接管", "此固件尚无可执行的适配规则", icon = Glyph.Lock, trailing = { QtSwitch(false, "兼容接管", enabled = false, onChange = {}) })
             QtRow("ADB 保持", "需要电视端已认证的配置接口", icon = Glyph.Link, last = true, trailing = { QtSwitch(false, "ADB 保持", enabled = false, onChange = {}) })
         }

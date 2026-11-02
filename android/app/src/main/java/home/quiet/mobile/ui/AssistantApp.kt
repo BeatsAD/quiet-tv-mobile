@@ -178,10 +178,10 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                             QtButton(if (state.busy) "等待授权与设备核对" else if (pairing) "返回核对配对信息" else "重新连接", enabled = !state.busy) { if (pairing) go("connect") else networkAction("connect") }
                             QtTextButton("取消连接") { model.disconnect(); pairCode = ""; back() }
                         }
-                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; go("app-detail") }, { sheet = "package" })
-                        "app-detail" -> AppDetailScreen(state.apps.firstOrNull { it.packageName == appPackage }, { go("ai") })
+                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { sheet = "package" })
+                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" })
                         "files" -> FilesScreen(state, model) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
-                        "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey) { go("files") }
+                        "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
                         "tools" -> ToolsScreen(state, model, ::go)
                         "device" -> DeviceScreen(state) { go(if (state.device == null) "connect" else "home") }
                         "adb", "adb-close", "adb-guide" -> AdbScreens(route, state, model, ::go)
@@ -191,7 +191,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                             state.records.forEach { r -> QtGroup { QtRow(r.title, "${recordTime(r.updatedAt)}\n${r.detail}", value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; Spacer(Modifier.height(8.dp)) }
                             QtButton("保存记录文本", secondary = true, onClick = ::saveRecords)
                         }
-                        "recovery", "restore" -> RecoveryScreen(route, state, ::go, model::restoreDesktop)
+                        "recovery", "restore" -> RecoveryScreen(route, state, ::go, model::restoreDesktop) { pkg -> appPackage = pkg; if (!state.busy) model.readApp(pkg); go("app-detail") }
                         "about" -> AboutScreen()
                         "updates" -> {
                             QtHeading("版本更新", "保持手机助手为最新版本。")
