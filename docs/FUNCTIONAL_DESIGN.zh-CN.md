@@ -6,7 +6,7 @@
 
 本轮对齐基线：手机仓库原型提交 `5dba64a2d3ac3dfd5c01019dc83fbec3f3037a5e`（2026-11-02）。页面与交互以 [Prototype.tsx](../prototypes/assistant/src/Prototype.tsx)、[prototype.css](../prototypes/assistant/src/prototype.css) 和 [design-qa.md](../prototypes/assistant/design-qa.md) 的最终调整为依据；早期四入口及完成卡片截图仅为历史材料。配套文档：[具体开发方案](DEVELOPMENT_PLAN.zh-CN.md)、[设计规范](DESIGN_SPEC.zh-CN.md)、[APK 开发准备与条件](APK_READINESS.zh-CN.md)。
 
-当前已具备独立仓库、功能设计和可交互浏览器原型；尚无 Android 工程或 APK。以下分别说明目标功能、当前原型交互和交付阶段，原型中的授权、百分比与约550毫秒读回均不证明真实设备能力。
+当前已具备独立仓库、功能设计和可交互浏览器原型，并启动`android/`原生基础工程；实际构建与设备验证范围见[实施状态](IMPLEMENTATION_STATUS.zh-CN.md)。本文继续作为完整目标方案，原型中的授权、百分比与约550毫秒读回均不证明真实设备能力。
 
 适用产品：安装在安卓手机上的 QuietTV 手机助手，以及受其管理的安卓电视、盒子和投影设备。
 

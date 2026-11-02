@@ -1,0 +1,58 @@
+# QuietTV 助手 Android 工程
+
+本目录为独立原生安卓应用，使用自身 Gradle Wrapper。不得调用父级电视工程构建或签名。
+
+## 环境与首次配置
+
+- JDK 17及以上，本轮使用JDK21。
+- Gradle9.3.1、AGP9.1.1、内置Kotlin2.2.10；Wrapper固定发行SHA-256。
+- SDK Platform37.0、Build Tools36.0.0，最低运行Android8/API26。
+- Compose BOM2025.08.01、Room2.7.2、DataStore1.1.7；具体版本见[版本目录](gradle/libs.versions.toml)。
+
+`local.properties`填写本机`sdk.dir`，或通过`ANDROID_HOME`指定SDK；该配置不提交。设置`JAVA_HOME`后，在手机仓库根目录生成独立调试签名：
+
+```sh
+python3 scripts/prepare_android_debug.py
+cd android
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+```
+
+调试签名及随机密码只保存到仓库忽略的`private/`，不复用电视或全局Android调试签名。脚本沿用已有材料，发现缺失不会覆盖或批量清理。将来release交付须另外指定持久交付签名，当前release未配置签名。
+
+## 运行与检查
+
+当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号3。产物在`app/build/outputs/apk/debug/`。这只是原生基础开发包，不是完整局域网版。开发包在前台保持亮屏便于真机验证，release没有该调试行为。
+
+先用ADB设备清单确认手机唯一目标，再以明确序列号安装，不对清单中的其他设备执行：
+
+```sh
+adb devices -l
+adb -s <手机序列号> install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s <手机序列号> shell am start -n home.quiet.mobile.debug/home.quiet.mobile.MainActivity
+```
+
+真机仪器测试先指定唯一手机：
+
+```sh
+ANDROID_SERIAL=<手机序列号> ./gradlew :app:connectedDebugAndroidTest
+```
+
+该命令只用于授权的手机；测试安装仅涉及手机助手及其测试包，不包含电视APK。测试结果和截图保留在本仓库忽略的`output/`及本工程`build/`。
+
+## 已实现的职责
+
+- Compose五入口、深浅色、真实系统Insets、返回、文件选择器和明确的不可用状态。
+- 独立传统TCP ADB认证，手机RSA身份由Keystore密钥加密保护；无Root或电脑ADB私钥依赖。
+- ADB协议帧长度、校验、流标识和输出上限；只开放固定设备/应用查询，不提供任意命令执行入口。
+- 广播服务发现和IP连接；连接后读取设备、固件身份、实际ABI与当前安卓用户。无唯一标识时不保存设备绑定，同地址身份变化不自动沿用。
+- Room设备/任务记录及启动时中断核对标记；DataStore主题与本机布局/亮度预览。记录保存与凭据分开，系统备份关闭。
+
+TLS配对、Sync传输、APK安装/升级、桌面配置、遥控/截图、应用状态写入/恢复、完整个性化、内置组网及AI尚未开放。搜索不到广播可用IP连接；未读取状态不会显示虚构的索尼数据或安装结论。传统ADB使用旧版含校验帧与串行Shell查询，退出码未单独可得，不据输出伪造系统修改成功。
+
+原型`0.1.0 → 0.1.1`的更新场景不进入此工程。当前版本仅登记本次实际开发包，未建立公开更新渠道。
+
+首页电视外观素材独立复制自本仓库原型的`tv-coast.png`及`tv-coast-light.png`，用于连接场景示意，不是电视当前截图。首期启动图标为本工程原创矢量开发标识。
+
+技术依据：[AGP9.1.1兼容表](https://developer.android.com/build/releases/agp-9-1-0-release-notes)、[ADB官方文档](https://developer.android.com/tools/adb)。后续范围和待验收项见[实施状态](../docs/IMPLEMENTATION_STATUS.zh-CN.md)。
+
+传统流处理另对照[AOSP协议](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/protocol.md)：收到CLSE后不再回复，已关闭流的在途消息不能污染下一条串行查询。对应回归测试及索尼实测已通过；本工程没有引入LibADB、Conscrypt或其原生依赖。

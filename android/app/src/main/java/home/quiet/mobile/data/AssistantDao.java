@@ -1,0 +1,19 @@
+package home.quiet.mobile.data;
+
+import androidx.room.Dao;
+import androidx.room.Insert;
+import androidx.room.OnConflictStrategy;
+import androidx.room.Query;
+import java.util.List;
+
+@Dao
+public interface AssistantDao {
+    @Insert long insertTask(TaskEntry task);
+    @Query("UPDATE tasks SET state=:state, detail=:detail, sent=:sent, deviceKey=:deviceKey, updatedAt=:now WHERE id=:id")
+    void updateTask(long id, String state, String detail, boolean sent, String deviceKey, long now);
+    @Query("SELECT * FROM tasks ORDER BY id DESC LIMIT 100") List<TaskEntry> tasks();
+    @Query("SELECT * FROM devices ORDER BY readAt DESC LIMIT 10") List<DeviceEntry> devices();
+    @Insert(onConflict = OnConflictStrategy.REPLACE) void saveDevice(DeviceEntry device);
+    @Query("UPDATE tasks SET state = CASE WHEN writeOperation AND sent THEN 'UNKNOWN' ELSE 'INTERRUPTED' END, detail='上次任务已中断，重新连接后核对', updatedAt=:now WHERE state IN ('PREPARING','CONNECTING','AUTHORIZING','READING','RUNNING')")
+    void recoverInterrupted(long now);
+}

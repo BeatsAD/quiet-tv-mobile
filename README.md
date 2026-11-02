@@ -9,8 +9,10 @@
 - [具体开发方案与里程碑](docs/DEVELOPMENT_PLAN.zh-CN.md)
 - [视觉、交互与 Android 设计规范](docs/DESIGN_SPEC.zh-CN.md)
 - [开发 APK 所需准备、当前缺口与放行条件](docs/APK_READINESS.zh-CN.md)
+- [Android 工程与构建](android/README.md)
+- [原生开发实施状态](docs/IMPLEMENTATION_STATUS.zh-CN.md)
 
-已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。原型运行于浏览器，以 Sony KD-65X9000H 的既有设备记录和合理场景数据展示产品体验；尚未创建 Android/Gradle 工程或可安装 APK，未连接真实电视、模型 API 或组网服务。
+已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。浏览器原型以Sony既有记录和场景数据展示体验；`android/`已开始原生基础实现，使用真实连接与本机状态，不把原型计时或样例数据迁入生产逻辑。当前实现及构建/手机/电视验证范围分别见[实施状态](docs/IMPLEMENTATION_STATUS.zh-CN.md)，完整产品仍按开发方案分阶段完成。
 
 ## 独立边界
 
@@ -28,11 +30,14 @@ quiet-tv-mobile/
 ├── .gitignore
 ├── AGENTS.md
 ├── README.md
+├── android/      # 独立 Gradle / Compose 工程
+├── scripts/      # 手机工程自己的本地工具
 ├── docs/
 │   ├── FUNCTIONAL_DESIGN.zh-CN.md
 │   ├── DEVELOPMENT_PLAN.zh-CN.md
 │   ├── DESIGN_SPEC.zh-CN.md
-│   └── APK_READINESS.zh-CN.md
+│   ├── APK_READINESS.zh-CN.md
+│   └── IMPLEMENTATION_STATUS.zh-CN.md
 └── prototypes/
     └── assistant/  # 可交互手机原型，独立依赖与素材
 ```
@@ -48,4 +53,4 @@ git diff --check
 git diff --cached --check
 ```
 
-原型运行与验证命令见[原型说明](prototypes/assistant/README.md)。这些命令只作用于手机仓库，不构建或操作父级电视应用。
+原型运行与验证命令见[原型说明](prototypes/assistant/README.md)，原生构建与真机验证命令见[Android工程说明](android/README.md)。这些命令只作用于手机仓库，不构建或操作父级电视应用。

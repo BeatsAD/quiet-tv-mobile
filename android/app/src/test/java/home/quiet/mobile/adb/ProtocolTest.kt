@@ -1,0 +1,119 @@
+package home.quiet.mobile.adb
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.net.ServerSocket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.*
+import org.junit.Test
+
+class ProtocolTest {
+    @Test fun packetRoundTripAndCorruption() {
+        val output = ByteArrayOutputStream()
+        AdbPacket(AdbPacket.WRTE, 12, 24, byteArrayOf(0, 127, -1)).writeTo(output)
+        val read = AdbPacket.readFrom(ByteArrayInputStream(output.toByteArray()))
+        assertEquals(12, read.arg0); assertArrayEquals(byteArrayOf(0, 127, -1), read.payload)
+        val bad = output.toByteArray(); bad[24] = 8
+        assertThrows(IllegalArgumentException::class.java) { AdbPacket.readFrom(ByteArrayInputStream(bad)) }
+        val badMagic = output.toByteArray(); badMagic[20] = 0
+        assertThrows(IllegalArgumentException::class.java) { AdbPacket.readFrom(ByteArrayInputStream(badMagic)) }
+    }
+    @Test fun rejectsUnboundedFramesBeforeAllocating() {
+        val header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN).putInt(AdbPacket.WRTE)
+            .putInt(1).putInt(1).putInt(Int.MAX_VALUE).putInt(0).putInt(AdbPacket.WRTE.inv()).array()
+        assertThrows(IllegalArgumentException::class.java) { AdbPacket.readFrom(ByteArrayInputStream(header)) }
+    }
+    @Test fun addressValidationRejectsCommandAndPathInput() {
+        assertEquals(5555, Endpoint.parse("192.168.1.12", "5555").port)
+        assertEquals("::1", Endpoint.parse("[::1]", "1234").host)
+        listOf("192.168.1.1;reboot", "http://192.168.1.1", "999.1.1.1", "电视地址").forEach {
+            assertThrows(IllegalArgumentException::class.java) { Endpoint.parse(it, "5555") }
+        }
+        assertThrows(IllegalArgumentException::class.java) { Endpoint.parse("127.0.0.1", "65536") }
+    }
+    @Test fun rsaSignatureAndAndroidPublicKeyEncoding() {
+        val identity = identity()
+        val token = ByteArray(20) { it.toByte() }
+        val signature = identity.sign(token)
+        val verifier = Signature.getInstance("NONEwithRSA")
+        verifier.initVerify(identity.pair.public)
+        verifier.update(byteArrayOf(0x30,0x21,0x30,0x09,0x06,0x05,0x2b,0x0e,0x03,0x02,0x1a,0x05,0x00,0x04,0x14) + token)
+        assertTrue(verifier.verify(signature))
+        val wire = identity.publicKey().toString(Charsets.UTF_8)
+        assertTrue(wire.endsWith("\u0000"))
+        val public = Base64.getDecoder().decode(wire.substringBefore(' '))
+        assertEquals(524, public.size)
+        val b = ByteBuffer.wrap(public).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(64, b.int)
+        b.position(520); assertEquals(65537, b.int)
+        assertThrows(IllegalArgumentException::class.java) { identity.sign(byteArrayOf(1)) }
+    }
+    @Test fun authenticatesAndReadsIdentityWithoutSendingWrites() {
+        val identity = identity()
+        ServerSocket(0).use { server ->
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val remote = executor.submit<List<String>> {
+                    server.accept().use { socket ->
+                        socket.soTimeout = 5000
+                        val input = socket.getInputStream(); val output = socket.getOutputStream()
+                        assertEquals(AdbPacket.CNXN, AdbPacket.readFrom(input).command)
+                        val challenge = ByteArray(20) { (it + 3).toByte() }
+                        AdbPacket(AdbPacket.AUTH, 1, 0, challenge).writeTo(output)
+                        val signed = AdbPacket.readFrom(input)
+                        assertEquals(2, signed.arg0); assertArrayEquals(identity.sign(challenge), signed.payload)
+                        AdbPacket(AdbPacket.AUTH, 1, 0, challenge).writeTo(output)
+                        assertArrayEquals(identity.publicKey(), AdbPacket.readFrom(input).payload)
+                        AdbPacket(AdbPacket.CNXN, 0x01000000, 4096, "device::".toByteArray()).writeTo(output)
+                        val answers = listOf("Vendor", "TestTV", "31", "12", "armeabi-v7a", "vendor/device/build", "test-serial", "10")
+                        answers.map { answer ->
+                            val open = AdbPacket.readFrom(input)
+                            assertEquals(AdbPacket.OPEN, open.command)
+                            val command = open.payload.toString(Charsets.UTF_8).trimEnd('\u0000')
+                            assertTrue(command.startsWith("shell:getprop ro.") || command == "shell:am get-current-user")
+                            if (open.arg0 > 1) AdbPacket(AdbPacket.CLSE, 0, open.arg0 - 1).writeTo(output)
+                            AdbPacket(AdbPacket.OKAY, 99, open.arg0).writeTo(output)
+                            AdbPacket(AdbPacket.WRTE, 99, open.arg0, "$answer\n".toByteArray()).writeTo(output)
+                            assertEquals(AdbPacket.OKAY, AdbPacket.readFrom(input).command)
+                            AdbPacket(AdbPacket.CLSE, 99, open.arg0).writeTo(output)
+                            command
+                        }
+                    }
+                }
+                val endpoint = Endpoint("127.0.0.1", server.localPort)
+                var authorizationPrompted = false
+                AdbClient().use { client ->
+                    client.connect(endpoint, identity) { authorizationPrompted = true }
+                    val device = client.inspect(endpoint)
+                    assertEquals("TestTV", device.model); assertEquals(10, device.user)
+                    assertEquals("armeabi-v7a", device.abi); assertTrue(device.uniqueIdentity)
+                }
+                assertTrue(authorizationPrompted); assertEquals(8, remote.get(8, TimeUnit.SECONDS).size)
+            } finally { executor.shutdownNow() }
+        }
+    }
+    @Test fun tlsRequirementDoesNotFallBackToAnotherProtocol() {
+        ServerSocket(0).use { server ->
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val remote = executor.submit { server.accept().use { socket ->
+                    AdbPacket.readFrom(socket.getInputStream())
+                    AdbPacket(AdbPacket.STLS, 0x01000000, 0).writeTo(socket.getOutputStream())
+                } }
+                AdbClient().use { client ->
+                    val error = assertThrows(java.io.IOException::class.java) { client.connect(Endpoint("127.0.0.1", server.localPort), identity()) {} }
+                    assertTrue(error.message!!.contains("TLS"))
+                }
+                remote.get(5, TimeUnit.SECONDS)
+            } finally { executor.shutdownNow() }
+        }
+    }
+    private fun identity() = AdbIdentity(KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair())
+}
