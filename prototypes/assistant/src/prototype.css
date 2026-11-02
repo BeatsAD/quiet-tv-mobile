@@ -207,6 +207,27 @@ button.qt-row:hover { background: var(--qt-surface); }
   .qt-app *, .qt-app *::before, .qt-app *::after { transition: none !important; animation: none !important; }
 }
 .qt-group, .qt-info-table, .qt-app-list, .qt-file-list { background: var(--qt-surface); border-radius: 12px; overflow: hidden; }
+.qt-network-intro { display: flex; align-items: center; gap: 14px; padding: 17px 16px; border-radius: 12px; background: var(--qt-surface); }
+.qt-network-intro img { width: 34px; height: 34px; flex-shrink: 0; filter: invert(1); }
+.qt-app[data-theme="light"] .qt-network-intro img { filter: none; }
+.qt-network-intro strong { font-size: 16px; font-weight: 550; }
+.qt-network-intro p { font-size: 13px; margin-top: 4px; }
+.qt-network-page .qt-row-value { max-width: 43%; font-size: 13px; }
+.qt-network-page .qt-row small { font-size: 12px; }
+.qt-scan-window { padding: 24px 16px 18px; border-radius: 16px; background: var(--qt-surface); text-align: center; }
+.qt-scan-target { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px; max-width: 230px; aspect-ratio: 1; margin: 0 auto 16px; padding: 20px; border: 2px solid var(--qt-accent); border-radius: 22px; color: var(--qt-accent); }
+.qt-scan-target > svg { width: 48px; height: 48px; }
+.qt-scan-target span { font-size: 14px; }
+.qt-scan-window p { font-size: 12px; }
+.qt-network-device { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 12px 24px; }
+.qt-network-device > .qt-icon-box { width: 48px; height: 48px; margin-bottom: 12px; border-radius: 12px; }
+.qt-network-device h2 { font-size: 22px; }
+.qt-network-device > p { margin-top: 4px; }
+.qt-binding-code { font-size: 32px; font-weight: 600; letter-spacing: 3px; font-variant-numeric: tabular-nums; margin: 16px 0 4px; }
+.qt-network-device small { color: var(--qt-muted); font-size: 12px; }
+.qt-network-check { text-align: center; padding: 26px 12px 10px; }
+.qt-network-check > .qt-icon-box { margin-bottom: 12px; }
+.qt-network-check p { margin-top: 8px; font-size: 13px; }
 .qt-app .qt-large-title, .qt-app .qt-title-line h1, .qt-app .qt-page-body > .qt-heading h1 { font-size: 34px; font-weight: 700; line-height: 1.2; letter-spacing: -.7px; }
 .qt-large-title { margin: 2px 0 15px; }
 .qt-icon-box > svg { width: 20px; height: 20px; }

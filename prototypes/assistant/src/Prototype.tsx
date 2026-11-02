@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityLogIcon, ArchiveIcon, ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon,
   ArrowUpIcon, BackpackIcon, BellIcon, BoxIcon, CheckCircledIcon, CheckIcon,
-  ChevronLeftIcon, ChevronRightIcon, Cross2Icon, DesktopIcon, DownloadIcon,
+  CameraIcon, ChevronLeftIcon, ChevronRightIcon, Cross2Icon, DesktopIcon, DownloadIcon,
   ExclamationTriangleIcon, FileIcon, FileTextIcon, GearIcon, GridIcon,
   HamburgerMenuIcon, HomeIcon, ImageIcon, InfoCircledIcon, Link2Icon,
   LockClosedIcon, MixerHorizontalIcon,
@@ -14,7 +14,7 @@ import { BottomSheet, Carousel, KeyboardInput, KeyboardTextarea, MobileScroll, u
 
 type Theme = "dark" | "light";
 type Tab = "home" | "apps" | "files" | "tools";
-type Page = Tab | "connect" | "authorize" | "device" | "install" | "installing" | "interrupted" | "configure" | "verify" | "result" | "app-detail" | "file-detail" | "recovery" | "restore" | "restored" | "remote" | "remote-bind" | "remote-status" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "logs" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
+type Page = Tab | "connect" | "authorize" | "device" | "install" | "installing" | "interrupted" | "configure" | "verify" | "result" | "app-detail" | "file-detail" | "recovery" | "restore" | "restored" | "remote" | "remote-login" | "remote-bind" | "remote-tv-auth" | "remote-status" | "remote-check" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "logs" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
 type AppState = "installed" | "disabled" | "removed";
 type AppItem = { id: string; name: string; pkg: string; source: "用户应用" | "预装应用"; state: AppState; size: string; protected?: boolean; unknown?: boolean; exported?: boolean; icon: typeof BoxIcon; color: string };
 type TvFile = { id: string; name: string; kind: "image" | "apk" | "text"; size: string };
@@ -49,9 +49,10 @@ const installLogs = [
 const assistantVersion = "0.1.0";
 const assistantUpdate = { version: "0.1.1", size: "18.6 MB" };
 const pageTitles: Partial<Record<Page, string>> = {
+  "remote-login": "登录私有网络", "remote-tv-auth": "电视入网授权", "remote-check": "远程连接检查",
   about: "关于", updates: "版本更新",
   adb: "ADB 工具", "adb-guide": "电视端调试设置", "adb-close": "关闭网络 ADB",
-  connect: "连接电视", authorize: "等待电视授权", device: "设备详情", install: "安装计划", installing: "安装 QuietTV", interrupted: "结果待核对", configure: "配置 QuietTV", verify: "验证使用效果", result: "验证结果", "app-detail": "应用详情", "file-detail": "文件详情", recovery: "恢复中心", restore: "恢复原桌面", restored: "恢复结果", remote: "Tailscale 组网", "remote-bind": "Tailscale 组网", "remote-status": "Tailscale 状态", ai: "AI 助手", "ai-settings": "AI 设置", "remote-control": "电视遥控器", screenshot: "屏幕截图", logs: "连接诊断", records: "操作记录", help: "帮助反馈",
+  connect: "连接电视", authorize: "等待电视授权", device: "设备详情", install: "安装计划", installing: "安装 QuietTV", interrupted: "结果待核对", configure: "配置 QuietTV", verify: "验证使用效果", result: "验证结果", "app-detail": "应用详情", "file-detail": "文件详情", recovery: "恢复中心", restore: "恢复原桌面", restored: "恢复结果", remote: "Tailscale 组网", "remote-bind": "扫码绑定电视", "remote-status": "远程访问", ai: "AI 助手", "ai-settings": "AI 设置", "remote-control": "电视遥控器", screenshot: "屏幕截图", logs: "连接诊断", records: "操作记录", help: "帮助反馈",
 };
 
 function IconBox({ icon: Icon, color }: { icon: typeof BoxIcon; color?: string }) {
@@ -112,7 +113,13 @@ export default function Prototype() {
   const [sheet, setSheet] = useState<"devices" | "send" | "package" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [toast, setToast] = useState("");
-  const [remoteReady, setRemoteReady] = useState(false);
+  const [remoteSignedIn, setRemoteSignedIn] = useState(false);
+  const [remoteEnabled, setRemoteEnabled] = useState(false);
+  const [remoteBound, setRemoteBound] = useState(false);
+  const [remoteScanned, setRemoteScanned] = useState(false);
+  const [remoteTvAuthorized, setRemoteTvAuthorized] = useState(false);
+  const [remoteAdbAuthorized, setRemoteAdbAuthorized] = useState(false);
+  const [remoteCheck, setRemoteCheck] = useState<"idle" | "checking" | "done">("idle");
   const [aiQuestion, setAiQuestion] = useState("");
   const [aiPlan, setAiPlan] = useState(false);
   const [floating, setFloating] = useState(false);
@@ -132,9 +139,21 @@ export default function Prototype() {
   const currentApp = apps.find(item => item.id === selectedApp)!;
   const currentFile = files.find(item => item.id === selectedFile);
   const networkLabel = connected ? connection === "lan" ? "局域网已连接" : "远程已连接" : "未连接  上次读取";
+  const remoteReady = remoteSignedIn && remoteEnabled && remoteBound;
+  const remoteConnected = remoteReady && connected && connection === "remote";
+  const remoteLabel = remoteBound ? remoteEnabled ? "已开启" : "已暂停" : remoteSignedIn ? "待绑定" : "未开启";
   const feedbackReport = `QuietTV 助手反馈\n助手版本：${assistantVersion}\n\n问题描述：\n${feedback.trim()}${includeDevice ? "\n\n电视信息（上次读取）：\nSony KD-65X9000H\nBRAVIA VH1  Android 12 / API 31" : ""}`;
 
   useEffect(() => { localStorage.setItem("quiettv-prototype-theme", theme); }, [theme]);
+  useEffect(() => {
+    if (!remoteConnected) { setRemoteCheck("idle"); return; }
+    if (remoteCheck !== "checking") return;
+    const timer = window.setTimeout(() => {
+      setRemoteCheck("done");
+      addRecord("远程连接检查", "用户确认使用移动网络  节点与 ADB 连接核对完成", "info");
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [remoteCheck, remoteConnected]);
   useEffect(() => {
     if (page === "updates" && autoCheckUpdates && updateState === "idle") setUpdateState("checking");
   }, [page, autoCheckUpdates, updateState]);
@@ -181,7 +200,8 @@ export default function Prototype() {
   }
   function go(next: Page, viaRemote = false) {
     keyboard.hide(); setError(""); setSheet(null);
-    if (next === "connect") { setConnectViaRemote(viaRemote); if (viaRemote) setPairingRequired(false); }
+    if (next === "connect" && viaRemote) next = remoteBound ? "remote-status" : "remote";
+    if (next === "connect") setConnectViaRemote(false);
     setHistory(previous => [...previous, page]); setPage(next);
   }
   function root(next: Tab) {
@@ -193,11 +213,39 @@ export default function Prototype() {
     setPage(history.at(-1) ?? tab); setHistory(previous => previous.slice(0, -1));
   }
   function requireConnection(action: () => void) {
-    if (!connected) { setToast("请先重新连接并核对这台电视"); go("connect"); return; }
+    if (!connected) { setToast("请先重新连接并核对这台电视"); go("connect", connection === "remote"); return; }
     action();
   }
   function ask(value: Confirm) { keyboard.hide(); setConfirm(value); }
-  function openAdbGuide(mode: "enable" | "disable") { if (page !== "connect") setConnectViaRemote(false); setAdbGuideMode(mode); go("adb-guide"); }
+  function startRemoteConnection() {
+    if (!remoteReady) { go(remoteBound ? "remote-status" : "remote"); return; }
+    setConnectViaRemote(true); setPairingRequired(false); setRemoteCheck("idle"); go("authorize");
+  }
+  function completeConnection() {
+    setConnected(true); setAdbCloseResult("idle"); setConnection(connectViaRemote ? "remote" : "lan");
+    addRecord("连接客厅索尼电视", connectViaRemote ? "内置远程通道  手机 ADB 授权与设备身份已核对" : "已授权并核对设备身份", "info");
+    if (connectViaRemote) {
+      setRemoteAdbAuthorized(true); setRemoteCheck("idle"); setConnectViaRemote(false); setInstalled(true);
+      setHistory(["tools"]); setPage("remote-status");
+    } else if (history[0] === "home") root("home");
+    else go("device");
+  }
+  function pauseRemote() {
+    ask({ title: "暂停远程访问？", detail: "结束当前远程会话，保留电视绑定、登录和恢复记录。当前局域网连接不受影响，可随时重新开启。", label: "暂停远程访问", action: () => {
+      setRemoteEnabled(false); setRemoteCheck("idle");
+      if (connection === "remote") setConnected(false);
+      addRecord("暂停远程访问", "内置通道已暂停  电视绑定与调试授权保留", "info");
+    } });
+  }
+  function unbindRemote() {
+    ask({ title: "解除这台电视的绑定？", detail: "撤销此手机对这台电视的应用层远程访问并结束远程会话。保留局域网连接、恢复记录、电视入网及已有 ADB 授权；撤销电视调试授权需在电视端单独操作。", label: "解除电视绑定", danger: true, action: () => {
+      setRemoteBound(false); setRemoteScanned(false); setRemoteCheck("idle");
+      if (connection === "remote") setConnected(false);
+      addRecord("解除电视远程绑定", "应用层远程访问已撤销  电视入网与 ADB 授权保留", "info");
+      setHistory(["tools"]); setPage("remote");
+    } });
+  }
+  function openAdbGuide(mode: "enable" | "disable") { if (page !== "connect" && page !== "authorize") setConnectViaRemote(false); setAdbGuideMode(mode); go("adb-guide"); }
   function requestAdbClose() {
     if (!connected || adbCapability !== "supported") return;
     ask({ title: "关闭电视网络 ADB？", detail: "将中断安装、遥控及远程管理。再次开启通常需要在电视上操作，请保留实体遥控器。此操作不等于撤销所有调试授权。", label: "发送关闭请求", danger: true, action: () => {
@@ -275,7 +323,7 @@ export default function Prototype() {
     const progressVisible = !waitingForConnection && (homeInstalling || homeInterrupted || installed);
     const phoneLogs = homeInterrupted ? [...installLogs[installStage].slice(0, 4), "! channel lost", "> verify on resume"] : homeInstalling ? installLogs[installStage] : ["$ package inspect", "> home.quiet.tv", "> version matched", "> restore saved", configured ? "> config saved" : "$ next: configure", verified ? "> checks: 4/4" : "> ready"];
     const title = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接中断，先核对结果" : !connected ? "连接你的电视" : verified ? "QuietTV 已准备就绪" : configured ? "验证使用效果" : installed ? "继续配置 QuietTV" : "安装 QuietTV";
-    const description = homeInstalling ? "进度显示在电视画面中，请保持连接" : homeInterrupted ? "先重新读取安装状态，再继续未完成的步骤" : !connected ? connection === "remote" ? "确认 Tailscale 已连接，再核对电视的 ADB 地址与授权。" : "手机与电视接入同一局域网，并在电视上开启 ADB 调试。" : verified ? "安装、配置与四项验证已完成" : configured ? "配置已保存，请分别确认 HOME、启动与待机表现" : installed ? "QuietTV 已安装，继续完成桌面与权限配置" : "已识别电视，按适配方案安装与配置";
+    const description = homeInstalling ? "进度显示在电视画面中，请保持连接" : homeInterrupted ? "先重新读取安装状态，再继续未完成的步骤" : !connected ? connection === "remote" ? "检查内置远程通道与电视绑定，再核对管理授权。" : "手机与电视接入同一局域网，并在电视上开启 ADB 调试。" : verified ? "安装、配置与四项验证已完成" : configured ? "配置已保存，请分别确认 HOME、启动与待机表现" : installed ? "QuietTV 已安装，继续完成桌面与权限配置" : "已识别电视，按适配方案安装与配置";
     const action = homeInstalling ? "正在安装" : homeInterrupted ? "重新连接并核对" : !connected ? "连接电视" : verified ? "查看验证结果" : configured ? "验证使用效果" : installed ? "继续配置" : "开始安装";
     const tvTitle = waitingForConnection ? "等待连接电视" : homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接已中断" : verified ? "设置完成" : configured ? "配置已保存" : "安装完成";
     const tvDetail = waitingForConnection ? "连接后即可安装与管理 QuietTV" : homeInstalling ? installSteps[installStage] : homeInterrupted ? "任务结果待核对" : verified ? "四项验证通过" : configured ? `验证通过 ${checks.filter(value => value === "已通过").length}/4 项` : "下一步配置桌面与权限";
@@ -323,11 +371,11 @@ export default function Prototype() {
       case "home": return homeScreen();
       case "adb": return <div className="qt-page-body">
         <div className="qt-heading"><h1>ADB 工具</h1><p>开启调试、连接与通道管理。</p></div>
-        <div className="qt-info-table"><Row title="管理连接" value={connected ? "已连接" : "未连接"} /><Row title={connected ? "连接地址" : "上次连接地址"} value={`${ip}:${port}`} /><Row title="网络 ADB 状态" value={connected ? "当前通道可用" : adbCloseResult === "pending" ? "关闭结果待确认" : adbCloseResult === "confirmed" ? "现场确认" : "未核实"} /></div>
+        <div className="qt-info-table"><Row title="管理连接" value={connected ? "已连接" : "未连接"} /><Row title={connection === "remote" ? "连接方式" : connected ? "连接地址" : "上次连接地址"} value={connection === "remote" ? "内置加密通道" : `${ip}:${port}`} /><Row title="网络 ADB 状态" value={connected ? "当前通道可用" : adbCloseResult === "pending" ? "关闭结果待确认" : adbCloseResult === "confirmed" ? "现场确认" : "未核实"} /></div>
         {!connected && adbCloseResult === "pending" && <Notice warning>通道已中断，不能据此确认 ADB 已关闭。请在电视端核对。</Notice>}
         <h2 className="qt-section-title">连接与开启</h2><div className="qt-group">
           <Row icon={PlayIcon} title="开启电视 ADB" detail="首次开启需在电视端操作" onClick={() => openAdbGuide("enable")} />
-          <Row icon={Link2Icon} title="连接或重新配对" detail="输入实际地址、端口和配对码" onClick={() => go("connect")} />
+          <Row icon={Link2Icon} title="连接或重新配对" detail={connection === "remote" ? "核对远程绑定与 ADB 授权" : "输入实际地址、端口和配对码"} onClick={() => go("connect", connection === "remote")} />
           <Row icon={ReloadIcon} title="检查连接状态" detail="只检查通道，不修改电视开关" onClick={() => { addRecord("检查 ADB 连接", connected ? "握手与授权可用" : "通道不可达  电视开关状态仍需核对", "info"); setToast(connected ? "检查完成：当前通道可用" : "无法连接，请在电视上核对 ADB 状态"); }} />
         </div><h2 className="qt-section-title">断开与关闭</h2><div className="qt-group">
           <Row icon={StopIcon} title="断开手机连接" detail="只结束会话，不关闭电视 ADB" onClick={() => { if (!connected) { setToast("当前没有已连接的会话"); return; } setConnected(false); setAdbCloseResult("idle"); addRecord("断开手机 ADB 会话", "仅断开本手机连接  未修改电视 ADB 开关", "info"); setToast("手机已断开，电视 ADB 开关未修改"); }} />
@@ -358,7 +406,7 @@ export default function Prototype() {
         {adbGuideMode === "enable" ? <Primary onClick={() => go("connect", connectViaRemote)}>已在电视开启，去连接</Primary> : <Primary onClick={() => { setConnected(false); setKeepAdb(false); setAdbCloseResult("confirmed"); addRecord("现场确认网络 ADB 关闭", "用户在电视端确认  非手机自动读回", "info"); go("adb"); }}>记录电视已关闭</Primary>}
       </div>;
       case "connect": return <div className="qt-page-body">
-        <div className="qt-heading"><span className="qt-kicker">开始之前</span><h1>先连接你的电视</h1><p>{connectViaRemote ? "使用电视的 Tailscale 地址，ADB 授权需单独完成。" : "手机与电视需要在同一可互通的局域网。"}</p></div>
+        <div className="qt-heading"><span className="qt-kicker">开始之前</span><h1>先连接你的电视</h1><p>{connectViaRemote ? "通过已绑定的内置通道连接，单独核对 ADB 授权。" : "手机与电视需要在同一可互通的局域网。"}</p></div>
         <Row icon={InfoCircledIcon} title="在电视上开启 ADB 调试" detail="查看地址、端口和授权方法" onClick={() => openAdbGuide("enable")} />
         {!connectViaRemote && <div className="qt-segment" aria-label="连接方式">{["自动搜索", "IP 连接"].map(value => <button key={value} aria-pressed={connectionMode === value} onClick={() => { keyboard.hide(); setConnectionMode(value); setPairingRequired(false); setError(""); }}>{value}</button>)}</div>}
         {!connectViaRemote && connectionMode === "自动搜索" ? <section className="qt-discovery" aria-label="局域网设备搜索">
@@ -378,7 +426,14 @@ export default function Prototype() {
         <button className="qt-text-button" onClick={() => { setIp("192.168.124.10"); setToast("已填入上次连接地址"); }}>使用上次连接地址</button>
         </>}
       </div>;
-      case "authorize": return <div className="qt-page-body"><div className="qt-big-icon"><DesktopIcon /></div><div className="qt-heading"><h1>请看一下电视</h1><p>在电视的调试授权弹窗中选择允许，再返回核对设备。</p></div><div className="qt-info-table"><Row title="目标地址" value={`${ip}:${port}`} /><Row title="连接阶段" value="等待设备授权" /><Row title="当前方式" value={pairingRequired ? "无线调试配对" : connectViaRemote ? "IP 连接" : connectionMode} /></div><Notice>请在电视上允许此手机调试，授权后继续核对设备。</Notice><Primary onClick={() => { setConnected(true); setAdbCloseResult("idle"); setConnection(connectViaRemote ? "remote" : "lan"); setConnectViaRemote(false); addRecord("连接客厅索尼电视", "已授权并核对设备身份", "info"); if (history[0] === "home") root("home"); else go("device"); }}>已在电视允许，继续连接</Primary><Primary secondary onClick={() => { setError("连接已取消，可重新连接后在电视端允许。"); setPage("connect"); }}>取消连接</Primary></div>;
+      case "authorize": return <div className="qt-page-body">
+        <div className="qt-big-icon"><DesktopIcon /></div><div className="qt-heading"><h1>{connectViaRemote && remoteAdbAuthorized ? "核对这台电视" : "请看一下电视"}</h1><p>{connectViaRemote && remoteAdbAuthorized ? "沿用此手机已保存的 ADB 授权，连接后重新核对设备身份。" : "在电视的调试授权弹窗中选择允许，再返回核对设备。"}</p></div>
+        <div className="qt-info-table"><Row title={connectViaRemote ? "目标电视" : "目标地址"} value={connectViaRemote ? "客厅索尼电视" : `${ip}:${port}`} /><Row title="连接阶段" value={connectViaRemote && remoteAdbAuthorized ? "等待连接与身份核对" : "等待设备授权"} /><Row title="当前方式" value={connectViaRemote ? "内置加密通道" : pairingRequired ? "无线调试配对" : connectionMode} /></div>
+        {connectViaRemote && <Notice>电视入网与绑定已完成，手机 ADB 授权仍需单独核对。</Notice>}
+        <Primary onClick={completeConnection}>{connectViaRemote && remoteAdbAuthorized ? "连接并核对身份" : "已在电视允许，继续连接"}</Primary>
+        {connectViaRemote && <button className="qt-text-button" onClick={() => openAdbGuide("enable")}>电视没有出现授权提示？</button>}
+        <Primary secondary onClick={() => { setError("连接已取消，可重新连接后核对授权。"); setPage(connectViaRemote ? "remote-status" : "connect"); setConnectViaRemote(false); }}>取消连接</Primary>
+      </div>;
       case "device": return <div className="qt-page-body"><div className="qt-device-summary"><IconBox icon={DesktopIcon} /><h1>客厅索尼电视</h1><p>{networkLabel}</p></div><div className="qt-info-table"><Row title="型号" value="KD-65X9000H" /><Row title="系统" value="Android 12  API 31" /><Row title="设备标识" value="BRAVIA VH1" /><Row title="物理面板" value="3840 × 2160" /><Row title="应用界面" value="1920 × 1080" /><Row title="系统架构" value="armeabi-v7a" /><Row title="安卓用户" value="当前用户 0" /><Row title="固件" value="STT2.230505.001.S137" /><Row title="网络接入" value="有线以太网" /><Row title="局域网地址" value={`${ip}:${port}`} /><Row title="可用空间" value="3.2 GB / 4.4 GB" /><Row title="当前桌面" value={desktop ? "QuietTV" : "索尼当贝桌面"} /></div><Notice>面板分辨率与应用界面分辨率分别显示。</Notice><Primary onClick={() => requireConnection(() => go(installed ? "configure" : "install"))}>{installed ? "继续配置 QuietTV" : "安装 QuietTV"}</Primary><Primary secondary onClick={() => { setConnected(false); setToast("已断开连接，保留恢复记录"); root("home"); }}>断开连接</Primary></div>;
       case "install": return <div className="qt-page-body"><div className="qt-heading"><span className="qt-kicker">01 / 安装</span><h1>为这台电视准备好了</h1><p>先确认目标与安装内容，随后按顺序执行。</p></div><div className="qt-info-table"><Row icon={DesktopIcon} title="客厅索尼电视" detail="Android 12  当前用户 0" value="已核对" /><Row icon={BoxIcon} title="QuietTV 适配安装包" detail="安卓 5 及以上  通用架构" value="已核对" /></div><div className="qt-check-list">{["核对包名、签名与完整性", "传输、安装并读回包信息", "保存原桌面和配置基线"].map(value => <div key={value}><CheckCircledIcon /><span>{value}</span></div>)}</div><Notice>安装、配置和使用效果分别记录。</Notice><Primary onClick={startInstall}>确认计划并开始</Primary><Primary secondary onClick={() => go("ai")}>让 AI 解释安装计划</Primary></div>;
       case "installing": return <div className="qt-page-body"><div className="qt-heading"><span className="qt-kicker">正在执行安装任务</span><h1>正在安装 QuietTV</h1><p>客厅索尼电视  当前用户 0</p></div><div className="qt-progress" role="progressbar" aria-valuenow={(installStage + 1) * 25} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${(installStage + 1) * 25}%` }} /></div><div className="qt-step-list">{installSteps.map((value, index) => <div className={index < installStage ? "done" : index === installStage ? "active" : ""} key={value}><span className="qt-step-number">{index < installStage ? <CheckIcon /> : index + 1}</span><div><strong>{value}</strong><small>{index < installStage ? "完成" : index === installStage ? "处理中" : "等待前一步完成"}</small></div></div>)}</div><Primary secondary onClick={() => { setConnected(false); go("interrupted"); }}>暂停并断开连接</Primary></div>;
@@ -397,28 +452,73 @@ export default function Prototype() {
         <Row icon={StarIcon} title="询问这个应用" detail="AI 解释用途、影响与恢复条件" onClick={() => { setAiQuestion(`${currentApp.name}可以停用吗？`); setAiPlan(true); go("ai"); }} /></div>;
       case "files": return <div className="qt-page-body"><div className="qt-title-line"><div><h1>文件</h1><p>电视共享存储</p></div><button className="qt-round-action" aria-label="发送文件" onClick={() => requireConnection(() => setSheet("send"))}><UploadIcon /></button></div><div className="qt-path"><HomeIcon /><span>共享存储 / Download</span></div><div className="qt-file-list">{files.map(item => <Row key={item.id} icon={item.kind === "image" ? ImageIcon : item.kind === "apk" ? BoxIcon : FileTextIcon} title={item.name} detail={item.size} onClick={() => { setSelectedFile(item.id); go("file-detail"); }} />)}</div><Primary onClick={() => requireConnection(() => setSheet("send"))}><UploadIcon />发到电视</Primary><h2 className="qt-section-title">传输记录</h2>{transfers.length ? transfers.map((value, index) => <Row key={index} icon={CheckCircledIcon} title={value} detail="已完成传输，可在目标设备查看" />) : <p className="qt-caption">还没有传输任务</p>}<Notice>文件传输完成与 APK 安装完成分别显示。</Notice></div>;
       case "file-detail": return currentFile ? <div className="qt-page-body">{currentFile.kind === "image" ? <img className="qt-file-preview" src="/assets/quiettv/tv-coast.png" alt="海岸壁纸预览" /> : <div className="qt-big-icon"><FileIcon /></div>}<div className="qt-heading"><h1 className="qt-file-name">{currentFile.name}</h1><p>{currentFile.size}</p></div><Row title="位置" detail={`/sdcard/Download/${currentFile.name}`} /><Primary onClick={() => requireConnection(() => { setTransfers(previous => [`${currentFile.name}  已保存到手机`, ...previous]); setToast("已保存到手机"); })}><DownloadIcon />保存到手机</Primary>{currentFile.kind === "apk" && <Primary secondary onClick={() => requireConnection(() => setSheet("package"))}>查看安装计划</Primary>}<Primary secondary danger onClick={() => requireConnection(() => ask({ title: "删除这一个文件？", detail: `/sdcard/Download/${currentFile.name}。只删除此文件，不处理目录或其他文件。`, label: "删除文件", danger: true, action: () => { setFiles(previous => previous.filter(item => item.id !== currentFile.id)); addRecord("单文件删除", currentFile.name, "info"); root("files"); setToast("文件已移除"); } }))}><TrashIcon />删除此文件</Primary></div> : <div className="qt-page-body"><Notice>此文件已移除。</Notice><Primary onClick={() => root("files")}>返回文件列表</Primary></div>;
-      case "tools": return <div className="qt-page-body"><div className="qt-heading"><h1>工具</h1><p>日常控制与维护，按需使用。</p></div><h2 className="qt-section-title first">电视控制</h2><div className="qt-group"><Row icon={LockClosedIcon} title="ADB 工具" detail="开启指引、连接检查与有条件关闭" onClick={() => go("adb")} /><Row icon={DesktopIcon} title="遥控器" detail="方向、HOME、返回与文字输入" onClick={() => requireConnection(() => go("remote-control"))} /><Row icon={ImageIcon} title="屏幕截图" detail="查看并保存当前画面" onClick={() => requireConnection(() => go("screenshot"))} /><Row icon={GearIcon} title="设备与系统设置" detail="身份、空间与系统入口" onClick={() => go("device")} /></div><h2 className="qt-section-title">维护与恢复</h2><div className="qt-group"><Row icon={ResetIcon} title="恢复中心" detail="原桌面、应用状态和恢复条件" onClick={() => go("recovery")} /><Row icon={Link2Icon} title="Tailscale 组网" detail="连接手机与电视，支持异地访问" value={remoteReady ? "已设置" : "未设置"} onClick={() => go(remoteReady ? "remote-status" : "remote")} /><Row icon={ActivityLogIcon} title="连接诊断" detail="区分网络、授权与设备能力" onClick={() => go("logs")} /><Row icon={FileTextIcon} title="操作记录" value={`${records.length} 条`} onClick={() => go("records")} /></div><h2 className="qt-section-title">偏好与 AI</h2><Row icon={StarIcon} title="AI 设置与任务" detail={aiConfigured ? "已填写模型设置" : "可选，基础功能无需模型账号"} onClick={() => go("ai-settings")} /><div className="qt-theme-row"><span><SunIcon />界面外观</span><div className="qt-segment">{(["dark", "light"] as Theme[]).map(value => <button key={value} aria-pressed={theme === value} onClick={() => setTheme(value)}>{value === "dark" ? "深色" : "浅色"}</button>)}</div></div><h2 className="qt-section-title">支持与信息</h2><div className="qt-group qt-support-links" aria-label="支持与信息"><Row icon={InfoCircledIcon} title="关于" onClick={() => go("about")} /><Row icon={ReloadIcon} title="版本更新" value={assistantVersion} onClick={() => go("updates")} /><Row icon={FileTextIcon} title="帮助反馈" onClick={() => go("help")} /></div></div>;
+      case "tools": return <div className="qt-page-body"><div className="qt-heading"><h1>工具</h1><p>日常控制与维护，按需使用。</p></div><h2 className="qt-section-title first">电视控制</h2><div className="qt-group"><Row icon={LockClosedIcon} title="ADB 工具" detail="开启指引、连接检查与有条件关闭" onClick={() => go("adb")} /><Row icon={DesktopIcon} title="遥控器" detail="方向、HOME、返回与文字输入" onClick={() => requireConnection(() => go("remote-control"))} /><Row icon={ImageIcon} title="屏幕截图" detail="查看并保存当前画面" onClick={() => requireConnection(() => go("screenshot"))} /><Row icon={GearIcon} title="设备与系统设置" detail="身份、空间与系统入口" onClick={() => go("device")} /></div><h2 className="qt-section-title">维护与恢复</h2><div className="qt-group"><Row icon={ResetIcon} title="恢复中心" detail="原桌面、应用状态和恢复条件" onClick={() => go("recovery")} /><Row icon={Link2Icon} title="Tailscale 组网" detail="两端内置加密连接，扫码绑定电视" value={remoteLabel} onClick={() => go(remoteBound ? "remote-status" : "remote")} /><Row icon={ActivityLogIcon} title="连接诊断" detail="区分网络、授权与设备能力" onClick={() => go("logs")} /><Row icon={FileTextIcon} title="操作记录" value={`${records.length} 条`} onClick={() => go("records")} /></div><h2 className="qt-section-title">偏好与 AI</h2><Row icon={StarIcon} title="AI 设置与任务" detail={aiConfigured ? "已填写模型设置" : "可选，基础功能无需模型账号"} onClick={() => go("ai-settings")} /><div className="qt-theme-row"><span><SunIcon />界面外观</span><div className="qt-segment">{(["dark", "light"] as Theme[]).map(value => <button key={value} aria-pressed={theme === value} onClick={() => setTheme(value)}>{value === "dark" ? "深色" : "浅色"}</button>)}</div></div><h2 className="qt-section-title">支持与信息</h2><div className="qt-group qt-support-links" aria-label="支持与信息"><Row icon={InfoCircledIcon} title="关于" onClick={() => go("about")} /><Row icon={ReloadIcon} title="版本更新" value={assistantVersion} onClick={() => go("updates")} /><Row icon={FileTextIcon} title="帮助反馈" onClick={() => go("help")} /></div></div>;
       case "recovery": return <div className="qt-page-body"><div className="qt-heading"><h1>每次改变，都有来路</h1><p>只恢复有记录、且与当前设备匹配的状态。</p></div><Row icon={HomeIcon} title="恢复原桌面" detail={configured ? "已保存：索尼当贝桌面与守护状态" : "尚无已应用的桌面配置"} onClick={() => go("restore")} /><h2 className="qt-section-title">应用恢复</h2>{apps.filter(item => item.state !== "installed").map(item => <Row key={item.id} icon={item.icon} title={item.name} detail={item.state === "disabled" ? "可恢复原启用状态" : item.source === "预装应用" ? "系统保留包可恢复安装" : "需重新安装，数据不可恢复"} value="查看" onClick={() => openApp(item.id)} />)}{apps.every(item => item.state === "installed") && <div className="qt-empty compact"><ArchiveIcon /><h2>暂时没有待恢复应用</h2><p>停用或移除后的记录会出现在这里。</p></div>}<Row icon={FileTextIcon} title="查看完整操作记录" value={`${records.length} 条`} onClick={() => go("records")} /><Notice>APK 副本、配置记录与应用私有数据备份各不相同。</Notice></div>;
       case "restore": return <div className="qt-page-body"><div className="qt-heading"><h1>回到熟悉的桌面</h1><p>客厅索尼电视  当前用户 0</p></div><div className="qt-info-table"><Row title="恢复目标" value="索尼当贝桌面" /><Row title="原状态记录" value={configured ? "本次配置基线" : "尚无可恢复记录"} /><Row title="QuietTV 安装" value="保留" /></div><div className="qt-check-list">{["核对原桌面组件仍然可用", "暂停 QuietTV 兼容接管", "恢复桌面选择并读回", "请用户确认实体 HOME 结果"].map(value => <div key={value}><CheckCircledIcon /><span>{value}</span></div>)}</div><Notice warning>不会卸载 QuietTV、清空应用数据或恢复出厂。无记录时不猜测原值。</Notice><Primary disabled={!configured} onClick={() => requireConnection(() => ask({ title: "恢复为索尼当贝桌面？", detail: "仅恢复客厅索尼电视当前用户的桌面配置，并暂停本助手设置的兼容接管。其他应用保持当前状态。", label: "确认恢复", action: () => { setDesktop(false); setGuard(false); setConfigured(false); setChecks(checkNames.map(() => "待验证")); setRecords(previous => previous.map(item => item.kind === "desktop" ? { ...item, restored: true } : item)); addRecord("恢复原桌面", "索尼当贝桌面已恢复  实体 HOME 仍待确认", "info"); go("restored"); } }))}>恢复原桌面</Primary></div>;
       case "restored": return <div className="qt-page-body"><div className="qt-big-icon green"><CheckCircledIcon /></div><div className="qt-heading"><h1>原桌面已恢复</h1><p>QuietTV 仍保留在电视中，兼容接管已暂停。</p></div><Row title="默认桌面" value="索尼当贝桌面" /><Row title="兼容接管" value="已暂停" /><Row title="实体 HOME" value="待确认" /><Notice>真实使用时，还需按实体 HOME 并观察电视画面。</Notice><Primary onClick={() => { addRecord("确认原桌面 HOME", "用户已在电视上确认实体 HOME 正常", "info"); setToast("原桌面 HOME 结果已记录"); root("home"); }}>记录 HOME 正常</Primary><Primary secondary onClick={() => go("records")}>查看恢复记录</Primary></div>;
-      case "remote":
-      case "remote-bind": return <div className="qt-page-body">
-        <div className="qt-heading"><h1>Tailscale 组网</h1><p>让手机与电视加入同一私有网络。</p></div>
+      case "remote": return <div className="qt-page-body qt-network-page">
+        <div className="qt-heading"><h1>Tailscale 组网</h1><p>手机与电视内置连接，在外也能管理家里的电视。</p></div>
+        <section className="qt-network-intro"><img src="/assets/quiettv/tailscale.svg" alt="" /><div><strong>两端内置，无需另装</strong><p>在助手与电视 QuietTV 中开启，扫码完成绑定。</p></div></section>
+        <h2 className="qt-section-title">设置远程访问</h2>
         <div className="qt-group">
-          <Row icon={DownloadIcon} title="安装 Tailscale" detail="在手机和电视上安装 Tailscale 客户端" />
-          <Row icon={Link2Icon} title="加入同一网络" detail="登录同一授权网络，分别确认 VPN 连接" />
-          <Row icon={DesktopIcon} title="回到助手连接电视" detail="使用电视的 Tailscale 地址，单独允许 ADB 授权" />
+          <Row icon={LockClosedIcon} title="开启远程访问" detail="登录你的 Tailscale 私有网络" value={remoteSignedIn ? "已登录" : "待开启"} onClick={() => remoteSignedIn ? setToast("已登录我的私有网络") : go("remote-login")} />
+          <Row icon={CameraIcon} title="扫码绑定电视" detail="在电视 QuietTV 中打开远程访问" value={remoteBound ? "已绑定" : "待绑定"} onClick={remoteSignedIn ? () => { setRemoteEnabled(true); go("remote-bind"); } : undefined} />
+          <Row icon={DesktopIcon} title="完成管理授权" detail="在电视上允许此手机进行 ADB 调试" value={remoteAdbAuthorized ? "已保存授权" : "待授权"} onClick={remoteReady ? startRemoteConnection : undefined} />
+          <Row icon={CheckCircledIcon} title="检查远程连接" detail="切换移动网络后核对连接" value={remoteCheck === "done" ? "已检查" : "待检查"} onClick={remoteReady ? () => go("remote-check") : undefined} />
         </div>
-        <Primary onClick={() => { setRemoteReady(true); addRecord("准备 Tailscale 组网", "Tailscale 已就绪  ADB 连接需单独授权", "info"); go("remote-status"); }}>检查组网状态</Primary>
+        <Primary onClick={() => { if (!remoteSignedIn) go("remote-login"); else if (!remoteBound) { setRemoteEnabled(true); go("remote-bind"); } else go("remote-status"); }}>{!remoteSignedIn ? "开启远程访问" : !remoteBound ? "扫码绑定电视" : "查看远程状态"}</Primary>
+        <Notice>首次设置请在电视旁完成。电视需要先安装支持远程访问的 QuietTV。</Notice>
+        {remoteSignedIn && <button className="qt-text-button" onClick={() => go("connect")}>使用局域网连接电视</button>}
       </div>;
-      case "remote-status": return <div className="qt-page-body">
-        <div className="qt-heading"><h1>Tailscale</h1><p>组网与电视管理分别确认。</p></div>
-        <div className="qt-info-table"><Row title="组网状态" value={remoteReady ? "已准备" : "未设置"} /><Row title="电视地址" value="100.101.102.103" /><Row title="电视 ADB" value={connected ? connection === "remote" ? "远程已连接" : "当前为局域网连接" : "未连接"} /></div>
-        <Notice>组网就绪不代表 ADB 已授权，也不代表电视已开机。</Notice>
-        <Primary disabled={!remoteReady} onClick={() => { if (connected && connection === "remote") { root("home"); return; } setIp("100.101.102.103"); setConnected(false); go("connect", true); }}>{connected && connection === "remote" ? "返回电视管理" : "通过 Tailscale 连接电视"}</Primary>
-        <button className="qt-text-button danger-text" onClick={() => ask({ title: "断开本助手的远程访问？", detail: "移除本助手的 Tailscale 关联并结束远程管理会话，保留局域网连接和恢复记录。Tailscale 客户端的 VPN 与账号需在客户端内管理。", label: "断开远程访问", danger: true, action: () => { setRemoteReady(false); if (connection === "remote") { setConnected(false); setConnection("lan"); } addRecord("断开 Tailscale 远程访问", "移除助手关联  系统 VPN 与账号未变更", "info"); go("remote"); } })}>断开远程访问</button>
+      case "remote-login": return <div className="qt-page-body">
+        <div className="qt-big-icon"><LockClosedIcon /></div>
+        <div className="qt-heading"><h1>登录私有网络</h1><p>使用你的 Tailscale 账号，为手机助手开启加密连接。</p></div>
+        <div className="qt-group"><Row title="登录对象" value="QuietTV 手机助手" /><Row title="授权方式" value="浏览器登录" /><Row title="连接范围" value="本助手的远程管理" /></div>
+        <Notice>在浏览器完成登录后返回助手。电视入网与 ADB 管理授权会分别确认。</Notice>
+        <Primary onClick={() => { setRemoteSignedIn(true); setRemoteEnabled(true); addRecord("开启内置远程访问", "手机节点已登录  电视尚待绑定", "info"); go("remote-bind"); }}>已完成登录，继续</Primary>
+        <Primary secondary onClick={back}>稍后设置</Primary>
       </div>;
-      case "ai": return <div className="qt-page-body"><div className="qt-ai-heading"><IconBox icon={StarIcon} /><div><h1>一起把电视设置好</h1><p>客厅索尼电视  {aiConfigured ? model : "AI 助手"}</p></div></div><Notice>AI 仅解释并生成计划。执行仍使用同一设备、权限与确认流程。</Notice><div className="qt-ai-answer"><StarIcon /><div><strong>{aiPlan ? "这是我的建议" : "你想先做什么？"}</strong><p>{aiPlan ? aiQuestion.includes("停用") ? "先查看应用来源与适配资格。已保护或未知的系统组件保持只读；允许停用时保存原启用状态。" : aiQuestion.includes("失败") ? "先检查目标地址与网络互通，再确认电视是否允许调试授权，最后核对设备身份。若 Tailscale 已就绪但 ADB 不可达，继续核对电视地址、端口和授权。" : "先核对电视身份与安装包，再安装和配置，最后逐项验证 HOME、重启与待机。每一步都保留结果。" : "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。"}</p></div></div><div className="qt-ai-prompts">{["帮我安装 QuietTV", "这个应用可以停用吗？", "分析连接失败"].map(value => <button key={value} onClick={() => { setAiQuestion(value); setAiPlan(true); }}>{value}<ArrowRightIcon /></button>)}</div><label className="qt-field">你的问题<KeyboardInput aria-label="向 AI 提问" value={aiQuestion} placeholder="例如：帮我配置电视桌面" onChange={event => setAiQuestion(event.target.value)} onBlur={() => keyboard.hide()} /></label><Primary disabled={!aiQuestion.trim()} onClick={() => { keyboard.hide(); setAiPlan(true); }}>生成建议</Primary>{aiPlan && <Primary secondary onClick={() => go(aiQuestion.includes("停用") ? "apps" : aiQuestion.includes("失败") ? "logs" : "install")}>查看下一步计划</Primary>}<Row icon={GearIcon} title="配置模型 API" detail="可选，不影响手动管理电视" onClick={() => go("ai-settings")} /><button className="qt-text-button" onClick={() => { setFloating(true); root("home"); }}>收为应用内小浮窗</button></div>;
+      case "remote-bind": return <div className="qt-page-body qt-network-page">
+        <div className="qt-heading"><h1>扫码绑定电视</h1><p>在电视 QuietTV 中打开“设置 → 远程访问”，显示二维码。</p></div>
+        {!remoteScanned ? <>
+          <div className="qt-scan-window"><div className="qt-scan-target"><CameraIcon /><span>将电视二维码放入框内</span></div><p>仅识别 QuietTV 的远程绑定信息</p></div>
+          <Primary disabled={!remoteSignedIn || !remoteEnabled} onClick={() => setRemoteScanned(true)}><CameraIcon />读取电视二维码</Primary>
+          <Notice>电视尚未安装 QuietTV？先在局域网完成安装，再设置远程访问。</Notice>
+        </> : <>
+          <section className="qt-network-device"><IconBox icon={DesktopIcon} /><h2>客厅索尼电视</h2><p>Sony KD-65X9000H</p><span className="qt-binding-code">482 619</span><small>请与电视显示的核对码一致</small></section>
+          <div className="qt-group"><Row title="私有网络" value="我的私有网络" /><Row title="电视入网" value={remoteTvAuthorized ? "已授权" : "待授权"} /><Row title="助手绑定" value={remoteBound ? "已绑定" : "待确认"} /></div>
+          <Primary onClick={() => { if (!remoteTvAuthorized) { go("remote-tv-auth"); return; } setRemoteBound(true); addRecord("绑定客厅索尼电视", "电视节点与设备已核对  管理连接待确认", "info"); go("remote-status"); }}>{remoteTvAuthorized ? "确认设备并绑定" : "授权电视加入网络"}</Primary>
+          <button className="qt-text-button" onClick={() => { setRemoteScanned(false); setError(""); }}>不是这台电视？重新扫描</button>
+          <Notice>入网授权与手机绑定分别确认，绑定后仍需完成管理授权。</Notice>
+        </>}
+      </div>;
+      case "remote-tv-auth": return <div className="qt-page-body">
+        <div className="qt-big-icon"><Link2Icon /></div><div className="qt-heading"><h1>授权电视入网</h1><p>在浏览器确认这台电视加入你的私有网络，再返回核对绑定。</p></div>
+        <div className="qt-group"><Row title="设备" value="客厅索尼电视" /><Row title="电视节点" value="quiettv-living-room" /><Row title="加入网络" value="我的私有网络" /></div>
+        <Notice>如网络要求设备审批，请先完成审批。这一步不会授予 ADB 管理权限。</Notice>
+        <Primary onClick={() => { setRemoteTvAuthorized(true); addRecord("确认电视入网授权", "电视节点已加入网络  应用绑定待确认", "info"); back(); }}>已完成入网授权</Primary>
+        <Primary secondary onClick={back}>取消授权</Primary>
+      </div>;
+      case "remote-status": return <div className="qt-page-body qt-network-page">
+        <div className="qt-heading"><h1>远程访问</h1><p>{remoteBound ? "客厅索尼电视" : "绑定电视后开始远程管理"}</p></div>
+        <div className="qt-group"><Row icon={Link2Icon} title="远程访问" detail={remoteEnabled ? "使用内置加密通道" : "已暂停，绑定与授权保留"}><button className="qt-switch" role="switch" aria-label="远程访问" aria-checked={remoteEnabled} onClick={() => remoteEnabled ? pauseRemote() : setRemoteEnabled(true)}><span /></button></Row></div>
+        <h2 className="qt-section-title">连接状态</h2>
+        <div className="qt-group"><Row title="手机登录" value={remoteSignedIn ? "已登录" : "未登录"} /><Row title="电视绑定" value={remoteBound ? "已绑定" : "未绑定"} /><Row title="组网通道" value={!remoteEnabled ? "已暂停" : remoteReady ? "可连接" : "待绑定"} /><Row title="电视 ADB" value={remoteConnected ? "远程已连接" : connected && connection === "lan" ? "当前为局域网连接" : remoteAdbAuthorized ? "已保存授权  未连接" : "待授权"} /><Row title="异地检查" value={remoteCheck === "done" ? "本次检查完成" : "待移动网络验证"} /></div>
+        {error && <p className="qt-error" role="alert">{error}</p>}
+        {!remoteEnabled ? <Primary onClick={() => setRemoteEnabled(true)}>重新开启远程访问</Primary> : !remoteBound ? <Primary onClick={() => go("remote-bind")}>扫码绑定电视</Primary> : <Primary onClick={() => remoteConnected ? root("home") : startRemoteConnection()}>{remoteConnected ? "返回电视管理" : remoteAdbAuthorized ? "连接并核对电视" : "完成管理授权"}</Primary>}
+        <Primary secondary disabled={!remoteReady} onClick={() => go("remote-check")}><ReloadIcon />检查远程连接</Primary>
+        <Notice>组网通道可用、ADB 已授权和电视已亮屏是不同状态。</Notice>
+        <button className="qt-text-button" onClick={() => go("connect")}>使用局域网连接电视</button>
+        {remoteBound && <button className="qt-text-button danger-text" onClick={unbindRemote}>解除电视绑定</button>}
+      </div>;
+      case "remote-check": return <div className="qt-page-body qt-network-page">
+        <div className="qt-heading"><h1>检查远程连接</h1><p>先切换手机到移动网络，再检查这台电视。</p></div>
+        <div className="qt-group"><Row title="手机节点" value={remoteSignedIn && remoteEnabled ? "已就绪" : "未就绪"} /><Row title="电视绑定" value={remoteBound ? "已核对" : "未绑定"} /><Row title="管理通道" value={remoteConnected ? "ADB 已连接" : "尚未建立远程连接"} /><Row title="手机网络" value={remoteCheck === "idle" ? "待你确认移动网络" : "用户确认使用移动网络"} /></div>
+        <section className="qt-network-check" role="status" aria-live="polite"><IconBox icon={remoteCheck === "done" ? CheckCircledIcon : remoteCheck === "checking" ? ReloadIcon : InfoCircledIcon} /><h2>{remoteCheck === "done" ? "本次连接检查完成" : remoteCheck === "checking" ? "正在核对远程连接" : "等待开始检查"}</h2><p>{remoteCheck === "done" ? "节点绑定与 ADB 通道已核对，电视实际画面仍需现场确认。" : remoteCheck === "checking" ? "核对设备身份、加密通道与 ADB 握手。" : remoteConnected ? "确认手机已离开家庭局域网，再开始检查。" : "请先完成管理授权并连接电视。"}</p></section>
+        {remoteConnected ? <Primary disabled={remoteCheck === "checking"} onClick={() => { if (remoteCheck === "done") { go("remote-status"); return; } setRemoteCheck("checking"); }}>{remoteCheck === "done" ? "返回远程状态" : remoteCheck === "checking" ? "正在检查" : "已切换移动网络，开始检查"}</Primary> : <Primary disabled={!remoteReady} onClick={startRemoteConnection}>先连接电视</Primary>}
+        <Primary secondary onClick={() => { setRemoteCheck("idle"); back(); }}>{remoteCheck === "checking" ? "取消检查" : "稍后检查"}</Primary>
+      </div>;
+      case "ai": return <div className="qt-page-body"><div className="qt-ai-heading"><IconBox icon={StarIcon} /><div><h1>一起把电视设置好</h1><p>客厅索尼电视  {aiConfigured ? model : "AI 助手"}</p></div></div><Notice>AI 仅解释并生成计划。执行仍使用同一设备、权限与确认流程。</Notice><div className="qt-ai-answer"><StarIcon /><div><strong>{aiPlan ? "这是我的建议" : "你想先做什么？"}</strong><p>{aiPlan ? aiQuestion.includes("停用") ? "先查看应用来源与适配资格。已保护或未知的系统组件保持只读；允许停用时保存原启用状态。" : aiQuestion.includes("失败") ? "先检查目标地址与网络互通，再确认电视是否允许调试授权，最后核对设备身份。若内置通道已就绪但 ADB 不可达，继续核对设备绑定、本机接口和手机授权。" : "先核对电视身份与安装包，再安装和配置，最后逐项验证 HOME、重启与待机。每一步都保留结果。" : "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。"}</p></div></div><div className="qt-ai-prompts">{["帮我安装 QuietTV", "这个应用可以停用吗？", "分析连接失败"].map(value => <button key={value} onClick={() => { setAiQuestion(value); setAiPlan(true); }}>{value}<ArrowRightIcon /></button>)}</div><label className="qt-field">你的问题<KeyboardInput aria-label="向 AI 提问" value={aiQuestion} placeholder="例如：帮我配置电视桌面" onChange={event => setAiQuestion(event.target.value)} onBlur={() => keyboard.hide()} /></label><Primary disabled={!aiQuestion.trim()} onClick={() => { keyboard.hide(); setAiPlan(true); }}>生成建议</Primary>{aiPlan && <Primary secondary onClick={() => go(aiQuestion.includes("停用") ? "apps" : aiQuestion.includes("失败") ? "logs" : "install")}>查看下一步计划</Primary>}<Row icon={GearIcon} title="配置模型 API" detail="可选，不影响手动管理电视" onClick={() => go("ai-settings")} /><button className="qt-text-button" onClick={() => { setFloating(true); root("home"); }}>收为应用内小浮窗</button></div>;
       case "ai-settings": return <div className="qt-page-body"><div className="qt-heading"><h1>你的模型，你来选择</h1><p>基础功能无需 AI，可按需添加模型服务。</p></div><label className="qt-field">服务地址<KeyboardInput aria-label="模型 API 服务地址" value={apiUrl} placeholder="请输入 HTTPS 服务地址" onChange={event => setApiUrl(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">模型名称<KeyboardInput aria-label="模型名称" placeholder="请输入模型名称" value={model} onChange={event => setModel(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="API Key" detail="用于连接模型服务的访问凭据" value="未设置" /><Notice>填写服务地址和模型名称。调用模型前还需完成密钥配置。</Notice>{error && <p className="qt-error" role="alert">{error}</p>}<Primary onClick={() => { keyboard.hide(); if (!/^https:\/\/.+/.test(apiUrl) || !model.trim()) { setError("请填写 HTTPS 服务地址和模型名称"); return; } setError(""); setAiConfigured(true); setToast("模型设置已保存"); }}>保存配置</Primary><Row icon={ActivityLogIcon} title="AI 任务记录" detail="沿用统一操作记录" onClick={() => go("records")} /><Primary secondary onClick={() => go("ai")}>打开 AI 助手</Primary></div>;
       case "remote-control": return <div className="qt-page-body"><div className="qt-heading"><h1>手机就是遥控器</h1><p>客厅索尼电视  按键控制</p></div><p className="qt-remote-feedback" role="status">{remoteKey}</p><div className="qt-dpad">{[{ name: "上", icon: ArrowUpIcon, pos: "up" }, { name: "左", icon: ArrowLeftIcon, pos: "left" }, { name: "确定", icon: CheckIcon, pos: "center" }, { name: "右", icon: ArrowRightIcon, pos: "right" }, { name: "下", icon: ArrowDownIcon, pos: "down" }].map(({ name, icon: Icon, pos }) => <button className={pos} aria-label={name} key={name} onClick={() => setRemoteKey(`已发送：${name}`)}><Icon /></button>)}</div><div className="qt-remote-buttons">{[{ name: "返回", icon: ArrowLeftIcon }, { name: "HOME", icon: HomeIcon }, { name: "菜单", icon: HamburgerMenuIcon }].map(({ name, icon: Icon }) => <button key={name} onClick={() => setRemoteKey(`已发送：${name}`)}><Icon /><span>{name}</span></button>)}</div><label className="qt-field">发送文字<KeyboardInput aria-label="遥控器文字" placeholder="输入要发送的文字" onBlur={() => keyboard.hide()} onKeyDown={event => { if (event.key === "Enter") { keyboard.hide(); setRemoteKey("文字已发送"); } }} /></label><Primary secondary onClick={() => { keyboard.hide(); setRemoteKey("文字已发送"); }}>发送文字</Primary><Notice>手机注入 HOME 不代替实体遥控器的验收结果。</Notice></div>;
       case "screenshot": return <div className="qt-page-body"><div className="qt-heading"><h1>电视画面预览</h1><p>索尼电视  1920 × 1080</p></div><img className="qt-file-preview" src="/assets/quiettv/sony-home.png" alt="索尼电视桌面截图" /><Primary onClick={() => setToast("电视画面已刷新")}><ReloadIcon />刷新画面</Primary><Primary secondary onClick={() => { setTransfers(previous => ["电视截图.png  保存到手机", ...previous]); setToast("电视截图已保存到手机"); }}><DownloadIcon />保存到手机</Primary></div>;
