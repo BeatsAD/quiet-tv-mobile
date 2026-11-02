@@ -1,0 +1,148 @@
+package home.quiet.mobile.ui
+
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import home.quiet.mobile.adb.*
+import home.quiet.mobile.task.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@Composable fun FilesScreen(state: AssistantState, model: AssistantViewModel, open: (RemoteFile, String) -> Unit) {
+    val c = LocalPrototypeColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pickerKey by rememberSaveable { mutableStateOf("") }
+    var preparing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val send = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            preparing = true
+            val name = withContext(Dispatchers.IO) { runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull() }
+            if (name == null) error = "无法读取文件名称，请重新选择" else model.pushFile(uri, name, pickerKey)
+            preparing = false
+        }
+    }
+    QtHeading("文件", "电视共享存储")
+    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { QtIcon(Glyph.Home, color = c.muted, size = 16.dp); Text("共享存储 / Download", color = c.muted, fontSize = 12.sp) }
+    if (state.device == null) QtEmpty("连接电视后查看文件", "没有目录结果时，不判断目录为空。")
+    else {
+        QtButton(if (state.busy) state.phase else "读取电视目录", secondary = true, enabled = !state.busy, onClick = model::readFiles)
+        Spacer(Modifier.height(12.dp))
+        if (state.filesRead && state.files.isEmpty()) QtEmpty("此目录下暂无文件", "发送后可在这里查看。")
+        QtGroup { state.files.forEachIndexed { i, file -> QtRow(file.name, formatSize(file.bytes), value = if (file.directory) "文件夹" else if (!file.regular) "只读" else null,
+            icon = if (file.directory) Glyph.Files else if (file.name.endsWith(".apk", true)) Glyph.Package else if (file.name.substringAfterLast('.').lowercase() in listOf("jpg", "jpeg", "png", "webp")) Glyph.Image else Glyph.Record,
+            minHeight = 68.dp, last = i == state.files.lastIndex, onClick = if (file.regular && !state.busy) ({ open(file, state.device.key) }) else null) } }
+    }
+    QtButton(if (preparing) "正在读取手机文件" else "发到电视", enabled = state.device != null && !state.busy && !preparing) { pickerKey = state.device!!.key; send.launch(arrayOf("*/*")) }
+    QtSection("传输记录")
+    val records = state.records.filter { it.kind in listOf("PUSH_FILE", "PULL_FILE", "DELETE_FILE") }
+    if (records.isEmpty()) Text("还没有传输任务", color = c.muted, fontSize = 12.sp)
+    else records.forEach { QtRow(it.title, recordTime(it.updatedAt), value = recordStatus(it.state), icon = Glyph.Record, last = true) }
+    QtNotice("文件传输完成与 APK 安装完成分别显示。同名文件使用新名称，传输中断后先核对结果。")
+    error?.let { Text(it, color = c.danger, fontSize = 14.sp) }
+ }
+@Composable fun FileDetailScreen(state: AssistantState, model: AssistantViewModel, file: RemoteFile?, deviceKey: String, back: () -> Unit) {
+    val c = LocalPrototypeColors.current
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null && file != null) model.pullFile(file, uri, deviceKey)
+    }
+    if (file == null) { QtEmpty("文件信息不可用", "返回目录，重新读取当前设备。"); QtButton("返回文件列表", onClick = back); return }
+    val enabled = state.device?.key == deviceKey && !state.busy
+    Box(Modifier.padding(top = 10.dp, bottom = 25.dp).size(72.dp).clip(RoundedCornerShape(20.dp)).background(c.surface), contentAlignment = Alignment.Center) { QtIcon(Glyph.File, size = 38.dp) }
+    Text(file.name, color = c.ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+    Text(formatSize(file.bytes), color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 9.dp, bottom = 22.dp))
+    QtRow("位置", detail = file.path, last = true)
+    QtButton(if (state.busy) state.phase else "保存到手机", enabled = enabled) { save.launch(file.name) }
+    QtButton("删除此文件", secondary = true, danger = true, enabled = enabled) { confirmDelete = true }
+    if (confirmDelete) QtSheet("删除这一个文件？", "只删除所选文件，无法从此操作恢复。请核对目标设备与完整路径。", { confirmDelete = false }) {
+        QtRow("设备", value = state.device?.model ?: "未连接"); QtRow("位置", detail = file.path, last = true)
+        QtButton("删除文件", danger = true, enabled = enabled) { model.deleteFile(file, deviceKey); confirmDelete = false; back() }
+        QtTextButton("取消删除") { confirmDelete = false }
+    }
+}
+@Composable fun RemoteControlScreen(state: AssistantState, model: AssistantViewModel) {
+    val c = LocalPrototypeColors.current
+    var text by rememberSaveable { mutableStateOf("") }
+    QtHeading(detail = "${state.device?.model ?: "尚未连接电视"}  方向、HOME、返回与文字输入")
+    Text(state.feedback ?: if (state.busy) state.phase else "点击按键后，请在电视上观察效果。", color = c.muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp))
+    val enabled = state.device != null && !state.busy
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        RemoteButton("向上", Glyph.Up, enabled) { model.sendKey(RemoteKey.Up) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RemoteButton("向左", Glyph.Left, enabled) { model.sendKey(RemoteKey.Left) }
+            RemoteButton("确定", Glyph.Check, enabled) { model.sendKey(RemoteKey.Select) }
+            RemoteButton("向右", Glyph.Right, enabled) { model.sendKey(RemoteKey.Right) }
+        }
+        RemoteButton("向下", Glyph.Down, enabled) { model.sendKey(RemoteKey.Down) }
+    }
+    Spacer(Modifier.height(28.dp))
+    QtGroup {
+        QtRow("HOME", icon = Glyph.Home, enabled = enabled, onClick = { model.sendKey(RemoteKey.Home) })
+        QtRow("返回", icon = Glyph.Back, enabled = enabled, onClick = { model.sendKey(RemoteKey.Back) })
+        QtRow("菜单", icon = Glyph.Menu, enabled = enabled, last = true, onClick = { model.sendKey(RemoteKey.Menu) })
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f)) { QtButton("音量 −", secondary = true, enabled = enabled) { model.sendKey(RemoteKey.VolumeDown) } }
+        Column(Modifier.weight(1f)) { QtButton("音量 +", secondary = true, enabled = enabled) { model.sendKey(RemoteKey.VolumeUp) } }
+    }
+    QtField("输入文字", text, { text = it.take(200) }, "在电视已选中的输入框中发送")
+    QtButton("发送文字", enabled = enabled && text.isNotBlank()) { model.sendText(text) }
+    QtNotice("当前通道支持英文、数字与常规符号；中文需电视输入接口，不会自动更换输入法。")
+}
+@Composable private fun RemoteButton(label: String, icon: Glyph, enabled: Boolean, action: () -> Unit) {
+    val c = LocalPrototypeColors.current
+    Box(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(16.dp))
+        .clickable(enabled, role = Role.Button, onClick = action).semantics { contentDescription = label }, contentAlignment = Alignment.Center) { QtIcon(icon, color = if (enabled) c.accent else c.muted) }
+}
+@Composable fun ScreenshotScreen(state: AssistantState, model: AssistantViewModel) {
+    val c = LocalPrototypeColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val capture = state.capture?.takeIf { it.deviceKey == state.device?.key }
+    val bitmap by produceState<android.graphics.Bitmap?>(null, capture?.path) { value = withContext(Dispatchers.IO) { capture?.let { BitmapFactory.decodeFile(it.path, BitmapFactory.Options().apply { inSampleSize = 2 }) } } }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val path = pending; pending = null
+        if (uri != null && path != null) scope.launch {
+            val okay = withContext(Dispatchers.IO) { runCatching { File(path).inputStream().use { source -> requireNotNull(context.contentResolver.openOutputStream(uri)).use { source.copyTo(it) } } }.isSuccess }
+            result = if (okay) "截图已保存到所选手机位置" else "截图保存未完成，请重新选择位置"
+        }
+    }
+    QtHeading(detail = "查看并保存电视当前画面。")
+    if (bitmap != null) {
+        Image(bitmap!!.asImageBitmap(), "已读取的电视截图", Modifier.fillMaxWidth().aspectRatio(bitmap!!.width.toFloat() / bitmap!!.height), contentScale = ContentScale.Fit)
+        Text("读取时间  ${recordTime(capture!!.createdAt)}", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+    } else QtEmpty("暂无当前画面", "不会用预览图代替电视截图。", Glyph.Image)
+    QtButton(if (state.busy) "正在读取画面" else "刷新电视画面", enabled = state.device != null && !state.busy, onClick = model::screenshot)
+    QtButton("保存到手机", secondary = true, enabled = capture != null && bitmap != null && !state.busy) { pending = capture?.path; save.launch("QuietTV_截图_${capture?.createdAt}.png") }
+    result?.let { QtNotice(it) }
+    QtNotice("受保护内容可能无法截图。画面只代表上方读取时间，不是实时镜像。")
+}
+internal fun formatSize(value: Long) = when { value < 1024 -> "$value 字节"; value < 1024 * 1024 -> String.format(java.util.Locale.CHINA, "%.1f KB", value / 1024.0); else -> String.format(java.util.Locale.CHINA, "%.1f MB", value / 1048576.0) }

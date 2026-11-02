@@ -1,0 +1,222 @@
+package home.quiet.mobile.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import home.quiet.mobile.R
+
+enum class Glyph(val drawable: Int) {
+    Tv(R.drawable.qt_desktop), Apps(R.drawable.qt_grid), Files(R.drawable.qt_archive), Tools(R.drawable.qt_mixer_horizontal),
+    Back(R.drawable.qt_chevron_left), Chevron(R.drawable.qt_chevron_right), Link(R.drawable.qt_link2), Lock(R.drawable.qt_lock_closed),
+    Play(R.drawable.qt_play), Image(R.drawable.qt_image), Settings(R.drawable.qt_gear), Restore(R.drawable.qt_reset),
+    Record(R.drawable.qt_file_text), Ai(R.drawable.qt_star), Info(R.drawable.qt_info_circled), Refresh(R.drawable.qt_reload),
+    Bell(R.drawable.qt_bell), Plus(R.drawable.qt_plus), Home(R.drawable.qt_home), Check(R.drawable.qt_check),
+    Success(R.drawable.qt_check_circled), Warning(R.drawable.qt_exclamation_triangle), Download(R.drawable.qt_download),
+    Upload(R.drawable.qt_upload), Package(R.drawable.qt_box), Stop(R.drawable.qt_stop), File(R.drawable.qt_file),
+    Video(R.drawable.qt_video), Share(R.drawable.qt_share1), Close(R.drawable.qt_cross2), Up(R.drawable.qt_arrow_up),
+    Down(R.drawable.qt_arrow_down), Left(R.drawable.qt_arrow_left), Right(R.drawable.qt_arrow_right), Menu(R.drawable.qt_hamburger_menu), Sun(R.drawable.qt_sun),
+}
+data class PrototypeColors(val background: Color, val surface: Color, val soft: Color, val ink: Color, val muted: Color,
+    val line: Color, val accent: Color, val good: Color, val warning: Color, val danger: Color)
+val LocalPrototypeColors = staticCompositionLocalOf { prototypeColors(true) }
+fun prototypeColors(dark: Boolean) = if (dark) PrototypeColors(Color.Black, Color(0xFF1C1C1E), Color(0xFF2C2C2E),
+    Color.White, Color(0xFF98989E), Color(0xFF38383A), Color(0xFF0A84FF), Color(0xFF6ED5B3), Color(0xFFFFD18A), Color(0xFFFF9A9F))
+else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Black, Color(0xFF8E8E93),
+    Color(0xFFD1D1D6), Color(0xFF007AFF), Color(0xFF25845F), Color(0xFF986224), Color(0xFFC3414D))
+
+@Composable fun QtIcon(icon: Glyph, modifier: Modifier = Modifier, color: Color = LocalPrototypeColors.current.accent, size: Dp = 22.dp) {
+    Icon(painterResource(icon.drawable), null, modifier.size(size), tint = color)
+}
+@Composable fun QtIconBox(icon: Glyph, color: Color? = null, size: Dp = 29.dp) {
+    val tone = color ?: when (icon) {
+        Glyph.Settings, Glyph.Tools -> Color(0xFF8E8E93)
+        Glyph.Ai, Glyph.Share -> Color(0xFFAF52DE)
+        Glyph.Restore, Glyph.Home, Glyph.Success -> Color(0xFF30B85B)
+        Glyph.Files -> Color(0xFFFF9500)
+        else -> Color(0xFF007AFF)
+    }
+    Box(Modifier.size(size).clip(RoundedCornerShape(7.dp)).background(tone), contentAlignment = Alignment.Center) {
+        QtIcon(icon, color = Color.White, size = if (size > 40.dp) 32.dp else 20.dp)
+    }
+}
+@Composable fun QtGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LocalPrototypeColors.current.surface), content = content)
+}
+@Composable fun QtRow(title: String, detail: String? = null, value: String? = null, icon: Glyph? = null,
+    color: Color? = null, last: Boolean = false, minHeight: Dp = 52.dp, danger: Boolean = false,
+    enabled: Boolean = true, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+    val c = LocalPrototypeColors.current
+    Column {
+        val click = if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button,
+            interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+        Row(Modifier.fillMaxWidth().heightIn(min = minHeight).then(click).padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (icon != null) QtIconBox(icon, color = if (danger) Color(0xFFFF3B30) else color)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, color = if (danger) c.danger else if (enabled) c.ink else c.muted, fontSize = 17.sp,
+                    fontWeight = FontWeight.Normal, lineHeight = 23.sp)
+                if (!detail.isNullOrBlank()) Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+            trailing?.invoke()
+            if (!value.isNullOrBlank()) Text(value, color = c.muted, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.widthIn(max = 155.dp))
+            if (onClick != null) QtIcon(Glyph.Chevron, color = c.muted, size = 16.dp)
+        }
+        if (!last) Box(Modifier.fillMaxWidth().padding(start = if (icon == null) 16.dp else 57.dp).height(.5.dp).background(c.line))
+    }
+}
+@Composable fun QtSection(text: String, first: Boolean = false) {
+    Text(text, fontSize = 13.sp, color = LocalPrototypeColors.current.muted,
+        modifier = Modifier.padding(start = 16.dp, top = if (first) 4.dp else 28.dp, bottom = 7.dp))
+}
+@Composable fun QtHeading(title: String? = null, detail: String? = null) {
+    val c = LocalPrototypeColors.current
+    Column(Modifier.padding(bottom = 22.dp)) {
+        if (title != null) Text(title, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 41.sp, letterSpacing = (-.7).sp, color = c.ink)
+        if (detail != null) Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp,
+            modifier = Modifier.padding(top = if (title == null) 0.dp else 9.dp))
+    }
+}
+@Composable fun QtButton(text: String, enabled: Boolean = true, secondary: Boolean = false, danger: Boolean = false,
+    icon: Glyph? = null, home: Boolean = false, onClick: () -> Unit) {
+    val c = LocalPrototypeColors.current
+    val ink = if (danger) c.danger else if (secondary) c.accent else Color.White
+    val bg = if (secondary || danger) c.surface else Color(0xFF0071E3)
+    Row(Modifier.padding(top = if (home) 24.dp else 16.dp).fillMaxWidth().heightIn(min = if (home) 52.dp else 49.dp)
+        .clip(RoundedCornerShape(10.dp)).background(if (enabled) bg else bg.copy(alpha = .42f))
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)) {
+        icon?.let { QtIcon(it, color = ink) }
+        Text(text, fontSize = if (home) 18.sp else 16.sp, fontWeight = if (secondary) FontWeight.Medium else FontWeight.SemiBold,
+            lineHeight = 24.sp, color = if (enabled) ink else ink.copy(alpha = .42f))
+    }
+}
+@Composable fun QtTextButton(text: String, enabled: Boolean = true, danger: Boolean = false, icon: Glyph? = null, onClick: () -> Unit) {
+    val c = LocalPrototypeColors.current
+    Row(Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        icon?.let { QtIcon(it, color = if (danger) c.danger else c.accent, size = 18.dp) }
+        Text(text, fontSize = 14.sp, color = if (!enabled) c.muted else if (danger) c.danger else c.accent)
+    }
+}
+@Composable fun QtNotice(text: String, warning: Boolean = false) {
+    val c = LocalPrototypeColors.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        QtIcon(if (warning) Glyph.Warning else Glyph.Info, color = if (warning) c.warning else c.accent, size = 17.dp,
+            modifier = Modifier.padding(top = 2.dp))
+        Text(text, color = c.muted, fontSize = 13.sp, lineHeight = 21.sp, modifier = Modifier.weight(1f))
+    }
+}
+@Composable fun QtSwitch(checked: Boolean, label: String, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val c = LocalPrototypeColors.current
+    val background by animateColorAsState(if (checked) Color(0xFF34C759) else c.soft, label = "switch")
+    val offset by animateDpAsState(if (checked) 20.dp else 0.dp, label = "switch-thumb")
+    Box(Modifier.width(55.dp).heightIn(min = 48.dp).semantics { contentDescription = label; role = Role.Switch; toggleableState = if (checked) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }
+        .clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(51.dp, 31.dp).clip(CircleShape).background(background.copy(alpha = if (enabled) 1f else .42f))) {
+            Box(Modifier.padding(2.dp).offset(x = offset).size(27.dp).background(Color.White, CircleShape))
+        }
+    }
+}
+@Composable fun QtSegments(options: List<String>, selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+    val c = LocalPrototypeColors.current
+    Row(modifier.fillMaxWidth().padding(vertical = 12.dp).clip(RoundedCornerShape(9.dp)).background(c.soft).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        options.forEach { item -> Box(Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(7.dp))
+            .background(if (selected == item) c.surface else Color.Transparent)
+            .selectable(selected == item, role = Role.RadioButton, onClick = { onSelect(item) }).padding(horizontal = 10.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
+            Text(item, color = if (selected == item) c.ink else c.muted, fontSize = 14.sp)
+        } }
+    }
+}
+@Composable fun QtChoices(options: List<String>, selected: String, enabled: (String) -> Boolean = { true }, onSelect: (String) -> Unit) {
+    val c = LocalPrototypeColors.current
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 10.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        options.forEach { item -> Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(9.dp))
+            .background(c.surface).border(1.dp, if (item == selected) c.accent else c.line, RoundedCornerShape(9.dp))
+            .selectable(item == selected, enabled = enabled(item), role = Role.RadioButton, onClick = { onSelect(item) }).padding(horizontal = 13.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Text(item, fontSize = 13.sp, color = if (!enabled(item)) c.muted.copy(alpha = .42f) else if (selected == item) c.accent else c.ink)
+        } }
+    }
+}
+@Composable fun QtField(label: String, value: String, onValueChange: (String) -> Unit, placeholder: String = "", numeric: Boolean = false,
+    multiline: Boolean = false, transformation: VisualTransformation = VisualTransformation.None) {
+    val c = LocalPrototypeColors.current
+    Column(Modifier.padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(label, fontSize = 13.sp, color = c.muted)
+        BasicTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = if (multiline) 124.dp else 49.dp)
+            .clip(RoundedCornerShape(if (multiline) 12.dp else 9.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 11.dp)
+            .semantics { contentDescription = label },
+            textStyle = TextStyle(fontSize = 17.sp, color = c.ink, lineHeight = 26.sp), cursorBrush = SolidColor(c.accent),
+            singleLine = !multiline, keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
+            visualTransformation = transformation,
+            decorationBox = { inner -> Box { if (value.isEmpty()) Text(placeholder, color = c.muted, fontSize = 14.sp); inner() } })
+    }
+}
+@Composable fun QtDisclosure(title: String, expanded: Boolean, onChange: () -> Unit, content: @Composable () -> Unit) {
+    val c = LocalPrototypeColors.current
+    Box(Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface)
+        .clickable(role = Role.Button, onClick = onChange).padding(horizontal = 16.dp, vertical = 13.dp)) { Text(title, fontSize = 16.sp, color = c.accent) }
+    if (expanded) { Spacer(Modifier.height(10.dp)); content() }
+}
+@Composable fun QtEmpty(title: String, detail: String = "", icon: Glyph = Glyph.Files) {
+    val c = LocalPrototypeColors.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 38.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        QtIcon(icon, color = c.muted, size = 38.dp); Spacer(Modifier.height(14.dp))
+        Text(title, fontSize = 18.sp, color = c.ink, fontWeight = FontWeight.SemiBold)
+        if (detail.isNotBlank()) Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 7.dp))
+    }
+}
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun QtSheet(title: String, description: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val c = LocalPrototypeColors.current
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = c.background, contentColor = c.ink, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
+            if (description.isNotBlank()) Text(description, fontSize = 14.sp, lineHeight = 22.sp, color = c.muted, modifier = Modifier.padding(top = 7.dp, bottom = 16.dp))
+            content()
+        }
+    }
+}
+@Composable fun QtBottomBar(selected: String, enabled: Boolean, onSelect: (String) -> Unit) {
+    val c = LocalPrototypeColors.current
+    val items = listOf("home" to "电视", "personal" to "个性化", "apps" to "应用", "files" to "文件", "tools" to "工具")
+    Column(Modifier.background(c.background).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(.5.dp).background(c.line))
+        Row(Modifier.fillMaxWidth().height(76.dp)) { items.forEach { (route, name) ->
+            Column(Modifier.weight(1f).fillMaxHeight().selectable(route == selected, enabled = enabled, role = Role.Tab,
+                interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = { onSelect(route) })
+                .padding(top = 8.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+                val color = if (route == selected) c.accent else c.muted
+                if (route == "personal") Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(25.dp), tint = color)
+                else QtIcon(when (route) { "home" -> Glyph.Tv; "apps" -> Glyph.Apps; "files" -> Glyph.Files; else -> Glyph.Tools }, color = color, size = 25.dp)
+                Text(name, fontSize = 11.sp, lineHeight = 16.sp, color = color)
+            }
+        } }
+    }
+}

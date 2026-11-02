@@ -9,6 +9,12 @@ import home.quiet.mobile.QuietApplication
 import home.quiet.mobile.adb.*
 import home.quiet.mobile.data.*
 import java.io.IOException
+import java.io.File
+import java.io.OutputStream
+import android.net.Uri
+import android.graphics.BitmapFactory
+import java.security.MessageDigest
+import java.util.UUID
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +36,12 @@ data class AssistantState(
     val discoveries: List<DiscoveredDevice> = emptyList(),
     val searching: Boolean = false,
     val searchMessage: String = "搜索真实广播的 ADB 服务",
+    val files: List<RemoteFile> = emptyList(),
+    val filesRead: Boolean = false,
+    val capture: Capture? = null,
+    val feedback: String? = null,
 )
+data class Capture(val path: String, val deviceKey: String, val createdAt: Long)
 
 class AssistantViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as QuietApplication
@@ -41,6 +52,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var searchJob: Job? = null
     private var operation: Job? = null
     private var previewJob: Job? = null
+    private var pendingPersonal: PersonalSettings? = null
     private var client: AdbClient? = null
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -51,7 +63,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     init {
         connectivity.registerDefaultNetworkCallback(callback)
         viewModelScope.launch {
-            app.preferences.values.collect { prefs -> mutable.update { it.copy(preferences = prefs) } }
+            app.preferences.values.collect { prefs ->
+                if (prefs.personal == pendingPersonal) pendingPersonal = null
+                val display = pendingPersonal?.let { prefs.copy(personal = it, personalDirty = true) } ?: prefs
+                mutable.update { it.copy(preferences = display) }
+            }
         }
         viewModelScope.launch {
             val stored = withContext(Dispatchers.IO) {
@@ -62,6 +78,20 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
     fun setDark(value: Boolean) { viewModelScope.launch { app.preferences.setDark(value) } }
+    fun setPersonal(value: PersonalSettings) {
+        val normalized = value.normalized()
+        pendingPersonal = normalized
+        mutable.update { it.copy(preferences = it.preferences.copy(personal = normalized)) }
+        viewModelScope.launch { app.preferences.setPersonal(normalized) }
+    }
+    fun discardPersonal() { pendingPersonal = null; viewModelScope.launch { app.preferences.discardPersonal() } }
+    fun addMedia(value: PersonalMedia) {
+        val media = (mutable.value.preferences.media + value).distinctBy { it.id }.take(100)
+        mutable.update { it.copy(preferences = it.preferences.copy(media = media)) }
+        viewModelScope.launch { app.preferences.setMedia(media) }
+    }
+    fun setLive(value: Boolean) { viewModelScope.launch { app.preferences.setLive(value) } }
+    fun setAutoUpdate(value: Boolean) { viewModelScope.launch { app.preferences.setAutoUpdate(value) } }
     fun setPreview(value: Preferences) {
         mutable.update { it.copy(preferences = value) }
         previewJob?.cancel()
@@ -87,7 +117,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             mutable.update { it.copy(error = e.message) }; return
         }
         stopSearch(); client?.close()
-        mutable.update { it.copy(busy = true, device = null, apps = emptyList(), appsRead = false, error = null, phase = "正在连接电视") }
+        mutable.update { it.copy(busy = true, device = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, error = null, phase = "正在连接电视") }
         val session = AdbClient(); client = session
         operation = viewModelScope.launch {
             var taskId: Long? = null
@@ -153,9 +183,132 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             catch (e: Exception) { disconnect("应用读取未完成，连接需要重新核对"); mutable.update { it.copy(error = errorMessage(e)) } }
         }
     }
+    private fun <T> execute(kind: String, title: String, write: Boolean = false,
+        summary: String, work: (AdbClient, DeviceSnapshot, (String, String, String) -> Unit) -> T, apply: (T) -> Unit = {}) {
+        val device = mutable.value.device ?: return
+        val session = client ?: return
+        if (mutable.value.busy || !mutable.value.ready) return
+        if (write && !device.uniqueIdentity) { mutable.update { it.copy(error = "设备缺少唯一标识，保持只读") }; return }
+        mutable.update { it.copy(busy = true, error = null, feedback = null, phase = title) }
+        operation = viewModelScope.launch {
+            var id: Long? = null
+            var sent = false
+            var finished = false
+            try {
+                val value = withContext(Dispatchers.IO) {
+                    id = dao.insertTask(TaskEntry().apply {
+                        this.kind = kind; this.title = title; deviceKey = device.key; writeOperation = write; androidUser = device.user
+                        createdAt = System.currentTimeMillis(); updatedAt = createdAt
+                    })
+                    session.assertCurrentUser(device.user)
+                    dao.updateTask(id!!, "READING", "已核对当前用户，正在执行请求", false, device.key, System.currentTimeMillis())
+                    val result = work(session, device) { target, baseline, expected ->
+                        check(write) { "只读任务不能发送写入" }
+                        check(dao.prepareSend(id!!, target, baseline, expected, device.user, System.currentTimeMillis()) == 1) { "任务计划未能保存，停止发送" }
+                        sent = true
+                    }
+                    dao.updateTask(id!!, "COMPLETED", summary, sent, device.key, System.currentTimeMillis())
+                    finished = true
+                    result
+                }
+                ensureActive()
+                apply(value)
+                mutable.update { it.copy(busy = false, feedback = summary, phase = "局域网已连接") }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (e: Exception) {
+                val message = errorMessage(e)
+                withContext(NonCancellable + Dispatchers.IO) { id?.let {
+                    dao.updateTask(it, if (sent && e !is CommandRejectedException) "UNKNOWN" else "FAILED", message, sent, device.key, System.currentTimeMillis())
+                }; finished = true }
+                session.close()
+                if (client === session) { client = null; mutable.update { it.copy(busy = false, device = null, error = message, phase = "连接需重新核对", capture = null) } }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    if (!finished) id?.let { dao.updateTask(it, if (sent) "UNKNOWN" else "INTERRUPTED", if (sent) "操作已发出  结果待核对  不自动重发" else "任务已中断  未发送写入", sent, device.key, System.currentTimeMillis()) }
+                    val records = dao.tasks(); mutable.update { it.copy(records = records) }
+                }
+            }
+        }
+    }
+    fun readFiles() = execute("LIST_FILES", "读取电视目录", summary = "已读取 Download 单层目录  未修改文件",
+        work = { session, device, _ -> require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }; session.listDownload() }, apply = { result -> mutable.update { it.copy(files = result, filesRead = true) } })
+    fun sendKey(key: RemoteKey) = execute("REMOTE_KEY", "发送遥控按键", write = true,
+        summary = "按键指令已发送  画面效果请在电视上观察", work = { session, _, sent -> sent("keyevent:${key.code}", "当前用户已核对", "退出码 0  画面效果待观察"); session.key(key) })
+    fun sendText(value: String) {
+        if (value.length !in 1..200 || value.any { it.code !in 32..126 } || value.contains("%s")) {
+            mutable.update { it.copy(error = "当前输入通道仅支持 1 至 200 个英文、数字与常规符号，中文需电视输入接口") }; return
+        }
+        execute("REMOTE_TEXT", "发送输入文字", write = true, summary = "文字指令已发送  输入结果请在电视上观察",
+            work = { session, _, sent -> sent("focused-input", "当前用户已核对  不记录输入文字", "退出码 0  输入效果待观察"); session.text(value) })
+    }
+    fun screenshot() = execute("SCREENSHOT", "读取电视画面", summary = "已读取当前电视截图  未修改电视",
+        work = { session, device, _ ->
+            val bytes = session.screenshot()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= 16777216) { "截图尺寸无法核对或超限" }
+            val file = File(app.cacheDir, "capture-${UUID.randomUUID()}.png")
+            file.outputStream().use { it.write(bytes) }
+            Capture(file.absolutePath, device.key, System.currentTimeMillis())
+        }, apply = { capture -> mutable.update { it.copy(capture = capture) } })
+    fun pullFile(file: RemoteFile, destination: Uri, expectedDeviceKey: String) {
+        if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新选择文件") }; return }
+        require(file.regular && !file.directory)
+        execute("PULL_FILE", "保存电视文件", summary = "文件字节与目录大小已核对  已保存到所选手机位置",
+            work = { session, device, _ ->
+                require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }
+                val fresh = session.listDownload().firstOrNull { it.path == file.path }
+                require(fresh == file && fresh.regular) { "文件状态已变化，请刷新目录后重新选择" }
+                require(file.bytes <= 512L * 1024 * 1024) { "单文件传输上限为 512 MB" }
+                requireNotNull(app.contentResolver.openOutputStream(destination)).use { target ->
+                    val size = session.pullDownload(file.path, target, file.bytes) { n -> mutable.update { it.copy(phase = "正在接收文件  $n / ${file.bytes} 字节") } }
+                    require(size == file.bytes) { "接收长度与目录记录不一致，请重新核对" }
+                }
+            })
+    }
+    fun pushFile(uri: Uri, name: String, expectedDeviceKey: String) {
+        if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新选择发送目标") }; return }
+        runCatching { RemotePaths.name(name) }.onFailure { mutable.update { s -> s.copy(error = "文件名包含不支持的路径字符，请重新选择") }; return }
+        execute("PUSH_FILE", "发送文件到电视", write = true, summary = "新文件已发送  长度与 SHA-256 读回一致  未执行 APK 安装",
+            work = { session, device, sent ->
+                require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }
+                val cached = File(app.cacheDir, "upload-${UUID.randomUUID()}.bin")
+                val digest = MessageDigest.getInstance("SHA-256")
+                var length = 0L
+                requireNotNull(app.contentResolver.openInputStream(uri)).use { source -> cached.outputStream().use { target ->
+                    val buffer = ByteArray(65536)
+                    while (true) { val n = source.read(buffer); if (n == -1) break
+                        length += n; require(length <= 512L * 1024 * 1024) { "单文件传输上限为 512 MB" }
+                        digest.update(buffer, 0, n); target.write(buffer, 0, n)
+                    }
+                } }
+                val expected = digest.digest()
+                val newName = "quiet-upload-${UUID.randomUUID()}-${name.take(45)}"
+                require(session.listDownload().none { it.name == newName }) { "目标文件名已存在，请重新选择发送" }
+                sent("/sdcard/Download/$newName", "目标文件不存在", "bytes=$length sha256=" + expected.joinToString("") { "%02x".format(it) })
+                val path = cached.inputStream().use { source -> session.pushNewDownload(newName, source, length) { n -> mutable.update { it.copy(phase = "正在发送文件  $n / $length 字节") } } }
+                mutable.update { it.copy(phase = "正在读回文件校验") }
+                val actual = MessageDigest.getInstance("SHA-256")
+                val sink = object : OutputStream() { override fun write(value: Int) { actual.update(value.toByte()) }
+                    override fun write(bytes: ByteArray, start: Int, size: Int) { actual.update(bytes, start, size) } }
+                val count = session.pullDownload(path, sink, length) {}
+                require(count == length && MessageDigest.isEqual(expected, actual.digest())) { "电视文件校验未通过，保留为结果待核对" }
+                session.listDownload()
+            }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true) } })
+    }
+    fun deleteFile(file: RemoteFile, expectedDeviceKey: String) {
+        if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新核对删除目标") }; return }
+        execute("DELETE_FILE", "删除单个电视文件", write = true, summary = "所选单个文件已删除  已读回核对  未处理其他文件或目录",
+            work = { session, device, sent ->
+                require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }
+                val current = session.listDownload().firstOrNull { it.path == file.path }
+                require(file.regular && current == file) { "文件状态已变化，请刷新后重新核对" }
+                sent(file.path, "mode=${file.mode} bytes=${file.bytes} mtime=${file.modified}", "目标单文件不存在  无数据恢复"); session.deleteDownload(file); session.listDownload()
+            }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true) } })
+    }
     fun disconnect(reason: String = "已断开手机连接") {
         stopSearch(); client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(device = null, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false) }
+        mutable.update { it.copy(device = null, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null) }
     }
     override fun onCleared() { client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
     private fun errorMessage(failure: Exception): String = when (failure) {

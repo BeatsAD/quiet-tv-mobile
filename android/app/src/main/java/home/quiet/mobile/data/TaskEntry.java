@@ -2,6 +2,7 @@ package home.quiet.mobile.data;
 
 import androidx.annotation.NonNull;
 import androidx.room.Entity;
+import androidx.room.ColumnInfo;
 import androidx.room.PrimaryKey;
 
 @Entity(tableName = "tasks")
@@ -14,6 +15,10 @@ public class TaskEntry {
     @NonNull public String deviceKey = "";
     public boolean writeOperation = false;
     public boolean sent = false;
+    @ColumnInfo(defaultValue = "''") @NonNull public String target = "";
+    @ColumnInfo(defaultValue = "''") @NonNull public String baseline = "";
+    @ColumnInfo(defaultValue = "''") @NonNull public String expected = "";
+    @ColumnInfo(defaultValue = "-1") public int androidUser = -1;
     public long createdAt;
     public long updatedAt;
 }

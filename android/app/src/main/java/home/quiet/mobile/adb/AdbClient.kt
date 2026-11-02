@@ -3,6 +3,9 @@ package home.quiet.mobile.adb
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -11,6 +14,7 @@ import java.security.MessageDigest
 class AdbClient : Closeable {
     @Volatile private var socket: Socket? = null
     private var nextId = 1
+    private var maxPayload = 4096
     fun connect(endpoint: Endpoint, identity: AdbIdentity, awaitingAuthorization: () -> Unit) {
         val connection = Socket()
         socket = connection
@@ -23,7 +27,7 @@ class AdbClient : Closeable {
             while (true) {
                 val packet = receive()
                 when (packet.command) {
-                    AdbPacket.CNXN -> { connection.soTimeout = 15000; return }
+                    AdbPacket.CNXN -> { require(packet.arg1 in 1..AdbPacket.MAX_PAYLOAD) { "ADB 最大帧长无效" }; maxPayload = minOf(packet.arg1, 65536); connection.soTimeout = 15000; return }
                     AdbPacket.AUTH -> {
                         require(packet.arg0 == 1 && packet.payload.size == 20) { "ADB 认证响应无效" }
                         when (++challenges) {
@@ -41,42 +45,75 @@ class AdbClient : Closeable {
     private fun send(packet: AdbPacket) = packet.writeTo(requireNotNull(socket).getOutputStream())
     private fun receive() = AdbPacket.readFrom(requireNotNull(socket).getInputStream())
 
-    private fun readShell(command: String): String {
+    private fun openService(service: String): AdbStream {
+        require(service.toByteArray().size < 4096 && !service.contains('\u0000'))
         val id = nextId++
-        send(AdbPacket(AdbPacket.OPEN, id, 0, "shell:$command\u0000".toByteArray()))
-        var remoteId: Int? = null
-        val output = ByteArrayOutputStream()
+        send(AdbPacket(AdbPacket.OPEN, id, 0, "$service\u0000".toByteArray()))
         var latePackets = 0
         while (true) {
-            val packet = receive()
-            if (packet.arg1 in 1 until id && packet.command in setOf(AdbPacket.CLSE, AdbPacket.WRTE, AdbPacket.OKAY)) {
-                // Earlier IDs are known closed because queries run serially.
-                // In-flight packets for them must not contaminate the next query.
-                require(++latePackets <= 16) { "ADB 过期流响应过多" }
-                continue
+            val p = receive()
+            if (p.arg1 in 1 until id && p.command in setOf(AdbPacket.CLSE, AdbPacket.WRTE, AdbPacket.OKAY)) {
+                require(++latePackets <= 16) { "ADB 过期流响应过多" }; continue
             }
-            require(packet.arg1 == id) { "ADB 会话标识不匹配" }
-            when (packet.command) {
-                AdbPacket.OKAY -> {
-                    require(remoteId == null) { "ADB 流重复打开" }; remoteId = packet.arg0
-                }
-                AdbPacket.WRTE -> {
-                    require(remoteId != null && packet.arg0 == remoteId) { "ADB 数据流标识不匹配" }
-                    require(output.size() + packet.payload.size <= 1024 * 1024) { "ADB 查询输出超限" }
-                    output.write(packet.payload); send(AdbPacket(AdbPacket.OKAY, id, packet.arg0))
-                }
-                AdbPacket.CLSE -> {
-                    require(remoteId == null || packet.arg0 == remoteId) { "ADB 关闭流标识不匹配" }
-                    // A received CLSE is terminal, not a request for another CLSE reply.
-                    // Replying can leave a stale close packet ahead of the next serial query.
-                    if (remoteId == null) throw IOException("电视拒绝打开查询通道")
-                    return output.toString(Charsets.UTF_8.name()).trim()
-                }
-                else -> throw IOException("ADB 查询返回了未预期的数据")
-            }
+            require(p.arg1 == id) { "ADB 会话标识不匹配" }
+            if (p.command == AdbPacket.CLSE) throw IOException("电视拒绝打开请求通道")
+            require(p.command == AdbPacket.OKAY && p.arg0 > 0) { "ADB 流打开响应无效" }
+            return AdbStream(id, p.arg0, maxPayload, ::send, ::receive)
         }
     }
-    fun inspect(endpoint: Endpoint): DeviceSnapshot {
+    private fun serviceBytes(service: String, limit: Int): ByteArray = openService(service).use { stream ->
+        val out = ByteArrayOutputStream(); val buffer = ByteArray(8192)
+        while (true) { val n = stream.input.read(buffer); if (n == -1) break
+            require(out.size() + n <= limit) { "ADB 响应大小超限" }; out.write(buffer, 0, n)
+        }; out.toByteArray()
+    }
+    private fun readShell(command: String) = serviceBytes("shell:$command", 1024 * 1024).toString(Charsets.UTF_8).trim()
+    private fun checked(command: String): String {
+        val marker = "QT" + UUID.randomUUID().toString().replace("-", "")
+        val raw = readShell(command + "; __qt_rc=$?; printf '\\n" + marker + ":%s\\n' \"$" + "__qt_rc\"")
+        val result = Regex("(?:^|\\r?\\n)" + marker + ":([0-9]{1,3})$").find(raw)
+            ?: throw IOException("电视没有返回可核对的退出状态，结果待核对")
+        val code = result.groupValues[1].toInt()
+        if (code != 0) throw CommandRejectedException(code)
+        return raw.substring(0, result.range.first).trim()
+    }
+    @Synchronized fun listDownload(): List<RemoteFile> {
+        checked("test -d /sdcard/Download && test -r /sdcard/Download")
+        return openService("sync:").use { SyncProtocol(it.input, it.output).list("/sdcard/Download") }
+    }
+    @Synchronized fun pullDownload(path: String, output: OutputStream, limit: Long, progress: (Long) -> Unit): Long {
+        RemotePaths.download(path)
+        return openService("sync:").use { SyncProtocol(it.input, it.output).receive(path, output, limit, progress) }
+    }
+    @Synchronized fun pushNewDownload(name: String, input: InputStream, length: Long, progress: (Long) -> Unit): String {
+        RemotePaths.name(name)
+        require(name.startsWith("quiet-upload-")) { "上传必须使用助手新建文件名" }
+        val path = "/sdcard/Download/$name"
+        checked("test -d /sdcard/Download && test ! -e " + RemotePaths.quote(path))
+        openService("sync:").use { SyncProtocol(it.input, it.output).send(path, input, length, progress) }
+        return path
+    }
+    @Synchronized fun screenshot(): ByteArray {
+        val bytes = serviceBytes("exec:screencap -p", 32 * 1024 * 1024)
+        require(bytes.size >= 24 && bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(-119,80,78,71,13,10,26,10))) { "电视没有返回有效 PNG 截图" }
+        return bytes
+    }
+    @Synchronized fun key(key: RemoteKey) { checked("input keyevent ${key.code}") }
+    @Synchronized fun text(value: String) {
+        require(value.length in 1..200 && value.all { it.code in 32..126 } && !value.contains("%s")) { "当前输入通道仅支持 1 至 200 个英文、数字与常规符号，中文需电视输入接口" }
+        checked("input text " + RemotePaths.quote(value.replace(" ", "%s")))
+    }
+    @Synchronized fun assertCurrentUser(expected: Int) {
+        require(readShell("am get-current-user").toIntOrNull() == expected) { "电视当前用户已变化，请重新连接并核对" }
+    }
+    @Synchronized fun deleteDownload(file: RemoteFile) {
+        RemotePaths.download(file.path)
+        require(file.regular && listDownload().firstOrNull { it.path == file.path } == file) { "文件状态已变化，请重新读取后核对" }
+        val path = RemotePaths.quote(file.path)
+        checked("test -f $path && test ! -L $path && rm $path")
+        require(listDownload().none { it.path == file.path }) { "文件删除结果待核对" }
+    }
+    @Synchronized fun inspect(endpoint: Endpoint): DeviceSnapshot {
         fun property(name: String) = readShell("getprop $name").also {
             require(it.length <= 1024 && !it.contains('\u0000')) { "设备属性响应无效" }
         }
@@ -97,7 +134,7 @@ class AdbClient : Closeable {
             .joinToString("") { "%02x".format(it) }
         return DeviceSnapshot(key, manufacturer, model, api, release, abi, user, endpoint, System.currentTimeMillis(), verifiedIdentity)
     }
-    fun listPackages(user: Int, system: Boolean): List<String> {
+    @Synchronized fun listPackages(user: Int, system: Boolean): List<String> {
         require(user >= 0)
         val output = readShell("pm list packages ${if (system) "-s" else "-3"} --user $user")
         val lines = output.lineSequence().filter { it.isNotBlank() }.toList()
@@ -113,3 +150,5 @@ data class DeviceSnapshot(
     val key: String, val manufacturer: String, val model: String, val api: Int, val release: String,
     val abi: String, val user: Int, val endpoint: Endpoint, val readAt: Long, val uniqueIdentity: Boolean,
 )
+
+class CommandRejectedException(val exitCode: Int) : IOException("电视拒绝本次操作  退出码 $exitCode")

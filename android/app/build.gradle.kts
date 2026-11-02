@@ -11,7 +11,7 @@ android {
         applicationId = "home.quiet.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
+        versionCode = 5
         versionName = "0.1.0"
         resValue("string", "app_name", "QuietTV 助手")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -39,6 +39,7 @@ android {
         release { isMinifyEnabled = false }
     }
     buildFeatures { compose = true; buildConfig = true; resValues = true }
+    sourceSets.getByName("main").assets.srcDir("../licenses")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -1,5 +1,7 @@
 # QuietTV 手机助手设计规范
 
+本轮用户修订：保留原生“深色外观”开关和底栏个性化的现有AutoAwesome图标；其余按最新原型逐页、逐组件、逐状态还原。以下早期“界面外观分段选择”以该开关例外为准。当前暂停电视验证，视觉与交互先用手机和隔离的本机数据源验证，不能据此宣称设备能力验收。
+
 日期：2026-11-02  状态：Android实现的视觉、交互与验收基线。
 
 对应[功能设计](FUNCTIONAL_DESIGN.zh-CN.md)、[开发方案](DEVELOPMENT_PLAN.zh-CN.md)和原型`5dba64a`。基于[应用页面](../prototypes/assistant/src/Prototype.tsx)、[应用样式](../prototypes/assistant/src/prototype.css)及[最终视觉记录](../prototypes/assistant/design-qa.md)整理；早期四入口、横排完成卡片、完成后仍显示手机的方案不再作为实现依据。

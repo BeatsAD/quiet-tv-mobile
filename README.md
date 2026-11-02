@@ -11,6 +11,7 @@
 - [开发 APK 所需准备、当前缺口与放行条件](docs/APK_READINESS.zh-CN.md)
 - [Android 工程与构建](android/README.md)
 - [原生开发实施状态](docs/IMPLEMENTATION_STATUS.zh-CN.md)
+- [原型还原与后续开发进度](docs/DEVELOPMENT_PROGRESS.zh-CN.md)
 
 已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。浏览器原型以Sony既有记录和场景数据展示体验；`android/`已开始原生基础实现，使用真实连接与本机状态，不把原型计时或样例数据迁入生产逻辑。当前实现及构建/手机/电视验证范围分别见[实施状态](docs/IMPLEMENTATION_STATUS.zh-CN.md)，完整产品仍按开发方案分阶段完成。
 
