@@ -6,6 +6,9 @@
 
 - [开发与协作规则](AGENTS.md)
 - [完整功能设计](docs/FUNCTIONAL_DESIGN.zh-CN.md)
+- [具体开发方案与里程碑](docs/DEVELOPMENT_PLAN.zh-CN.md)
+- [视觉、交互与 Android 设计规范](docs/DESIGN_SPEC.zh-CN.md)
+- [开发 APK 所需准备、当前缺口与放行条件](docs/APK_READINESS.zh-CN.md)
 
 已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。原型运行于浏览器，以 Sony KD-65X9000H 的既有设备记录和合理场景数据展示产品体验；尚未创建 Android/Gradle 工程或可安装 APK，未连接真实电视、模型 API 或组网服务。
 
@@ -26,7 +29,10 @@ quiet-tv-mobile/
 ├── AGENTS.md
 ├── README.md
 ├── docs/
-│   └── FUNCTIONAL_DESIGN.zh-CN.md
+│   ├── FUNCTIONAL_DESIGN.zh-CN.md
+│   ├── DEVELOPMENT_PLAN.zh-CN.md
+│   ├── DESIGN_SPEC.zh-CN.md
+│   └── APK_READINESS.zh-CN.md
 └── prototypes/
     └── assistant/  # 可交互手机原型，独立依赖与素材
 ```
