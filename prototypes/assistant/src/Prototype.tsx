@@ -5,8 +5,8 @@ import {
   ChevronLeftIcon, ChevronRightIcon, Cross2Icon, DesktopIcon, DownloadIcon,
   ExclamationTriangleIcon, FileIcon, FileTextIcon, GearIcon, GridIcon,
   HamburgerMenuIcon, HomeIcon, ImageIcon, InfoCircledIcon, Link2Icon,
-  LockClosedIcon, MagnifyingGlassIcon, MixerHorizontalIcon, MoonIcon,
-  PlayIcon, PlusIcon, QuestionMarkCircledIcon, ReloadIcon, ResetIcon,
+  LockClosedIcon, MagnifyingGlassIcon, MixerHorizontalIcon,
+  PlayIcon, PlusIcon, ReloadIcon, ResetIcon,
   RocketIcon, Share1Icon, StarIcon, StopIcon, SunIcon, TrashIcon,
   UploadIcon, VideoIcon,
 } from "@radix-ui/react-icons";
@@ -350,7 +350,6 @@ export default function Prototype() {
     <header className="qt-header">
       <div className="qt-header-main">
         {isRoot ? (page === "home" && <span className="qt-wordmark">Quiet<span>TV</span></span>) : <><button className="qt-icon-button" aria-label="返回上一页" onClick={back}><ChevronLeftIcon /><span>返回</span></button><strong className="qt-page-title">{pageTitles[page]}</strong></>}
-        <div className="qt-header-actions">{page !== "home" && <button className="qt-icon-button theme-toggle" aria-label={theme === "dark" ? "切换为浅色" : "切换为深色"} title={theme === "dark" ? "切换为浅色" : "切换为深色"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <SunIcon /> : <MoonIcon />}</button>}{isRoot && <button disabled={busy} className="qt-icon-button" aria-label="使用帮助" onClick={() => go("help")}><QuestionMarkCircledIcon /></button>}</div>
       </div>
     </header>
     <div className={`qt-scroll-region ${keyboard.visible ? "keyboard-open" : ""}`} key={page}>

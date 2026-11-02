@@ -47,9 +47,7 @@
 .qt-app p { color: var(--qt-muted); font-size: 14px; line-height: 1.6; }
 .qt-header { position: absolute; z-index: 12; top: 0; left: 0; right: 0; padding: var(--device-safe-area-top, 54px) 16px 0; background: var(--qt-bg); }
 .qt-header-main { display: flex; align-items: center; gap: 10px; height: 44px; position: relative; }
-.qt-header-actions { margin-left: auto; display: flex; gap: 0; }
 .qt-icon-button { min-width: 44px; height: 44px; border: 0; padding: 8px; background: none; display: flex; align-items: center; justify-content: center; gap: 4px; color: var(--qt-accent) !important; font-size: 17px; }
-.qt-header-actions .theme-toggle svg { width: 19px; height: 19px; }
 .qt-page-title { font-size: 17px; font-weight: 600; position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 .qt-scroll-region { position: absolute; top: var(--qt-top); bottom: calc(var(--device-safe-area-bottom, 34px) + 76px); left: 0; right: 0; }
 .mobile-app-viewport[data-platform="android"] .qt-scroll-region { bottom: 76px; }
