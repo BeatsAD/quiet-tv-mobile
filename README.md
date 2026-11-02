@@ -7,7 +7,7 @@
 - [开发与协作规则](AGENTS.md)
 - [完整功能设计](docs/FUNCTIONAL_DESIGN.zh-CN.md)
 
-当前仅完成开发空间初始化及功能方案归档，尚未创建 Android/Gradle 工程、可点击原型或可安装 APK；未进行手机或电视实测。本次初始化不预选构建工具或生成空壳应用。
+已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。原型运行于浏览器，使用固定演示数据；尚未创建 Android/Gradle 工程或可安装 APK，未连接真实电视、模型 API 或组网服务。
 
 ## 独立边界
 
@@ -25,8 +25,10 @@ quiet-tv-mobile/
 ├── .gitignore
 ├── AGENTS.md
 ├── README.md
-└── docs/
-    └── FUNCTIONAL_DESIGN.zh-CN.md
+├── docs/
+│   └── FUNCTIONAL_DESIGN.zh-CN.md
+└── prototypes/
+    └── assistant/  # 可交互手机原型，独立依赖与素材
 ```
 
 后续源码、原型、工具和构建配置均在本仓库内增加。构建产物及调试资料使用本地忽略目录，不写入父级电视项目。
@@ -40,4 +42,4 @@ git diff --check
 git diff --cached --check
 ```
 
-目前没有可执行的应用构建、Lint 或测试任务；引入后须在本项目文档中记录真实命令。
+原型运行与验证命令见[原型说明](prototypes/assistant/README.md)。这些命令只作用于手机仓库，不构建或操作父级电视应用。
