@@ -334,7 +334,7 @@ export default function Prototype() {
     const completed = !waitingForConnection && setupComplete;
     const progressVisible = !waitingForConnection && (homeInstalling || homeInterrupted || installed);
     const phoneLogs = homeInterrupted ? [...installLogs[installStage].slice(0, 4), "! channel lost", "> verify on resume"] : homeInstalling ? installLogs[installStage] : ["$ package inspect", "> home.quiet.tv", "> version matched", "> restore saved", configured ? "> config saved" : "$ next: configure", completed ? "> checks: 4/4" : "> ready"];
-    const title = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接中断，先核对结果" : !connected ? "开始使用 QuietTV" : completed ? "QuietTV 已准备就绪" : configured && !desktop ? "设为默认桌面" : configured ? "验证使用效果" : installed ? "继续配置 QuietTV" : "安装 QuietTV";
+    const title = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接中断，先核对结果" : !connected ? "开始使用 QuietTV" : completed ? "设置已完成" : configured && !desktop ? "设为默认桌面" : configured ? "验证使用效果" : installed ? "继续配置 QuietTV" : "安装 QuietTV";
     const description = homeInstalling ? "进度显示在电视画面中，请保持连接" : homeInterrupted ? "先重新读取安装状态，再继续未完成的步骤" : !connected ? connection === "remote" ? "检查内置远程通道与电视绑定，再核对管理授权。" : "手机与电视接入同一局域网，并在电视上开启 ADB 调试。" : configured && !desktop ? "QuietTV 已安装，设为默认桌面后继续验证。" : configured ? "配置已保存，请分别确认 HOME、启动与待机表现" : installed ? "QuietTV 已安装，继续完成桌面与权限配置" : "已识别电视，按适配方案安装与配置";
     const action = homeInstalling ? "正在安装" : homeInterrupted ? "重新连接并核对" : !connected ? "连接电视" : configured && !desktop ? "设为默认桌面" : configured ? "验证使用效果" : installed ? "继续配置" : "开始安装";
     const tvTitle = waitingForConnection ? "等待连接电视" : homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接已中断" : completed ? "设置完成" : configured && !desktop ? "待设置默认桌面" : configured ? "配置已保存" : "安装完成";
@@ -369,11 +369,19 @@ export default function Prototype() {
           </span>
         </>}
       </button>
-      <section className="qt-home-install" aria-label="QuietTV 安装与配置">
-        {!completed && <p className="qt-home-eyebrow">{waitingForConnection ? "开始使用" : homeInstalling ? "当前任务" : "下一步"}</p>}
-        <h2>{title}</h2>
-        {completed ? <div className="qt-completion-status" role="status"><CheckCircledIcon /><span><strong>已完成</strong><small>QuietTV 已设为默认桌面</small></span></div> : <><p className="qt-home-description">{description}</p><Primary disabled={homeInstalling} onClick={homeAction}>{action}</Primary></>}
-        {completed ? <button className="qt-text-button" onClick={homeAction}>查看验证结果</button> : homeInstalling ? <button className="qt-text-button" onClick={() => {setHomeInstalling(false);setHomeInterrupted(true);setConnected(false);}}>暂停并断开连接</button> : <button className="qt-home-ai" onClick={() => waitingForConnection ? openAdbGuide("enable") : go("ai")}><span>{waitingForConnection ? "如何开启电视 ADB" : "AI 帮我安装配置"}</span><ChevronRightIcon /></button>}
+      <section className={`qt-home-install${completed ? " is-complete" : ""}`} aria-label="QuietTV 安装与配置">
+        {completed ? <>
+          <div className="qt-completion-status" role="status">
+            <span className="qt-completion-icon" aria-hidden="true"><CheckIcon /></span>
+            <div className="qt-completion-copy"><h2>{title}</h2><p>QuietTV 已设为默认桌面</p></div>
+          </div>
+          <button className="qt-completion-details" onClick={homeAction}><span>查看验证结果</span><ChevronRightIcon /></button>
+        </> : <>
+          <p className="qt-home-eyebrow">{waitingForConnection ? "开始使用" : homeInstalling ? "当前任务" : "下一步"}</p>
+          <h2>{title}</h2><p className="qt-home-description">{description}</p>
+          <Primary disabled={homeInstalling} onClick={homeAction}>{action}</Primary>
+          {homeInstalling ? <button className="qt-text-button" onClick={() => {setHomeInstalling(false);setHomeInterrupted(true);setConnected(false);}}>暂停并断开连接</button> : <button className="qt-home-ai" onClick={() => waitingForConnection ? openAdbGuide("enable") : go("ai")}><span>{waitingForConnection ? "如何开启电视 ADB" : "AI 帮我安装配置"}</span><ChevronRightIcon /></button>}
+        </>}
       </section>
     </div>;
   }
