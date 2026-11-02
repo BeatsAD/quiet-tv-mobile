@@ -1,0 +1,43 @@
+# QuietTV 手机助手
+
+安卓手机端的独立开发空间，用于 QuietTV 安装配置、电视应用管理、文件传输、维护恢复及可选的 Tailscale/Headscale 远程访问。
+
+## 从这里开始
+
+- [开发与协作规则](AGENTS.md)
+- [完整功能设计](docs/FUNCTIONAL_DESIGN.zh-CN.md)
+
+当前仅完成开发空间初始化及功能方案归档，尚未创建 Android/Gradle 工程、可点击原型或可安装 APK；未进行手机或电视实测。本次初始化不预选构建工具或生成空壳应用。
+
+## 独立边界
+
+- 本目录具有自己的 `.git/`、`main` 分支和提交历史，默认没有远程仓库；不是电视项目的模块、submodule 或 worktree。
+- 打开 IDE 或开始后续任务时，将本目录作为项目根目录。运行 Git 或未来构建命令前确认当前目录，不能借用父级工程的脚本、签名或输出目录。
+- 父级电视仓库通过其本地 `info/exclude` 的 `/quiet-tv-mobile/` 规则忽略本目录，父级的构建配置和公开 `.gitignore` 保持原样。
+- 本仓库中 `docs/FUNCTIONAL_DESIGN.zh-CN.md` 是后续手机开发的设计基线；父级原文件保留为历史资料，不作为构建输入，也不要求同步编辑。
+- 手机助手独立确定包名、版本与签名；与电视只通过明确的 ADB 或版本化维护接口交互。
+
+## 当前目录
+
+```text
+quiet-tv-mobile/
+├── .git/
+├── .gitignore
+├── AGENTS.md
+├── README.md
+└── docs/
+    └── FUNCTIONAL_DESIGN.zh-CN.md
+```
+
+后续源码、原型、工具和构建配置均在本仓库内增加。构建产物及调试资料使用本地忽略目录，不写入父级电视项目。
+
+## 当前可执行检查
+
+```sh
+git rev-parse --show-toplevel
+git status --short --branch
+git diff --check
+git diff --cached --check
+```
+
+目前没有可执行的应用构建、Lint 或测试任务；引入后须在本项目文档中记录真实命令。

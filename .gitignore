@@ -1,0 +1,39 @@
+# Local editor/runtime state.
+.DS_Store
+.idea/
+*.iml
+.gradle/
+.kotlin/
+**/build/
+local.properties
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local outputs, prototypes' build products, device evidence and backups.
+/build/
+/dist/
+/output/
+/outputs/
+/evidence/
+/backups/
+/private/
+*.apk
+*.aab
+*.apks
+*.xapk
+*.apkm
+
+# Credentials and signing material stay local.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+adbkey
+adbkey.pub
