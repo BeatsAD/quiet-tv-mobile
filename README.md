@@ -7,7 +7,7 @@
 - [开发与协作规则](AGENTS.md)
 - [完整功能设计](docs/FUNCTIONAL_DESIGN.zh-CN.md)
 
-已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。原型运行于浏览器，使用固定演示数据；尚未创建 Android/Gradle 工程或可安装 APK，未连接真实电视、模型 API 或组网服务。
+已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。原型运行于浏览器，以 Sony KD-65X9000H 的既有设备记录和合理场景数据展示产品体验；尚未创建 Android/Gradle 工程或可安装 APK，未连接真实电视、模型 API 或组网服务。
 
 ## 独立边界
 

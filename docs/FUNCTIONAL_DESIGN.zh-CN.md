@@ -338,7 +338,7 @@ Wake-on-LAN 属于局域网链路层机制，不假设其广播会被三层组�
 
 “ADB 保持”仍是安装配置项，不能用它冒充电视调试总开关。主动关闭网络 ADB 时同时暂停本助手的保持策略；重新开启不自动恢复之前的保持偏好，需用户重新选择。
 
-原型覆盖未核实、已适配与不支持三种关闭能力场景，默认未核实；通过真实点击可演示取消、请求后断连待确认、现场确认和重新连接。界面上的能力选择器仅用于演示，不代表真实设备检测。
+当前原型按用户要求采用 Sony KD-65X9000H 的设备基线与合理场景值，移除能力场景选择器，保留取消、关闭请求后待确认、现场确认及重连交互；其关闭请求状态不代表真实固件已适配。真实实现仍默认未核实，并按上表要求验证能力。界面采用正式产品措辞，样例数据与原型边界保留在开发文档中。
 
 实现依据：[Android ADB 官方文档](https://developer.android.com/tools/adb)、[AOSP ADB 命令手册](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/user/adb.1.md)、[Android 安全设置权限声明](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/res/AndroidManifest.xml)。
 
