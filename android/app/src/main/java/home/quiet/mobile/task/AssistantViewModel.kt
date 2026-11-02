@@ -15,6 +15,8 @@ import java.io.IOException
 import java.io.File
 import java.io.OutputStream
 import android.net.Uri
+import android.content.Intent
+import androidx.core.content.FileProvider
 import android.graphics.BitmapFactory
 import java.security.MessageDigest
 import java.util.UUID
@@ -55,6 +57,7 @@ data class AssistantState(
     val progress: TransferProgress? = null,
     val appDetails: AppDetails? = null,
     val appChanges: List<AppChange> = emptyList(),
+    val mobileUpdate: MobileUpdateState = MobileUpdateState(),
 )
 data class Capture(val path: String, val deviceKey: String, val createdAt: Long)
 data class TransferProgress(val bytes: Long, val total: Long) { val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f }
@@ -77,6 +80,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val discovery = DeviceDiscovery(app)
     private var searchJob: Job? = null
     private var operation: Job? = null
+    private var phoneEpoch = 0L
     private var previewJob: Job? = null
     private var pendingPersonal: PersonalSettings? = null
     private val observationLock = Mutex()
@@ -106,6 +110,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             mutable.update { it.copy(ready = true, records = stored.first, cached = stored.second) }
             val changes = withContext(Dispatchers.IO) { dao.items("APP_CHANGE").mapNotNull { runCatching { AppChange.parse(it.json) }.getOrNull() } }
             mutable.update { it.copy(appChanges = changes) }
+            finishMobileUpdate(false)
         }
     }
     fun setDark(value: Boolean) { viewModelScope.launch { app.preferences.setDark(value) } }
@@ -333,6 +338,102 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             app.foregroundTransfer = null; app.stopService(android.content.Intent(app, TransferService::class.java))
         }
     }
+    private fun <T> phoneTask(kind: String, title: String, summary: String, work: (TaskExecution) -> T, apply: (T) -> Unit) {
+        if (mutable.value.busy || !mutable.value.ready) return
+        val epoch = ++phoneEpoch
+        mutable.update { it.copy(busy = true, error = null, feedback = null, phase = title, activeTask = kind) }
+        operation = viewModelScope.launch {
+            var taskId: Long? = null; var foreground: ForegroundTransfer? = null
+            try {
+                foreground = beginForeground(title)
+                val value = withContext(Dispatchers.IO) {
+                    taskId = dao.insertTask(TaskEntry().apply { this.kind = kind; this.title = title; androidUser = -1; createdAt = System.currentTimeMillis(); updatedAt = createdAt })
+                    dao.updateTask(taskId!!, "READING", "手机任务正在执行", false, "", System.currentTimeMillis())
+                    val controls = TaskExecution(coroutineContext, taskId!!) { _, _, _ -> error("此手机读取任务不能发送电视写入") }
+                    val result = work(controls); controls.checkActive()
+                    dao.updateTask(taskId!!, "COMPLETED", summary, false, "", System.currentTimeMillis()); result
+                }
+                ensureActive(); if (epoch == phoneEpoch) { apply(value); mutable.update { it.copy(busy = false, phase = summary, activeTask = null, progress = null) } }
+            } catch (e: Exception) {
+                val message = if (e is CancellationException) "手机任务已停止  不自动重试" else errorMessage(e).takeIf { it.any { c -> c.code > 127 } } ?: "手机任务未完成，请检查来源、网络与空间"
+                withContext(NonCancellable + Dispatchers.IO) { taskId?.let { dao.updateTask(it, if (e is CancellationException) "INTERRUPTED" else "FAILED", message, false, "", System.currentTimeMillis()) } }
+                if (epoch == phoneEpoch) mutable.update { it.copy(busy = false, error = if (e is CancellationException) null else message, activeTask = null, mobileUpdate = it.mobileUpdate.copy(status = if (e is CancellationException) "INTERRUPTED" else "ERROR", message = message)) }
+                if (e is CancellationException) throw e
+            } finally {
+                endForeground(foreground)
+                withContext(NonCancellable + Dispatchers.IO) { val records = dao.tasks(); mutable.update { it.copy(records = records) } }
+            }
+        }
+    }
+    fun checkMobileUpdate() {
+        val repository = MobileUpdates(app)
+        val trusted = runCatching { repository.trust }
+        if (trusted.isFailure) { mutable.update { it.copy(mobileUpdate = MobileUpdateState("ERROR", "助手发布配置无法核对，请使用经过确认的分发包。")) }; return }
+        if (trusted.getOrNull() == null) { mutable.update { it.copy(mobileUpdate = MobileUpdateState("UNCONFIGURED", "助手的独立签名发布渠道尚未配置，当前不能确认最新版本。")) }; return }
+        phoneTask("CHECK_MOBILE_UPDATE", "检查助手版本", "助手独立发布清单已验签并核对当前包身份",
+            work = { c ->
+                val minimum = dao.item("mobile-update:revision")?.json?.toLongOrNull() ?: 1L
+                repository.check(minimum, c::checkActive).also { saveDocument("mobile-update:revision", "MOBILE_UPDATE", it.revision.toString()) }
+            }, apply = { catalog -> mutable.update { it.copy(mobileUpdate = MobileUpdateState(if (catalog.release == null) "CURRENT" else "AVAILABLE", if (catalog.release == null) "此受信发布通道暂无更高的适配构建。" else "已发现适配版本", catalog.release)) } })
+    }
+    fun downloadMobileUpdate() {
+        val release = mutable.value.mobileUpdate.release ?: return
+        phoneTask("DOWNLOAD_MOBILE_UPDATE", "下载助手更新", "助手更新包的清单、长度、摘要与完整APK签名已核验",
+            work = { c -> MobileUpdates(app).download(release, c::checkActive) { n -> mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = "DOWNLOADING", received = n)) } } },
+            apply = { file -> mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = "READY", path = file.absolutePath, message = "安装包已核验，等待系统安装确认")) } })
+    }
+    fun installMobileUpdate(launch: (Intent) -> Unit) {
+        if (mutable.value.busy) return
+        val release = mutable.value.mobileUpdate.release ?: return
+        val path = mutable.value.mobileUpdate.path ?: return
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            try {
+                launch(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+                mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(message = "按系统提示允许此来源后，返回并再次点击安装新版。")) }
+            } catch (_: Exception) { mutable.update { it.copy(error = "手机系统未提供此来源安装授权页面，请在系统设置中核对") } }
+            return
+        }
+        val epoch = ++phoneEpoch
+        mutable.update { it.copy(busy = true, error = null) }
+        operation = viewModelScope.launch {
+            var id: Long? = null; var marked = false
+            try {
+                withContext(Dispatchers.IO) {
+                    val repository = MobileUpdates(app); repository.validateFile(File(path), release)
+                    id = dao.insertTask(TaskEntry().apply { kind = "INSTALL_MOBILE_UPDATE"; title = "更新手机助手"; writeOperation = true; androidUser = -1; createdAt = System.currentTimeMillis(); updatedAt = createdAt })
+                    val json = org.json.JSONObject().put("taskId", id).put("packageName", app.packageName).put("versionCode", release.code).put("signers", org.json.JSONArray(release.signers))
+                    saveDocument("mobile-update:pending", "MOBILE_UPDATE", json.toString())
+                    ensureActive()
+                    check(dao.prepareSend(id!!, app.packageName, "phoneUid=${android.os.Process.myUid()} versionCode=${repository.installedCode()}", "versionCode=${release.code}", -1, System.currentTimeMillis()) == 1)
+                    marked = true
+                }
+                ensureActive()
+                val uri = FileProvider.getUriForFile(app, app.packageName + ".apkfiles", File(path))
+                launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                withContext(Dispatchers.IO) { dao.awaitInstaller(id!!, System.currentTimeMillis()) }
+                mutable.update { it.copy(busy = false, mobileUpdate = it.mobileUpdate.copy(status = "INSTALLER_PENDING", message = "等待系统安装确认，取消会保留当前助手与记录。")) }
+            } catch (e: Exception) {
+                withContext(NonCancellable + Dispatchers.IO) { id?.let { dao.updateTask(it, if (marked) "UNKNOWN" else "FAILED", "系统安装交接未完成，请重新核对当前版本", marked, "", System.currentTimeMillis()) } }
+                if (e is CancellationException) throw e
+                if (epoch == phoneEpoch) mutable.update { it.copy(busy = false, error = "系统安装交接未完成，请检查安装来源权限或稍后重试") }
+            } finally { withContext(NonCancellable + Dispatchers.IO) { val records = dao.tasks(); mutable.update { it.copy(records = records) } } }
+        }
+    }
+    fun finishMobileUpdate(returnedFromInstaller: Boolean) { viewModelScope.launch {
+        try { withContext(Dispatchers.IO) {
+            val pending = dao.item("mobile-update:pending")?.json?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: return@withContext
+            val task = dao.task(pending.getLong("taskId")) ?: return@withContext
+            require(task.kind == "INSTALL_MOBILE_UPDATE" && pending.getString("packageName") == app.packageName) { "更新来源记录无法核对" }
+            if (task.state == "COMPLETED" || task.state == "NOT_COMPLETED") return@withContext
+            val repository = MobileUpdates(app)
+            val expected = pending.getJSONArray("signers").let { a -> (0 until a.length()).map { a.getString(it) }.sorted() }
+            val done = task.sent && pending.getString("packageName") == app.packageName && repository.installedCode() == pending.getLong("versionCode") && repository.installedSigners() == expected
+            dao.updateTask(task.id, if (done) "COMPLETED" else if (returnedFromInstaller) "NOT_COMPLETED" else "UNKNOWN",
+                if (done) "手机实际包身份、签名与新版构建号已读回" else "尚未读到待安装版本  当前助手与记录保留  不自动安装", task.sent, "", System.currentTimeMillis())
+            mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = if (done) "INSTALLED" else "READY", message = if (done) "手机助手已更新，实际版本已核对" else "尚未读到新版，请核对系统安装结果")) }
+            val records = dao.tasks(); mutable.update { it.copy(records = records) }
+        } } catch (e: Exception) { if (e is CancellationException) throw e; mutable.update { it.copy(error = "助手更新结果暂时无法核对，原记录保留") } }
+    } }
     fun chooseApk(uri: Uri, name: String) {
         if (mutable.value.busy || !mutable.value.ready) return
         mutable.update { it.copy(busy = true, error = null, installPlan = null, phase = "正在读取手机安装包") }
@@ -667,9 +768,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true) } })
     }
     fun disconnect(reason: String = "已断开手机连接") {
+        phoneEpoch++
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(device = null, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null) }
+        mutable.update { it.copy(device = null, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
+            mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate) }
     }
     override fun onCleared() { pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
     private fun errorMessage(failure: Exception): String = when (failure) {

@@ -193,12 +193,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         }
                         "recovery", "restore" -> RecoveryScreen(route, state, ::go, model::restoreDesktop) { pkg -> appPackage = pkg; if (!state.busy) model.readApp(pkg); go("app-detail") }
                         "about" -> AboutScreen()
-                        "updates" -> {
-                            QtHeading("版本更新", "保持手机助手为最新版本。")
-                            QtGroup { QtRow("当前版本", value = BuildConfig.VERSION_NAME); QtRow("自动检查更新", last = true, trailing = { QtSwitch(state.preferences.autoUpdate, "自动检查更新", onChange = model::setAutoUpdate) }) }
-                            QtNotice("助手的独立签名发布渠道尚未配置，当前不能确认最新版本。")
-                            QtButton("检查更新") { notice = "没有可核验的助手发布清单。当前版本是否最新尚未确认。" }
-                        }
+                        "updates" -> UpdateScreen(state, model)
                         "help" -> HelpScreen(state, { value -> report = value; sheet = "feedback" })
                         "remote", "remote-login" -> RemoteScreens(route, ::go)
                         "ai" -> { QtHeading("AI 助手", "解释安装方案与管理问题"); QtRow("模型设置", "配置自己的模型服务", icon = Glyph.Settings, last = true, onClick = { go("ai-settings") }); QtNotice("基础连接与管理无需模型账号。模型服务正在接入。") }
@@ -286,4 +281,4 @@ internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "auth
     "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
 internal fun recordTime(value: Long) = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(value))
-internal fun recordStatus(value: String) = when (value) { "COMPLETED" -> "已完成"; "FAILED" -> "未完成"; "UNKNOWN" -> "结果待核对"; "INTERRUPTED" -> "已中断"; "AUTHORIZING" -> "等待授权"; "READING" -> "正在读回"; else -> "进行中" }
+internal fun recordStatus(value: String) = when (value) { "COMPLETED" -> "已完成"; "FAILED", "NOT_COMPLETED" -> "未完成"; "WAITING_USER" -> "待系统确认"; "UNKNOWN" -> "结果待核对"; "INTERRUPTED" -> "已中断"; "AUTHORIZING" -> "等待授权"; "READING" -> "正在读回"; else -> "进行中" }
