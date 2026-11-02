@@ -228,20 +228,47 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-group > .qt-row:has(> .qt-icon-box):not(:last-child)::after,
 .qt-app-list > .qt-row:not(:last-child)::after,
 .qt-file-list > .qt-row:not(:last-child)::after { left: 57px; }
-.qt-device-account { display: flex; align-items: center; width: 100%; gap: 14px; padding: 16px; background: var(--qt-surface); border: 0; border-radius: 12px; text-align: left; }
-.qt-device-account > .qt-icon-box { width: 52px; height: 52px; border-radius: 50%; background: var(--qt-surface-soft); color: var(--qt-muted); }
-.qt-device-account > .qt-icon-box svg { width: 29px; height: 29px; }
-.qt-device-account > span:nth-child(2) { flex: 1; }
-.qt-device-account strong { font-size: 20px; font-weight: 500; }
-.qt-device-account small { display: block; color: var(--qt-muted); font-size: 13px; margin-top: 3px; }
-.qt-device-account > svg { width: 17px; height: 17px; color: var(--qt-muted); }
 .qt-tv-preview { display: block; width: 100%; height: 190px; margin: 14px 0 0; padding: 0; background: none; border: 0; }
 .qt-tv-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.qt-settings-section { margin-top: 20px; }
-.qt-section-footnote { margin: 9px 16px 0 !important; font-size: 12px !important; color: var(--qt-muted); }
-.qt-settings-search { margin-bottom: 18px; }
-.qt-search-clear { display: grid; place-items: center; width: 32px; height: 36px; flex-shrink: 0; background: none; border: 0; padding: 5px; color: var(--qt-muted); }
-.qt-search-clear svg { width: 15px; height: 15px; }
+.qt-app[data-page="home"][data-theme="light"] { --qt-bg: #ffffff; }
+.qt-wordmark { font-size: 25px; font-weight: 700; letter-spacing: -.8px; margin-right: 4px; }
+.qt-wordmark > span { color: var(--qt-accent); }
+.qt-app[data-page="home"] .qt-demo-label { padding: 3px 7px; border-radius: 7px; background: var(--qt-surface-soft); font-size: 12px; }
+.qt-install-home { padding-top: 16px; }
+.qt-home-device { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0; border: 0; background: none; text-align: left; }
+.qt-home-device h1 { font-size: 34px; font-weight: 650; line-height: 1.25; }
+.qt-home-device > svg { width: 22px; height: 22px; }
+.qt-home-meta { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--qt-muted); font-size: 12px; white-space: nowrap; }
+.qt-home-meta > span { display: flex; align-items: center; gap: 6px; }
+.qt-home-meta > span + span { padding-left: 10px; border-left: .5px solid var(--qt-line); }
+.qt-home-meta svg { width: 17px; height: 17px; }
+.qt-install-home .qt-tv-preview { height: 232px; margin-top: 20px; }
+.qt-home-install { margin-top: 22px; }
+.qt-home-install .qt-home-eyebrow { font-size: 14px; margin-bottom: 10px; }
+.qt-home-install h2 { font-size: 30px; font-weight: 650; line-height: 1.3; letter-spacing: -.5px; }
+.qt-home-install .qt-home-description { font-size: 14px; margin-top: 8px; line-height: 1.6; }
+.qt-home-install .qt-button { margin-top: 24px; min-height: 52px; font-size: 18px; }
+.qt-home-ai { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 48px; margin-top: 8px; padding: 8px 0; border: 0; background: none; color: var(--qt-accent) !important; text-align: left; font-size: 16px; font-weight: 500; }
+.qt-home-ai > svg { width: 18px; height: 18px; }
+.qt-home-ai > small { color: var(--qt-muted); font-size: 13px; font-weight: 400; margin-left: 3px; }
+.qt-app .mobile-scrollbar { display: none; }
+.device-screen:has(.qt-app) .sheet-content { scrollbar-width: none; }
+.device-screen:has(.qt-app) .sheet-content::-webkit-scrollbar { display: none; }
+.qt-install-home .qt-tv-preview { display: flex; align-items: center; justify-content: center; }
+.qt-install-home .qt-tv-preview:disabled { opacity: 1; }
+.qt-tv-picture { position: relative; display: block; width: 100%; aspect-ratio: 1586 / 992; }
+.qt-tv-picture img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.qt-tv-display { position: absolute; left: 6.3%; right: 6.3%; top: 11.4%; bottom: 14.5%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; background: rgba(8, 14, 24, .95); color: #f5f7fa; padding: 10px 18px; text-align: center; }
+.qt-tv-display > svg { width: 23px; height: 23px; color: #64b4ff; }
+.qt-tv-display > strong { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.qt-tv-detail { font-size: 11px; color: #bdc6d5; line-height: 1.3; }
+.qt-tv-percent { font-size: 21px; font-weight: 600; line-height: 1.1; }
+.qt-tv-progress { display: block; width: 82%; height: 4px; border-radius: 4px; background: #2c384a; overflow: hidden; }
+.qt-tv-progress > span { display: block; height: 100%; border-radius: inherit; background: #64b4ff; transition: width .35s ease; }
+.qt-tv-stages { display: flex; gap: 18px; font-size: 10px; color: #a4adbd; }
+.qt-tv-stages .current { color: #80c1ff; }
+.qt-tv-busy { animation: qt-install-spin 1.8s linear infinite; }
+@keyframes qt-install-spin { to { transform: rotate(360deg); } }
 .qt-page-body > .qt-row { background: var(--qt-surface); border-radius: 12px; margin: 10px 0; }
 .qt-header-main > .qt-icon-button { margin-left: -10px; }
 .qt-header-main > .qt-icon-button svg { width: 20px; }

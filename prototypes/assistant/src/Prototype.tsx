@@ -76,18 +76,20 @@ export default function Prototype() {
   const [guard, setGuard] = useState(true);
   const [keepAdb, setKeepAdb] = useState(true);
   const [installStage, setInstallStage] = useState(0);
+  const [homeInstalling, setHomeInstalling] = useState(false);
+  const [homeInterrupted, setHomeInterrupted] = useState(false);
+  const homeCheckContext = useRef(false);
   const [checks, setChecks] = useState<string[]>(checkNames.map(() => "待验证"));
   const [checking, setChecking] = useState<number | null>(null);
   const [apps, setApps] = useState(initialApps);
   const [selectedApp, setSelectedApp] = useState("recommend");
   const [filter, setFilter] = useState("全部");
   const [search, setSearch] = useState("");
-  const [settingsSearch, setSettingsSearch] = useState("");
   const [files, setFiles] = useState(initialFiles);
   const [selectedFile, setSelectedFile] = useState("wallpaper");
   const [transfers, setTransfers] = useState<string[]>([]);
   const [records, setRecords] = useState<RecordItem[]>([]);
-  const [sheet, setSheet] = useState<"devices" | "send" | "package" | null>(null);
+  const [sheet, setSheet] = useState<"devices" | "send" | "package" | "home-plan" | "home-configure" | "home-verify" | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [toast, setToast] = useState("");
   const [provider, setProvider] = useState("Tailscale");
@@ -105,7 +107,7 @@ export default function Prototype() {
   const [apiUrl, setApiUrl] = useState("");
   const [remoteKey, setRemoteKey] = useState("尚未发送按键");
   const recordId = useRef(1);
-  const busy = page === "installing";
+  const busy = page === "installing" || homeInstalling;
   const isRoot = ["home", "apps", "files", "tools"].includes(page);
   const currentApp = apps.find(item => item.id === selectedApp)!;
   const currentFile = files.find(item => item.id === selectedFile);
@@ -122,17 +124,18 @@ export default function Prototype() {
     return () => window.clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
-    if (page !== "installing") return;
+    if (page !== "installing" && !homeInstalling) return;
     const timer = window.setTimeout(() => {
       if (installStage < 3) setInstallStage(installStage + 1);
       else {
         setInstalled(true);
         addRecord("安装 QuietTV", "演示安装与包信息读回完成", "info");
-        setPage("configure");
+        if (homeInstalling) setHomeInstalling(false);
+        else setPage("configure");
       }
-    }, 1100);
+    }, homeInstalling ? 1500 : 1100);
     return () => window.clearTimeout(timer);
-  }, [page, installStage]);
+  }, [page, installStage, homeInstalling]);
 
   function addRecord(name: string, detail: string, kind: RecordItem["kind"], target?: string) {
     setRecords(previous => [{ id: recordId.current++, name, detail, kind, target }, ...previous]);
@@ -176,36 +179,59 @@ export default function Prototype() {
   }
   function openApp(id: string) { setSelectedApp(id); go("app-detail"); }
   function finishCheck(state: string) {
-    setChecks(previous => previous.map((value, index) => index === checking ? state : value)); setChecking(null);
+    setChecks(previous => previous.map((value, index) => index === checking ? state : value)); closeHomeCheck();
   }
 
   const visibleApps = apps.filter(item => (!search || `${item.name} ${item.pkg}`.toLowerCase().includes(search.toLowerCase())) && (filter === "全部" || filter === item.source || filter === "已处理" && item.state !== "installed"));
 
+  function homeAction() {
+    if (homeInstalling) return;
+    if (homeInterrupted) {
+      setConnected(true);
+      setInstalled(installStage >= 2);
+      setHomeInterrupted(false);
+      addRecord("核对首页中断任务", installStage >= 2 ? "已模拟读回安装包，继续配置" : "演示未检测到安装包，返回安装确认", "info");
+      return;
+    }
+    if (!connected) { go("connect"); return; }
+    setSheet(configured ? "home-verify" : installed ? "home-configure" : "home-plan");
+  }
+
+  function closeHomeCheck() {
+    setChecking(null);
+    if (homeCheckContext.current) {
+      homeCheckContext.current = false;
+      setSheet("home-verify");
+    }
+  }
+
   function homeScreen() {
-    const entries = [
-      { title: "连接电视", icon: Link2Icon, detail: networkLabel, target: "connect" as Page },
-      { title: "远程访问", icon: Share1Icon, detail: remoteReady ? provider : "未设置", target: (remoteReady ? "remote-status" : "remote") as Page },
-      { title: "安装与配置", icon: BoxIcon, detail: configured ? "已配置" : installed ? "待配置" : "未安装", target: (configured ? "configure" : installed ? "configure" : "install") as Page },
-      { title: "使用效果验证", icon: CheckCircledIcon, detail: configured ? `${checks.filter(value => value === "已通过").length}/4 项` : "待配置", target: (configured ? "verify" : installed ? "configure" : "install") as Page },
-      { title: "AI 助手", icon: StarIcon, detail: "可选", target: "ai" as Page },
-      { title: "恢复中心", icon: ResetIcon, detail: "", target: "recovery" as Page },
-      { title: "操作记录", icon: ActivityLogIcon, detail: `${records.length} 条`, target: "records" as Page },
-    ];
-    const renderEntry = (entry: typeof entries[number]) => <Row key={entry.title} icon={entry.icon} title={entry.title} value={entry.detail} onClick={() => go(entry.target)} />;
-    const matches = entries.filter(entry => entry.title.includes(settingsSearch.trim()));
-    return <div className="qt-home qt-settings-home">
-      <h1 className="qt-large-title">QuietTV 助手</h1>
-      <label className="qt-search qt-settings-search"><MagnifyingGlassIcon /><KeyboardInput aria-label="搜索功能" placeholder="搜索" value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} onBlur={() => keyboard.hide()} />{settingsSearch && <button className="qt-search-clear" aria-label="清除功能搜索" onClick={() => { keyboard.hide(); setSettingsSearch(""); }}><Cross2Icon /></button>}</label>
-      {settingsSearch.trim() ? <><h2 className="qt-section-title">搜索结果</h2>{matches.length ? <div className="qt-group">{matches.map(renderEntry)}</div> : <div className="qt-empty"><MagnifyingGlassIcon /><h2>未找到相关功能</h2><p>试试“安装”“远程”或“恢复”。</p></div>}</> : <>
-        <button className="qt-device-account" onClick={() => setSheet("devices")}><IconBox icon={DesktopIcon} /><span><strong>客厅电视</strong><small>{networkLabel}</small></span><ChevronRightIcon /></button>
-        <button className="qt-tv-preview" onClick={() => go("device")} aria-label="查看电视设备详情"><img src={theme === "light" ? "/assets/quiettv/tv-coast-light.png" : "/assets/quiettv/tv-coast.png"} alt={theme === "light" ? "晴日海岸电视预览" : "海岸夕景电视预览"} draggable={false} /></button>
-        <div className="qt-group qt-settings-section" aria-label="连接与访问">{entries.slice(0, 2).map(renderEntry)}</div>
-        <h2 className="qt-section-title">QuietTV</h2>
-        <div className="qt-group">{entries.slice(2, 5).map(renderEntry)}</div>
-        <h2 className="qt-section-title">维护</h2>
-        <div className="qt-group">{entries.slice(5).map(renderEntry)}</div>
-        <p className="qt-section-footnote">所有操作使用演示数据。</p>
-      </>}
+    const verified = configured && checks.every(value => value === "已通过");
+    const progressVisible = homeInstalling || homeInterrupted || installed;
+    const title = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接中断，先核对结果" : !connected ? "连接你的电视" : verified ? "QuietTV 已准备就绪" : configured ? "验证使用效果" : installed ? "继续配置 QuietTV" : "安装 QuietTV";
+    const description = homeInstalling ? "进度显示在电视画面中，请保持连接" : homeInterrupted ? "先重新读取安装状态，再继续未完成的步骤" : !connected ? "连接并核对电视后，继续安装与配置" : verified ? "安装、配置与四项演示验证已完成" : configured ? "配置已保存，请分别确认 HOME、启动与待机表现" : installed ? "QuietTV 已安装，继续完成桌面与权限配置" : "已识别电视，按适配方案安装与配置";
+    const action = homeInstalling ? "正在安装" : homeInterrupted ? "重新连接并核对" : !connected ? "连接电视" : verified ? "查看验证结果" : configured ? "验证使用效果" : installed ? "继续配置" : "开始安装";
+    const tvTitle = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接已中断" : verified ? "设置完成" : configured ? "配置已保存" : "安装完成";
+    const tvDetail = homeInstalling ? installSteps[installStage] : homeInterrupted ? "任务结果待核对" : verified ? "四项演示验证通过" : configured ? `验证通过 ${checks.filter(value => value === "已通过").length}/4 项` : "下一步配置桌面与权限";
+    return <div className="qt-home qt-install-home">
+      <button className="qt-home-device" disabled={busy} onClick={() => setSheet("devices")}><h1>客厅电视</h1><ChevronRightIcon /></button>
+      <div className="qt-home-meta"><span><Link2Icon />{networkLabel}</span><span>Android 9</span><span>{installed ? "QuietTV 已安装" : "QuietTV 未安装"}</span></div>
+      <button className="qt-tv-preview" disabled={homeInstalling} onClick={() => progressVisible ? homeAction() : go("device")} aria-label={progressVisible ? "查看安装配置进度" : "查看电视设备详情"}>
+        <span className="qt-tv-picture"><img src={theme === "light" ? "/assets/quiettv/tv-coast-light.png" : "/assets/quiettv/tv-coast.png"} alt={theme === "light" ? "晴日海岸电视预览" : "海岸夕景电视预览"} draggable={false} />
+          {progressVisible && <span className="qt-tv-display" role="status" aria-live="polite">
+            {homeInstalling ? <ReloadIcon className="qt-tv-busy" /> : homeInterrupted ? <ExclamationTriangleIcon /> : <CheckCircledIcon />}
+            <strong>{tvTitle}</strong><span className="qt-tv-detail">{tvDetail}</span>
+            {homeInstalling && <><span className="qt-tv-percent">{(installStage + 1) * 25}%</span><span className="qt-tv-progress" role="progressbar" aria-label="电视安装进度" aria-valuenow={(installStage + 1) * 25} aria-valuemin={0} aria-valuemax={100}><span style={{width:`${(installStage + 1) * 25}%`}} /></span></>}
+            <span className="qt-tv-stages"><span className={!installed ? "current" : ""}>安装</span><span className={installed && !configured ? "current" : ""}>配置</span><span className={configured ? "current" : ""}>验证</span></span>
+          </span>}
+        </span>
+      </button>
+      <section className="qt-home-install" aria-label="QuietTV 安装与配置">
+        <p className="qt-home-eyebrow">{homeInstalling ? "当前任务" : verified ? "已完成" : "下一步"}</p>
+        <h2>{title}</h2><p className="qt-home-description">{description}</p>
+        <Primary disabled={homeInstalling} onClick={homeAction}>{action}</Primary>
+        {homeInstalling ? <button className="qt-text-button" onClick={() => {setHomeInstalling(false);setHomeInterrupted(true);setConnected(false);}}>模拟断连</button> : <button className="qt-home-ai" onClick={() => go("ai")}><span>AI 帮我安装配置</span><ChevronRightIcon /><small>可选</small></button>}
+      </section>
     </div>;
   }
 
@@ -268,8 +294,8 @@ export default function Prototype() {
   return <div className="qt-app" data-theme={theme} data-page={page}>
     <header className="qt-header">
       <div className="qt-header-main">
-        {isRoot ? <><span className="qt-demo-label">演示数据</span></> : <><button className="qt-icon-button" aria-label="返回上一页" onClick={back}><ChevronLeftIcon /><span>返回</span></button><strong className="qt-page-title">{pageTitles[page]}</strong></>}
-        <div className="qt-header-actions"><button className="qt-icon-button theme-toggle" aria-label={theme === "dark" ? "切换为浅色" : "切换为深色"} title={theme === "dark" ? "切换为浅色" : "切换为深色"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <SunIcon /> : <MoonIcon />}</button>{isRoot && <button className="qt-icon-button" aria-label="使用帮助" onClick={() => go("help")}><QuestionMarkCircledIcon /></button>}</div>
+        {isRoot ? <>{page === "home" && <span className="qt-wordmark">Quiet<span>TV</span></span>}<span className="qt-demo-label">演示数据</span></> : <><button className="qt-icon-button" aria-label="返回上一页" onClick={back}><ChevronLeftIcon /><span>返回</span></button><strong className="qt-page-title">{pageTitles[page]}</strong></>}
+        <div className="qt-header-actions"><button className="qt-icon-button theme-toggle" aria-label={theme === "dark" ? "切换为浅色" : "切换为深色"} title={theme === "dark" ? "切换为浅色" : "切换为深色"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <SunIcon /> : <MoonIcon />}</button>{isRoot && <button disabled={busy} className="qt-icon-button" aria-label="使用帮助" onClick={() => go("help")}><QuestionMarkCircledIcon /></button>}</div>
       </div>
       {page !== "home" && <button className="qt-context" onClick={() => { if (!busy) setSheet("devices"); }} disabled={busy}><DesktopIcon /><span>客厅电视</span><small>{networkLabel}</small><ChevronDownIcon /></button>}
     </header>
@@ -277,13 +303,34 @@ export default function Prototype() {
       <MobileScroll className="qt-scroll"><main className="qt-screen-content">{content()}</main></MobileScroll>
     </div>
     {!keyboard.visible && <nav className="qt-nav" aria-label="主导航" style={{ bottom: bottomInset }}>{([{ key: "home", label: "电视", icon: DesktopIcon }, { key: "apps", label: "应用", icon: GridIcon }, { key: "files", label: "文件", icon: ArchiveIcon }, { key: "tools", label: "工具", icon: MixerHorizontalIcon }] as const).map(({ key, label, icon: Icon }) => <button disabled={busy} key={key} aria-current={tab === key ? "page" : undefined} onClick={() => root(key)}><Icon /><span>{label}</span></button>)}</nav>}
-    {floating && page !== "ai" && !keyboard.visible && <button className="qt-ai-float" aria-label="展开 AI 小浮窗" style={{ bottom: bottomInset + 88 }} onClick={() => go("ai")}><StarIcon /><span>AI</span></button>}
+    {floating && page !== "ai" && !keyboard.visible && <button disabled={busy} className="qt-ai-float" aria-label="展开 AI 小浮窗" style={{ bottom: bottomInset + 88 }} onClick={() => go("ai")}><StarIcon /><span>AI</span></button>}
     {toast && <div className="qt-toast" role="status" style={{ bottom: bottomInset + (keyboard.visible ? 16 : 90) }}>{toast}</div>}
 
+    <BottomSheet open={sheet === "home-plan"} onOpenChange={open => {if (!open) setSheet(null);}} title="确认安装计划" description="本轮安装与配置将在首页完成，电视画面显示进度。" snap={0.66}>
+      <Row icon={DesktopIcon} title="客厅电视" detail="Android 9  当前用户 0" value="已核对" />
+      <Row icon={BoxIcon} title="QuietTV 适配安装包" detail="安卓 5 及以上  演示安装包" />
+      <Notice>先保存原桌面状态，再安装并读回结果。本原型不下载或安装真实 APK。</Notice>
+      <Primary onClick={() => requireConnection(() => {setSheet(null);setInstallStage(0);setHomeInterrupted(false);setHomeInstalling(true);})}>确认计划并开始（演示）</Primary>
+      <Primary secondary onClick={() => setSheet(null)}>取消</Primary>
+    </BottomSheet>
+    <BottomSheet open={sheet === "home-configure"} onOpenChange={open => {if (!open) setSheet(null);}} title="配置 QuietTV" description="在首页保存配置，完成后继续验证。" snap={0.8}>
+      <div className="qt-group"><Row icon={HomeIcon} title="设为默认桌面" detail="保留原桌面与恢复记录"><button className="qt-switch" role="switch" aria-label="设为默认桌面" aria-checked={desktop} onClick={() => setDesktop(!desktop)}><span /></button></Row>
+      <Row icon={LockClosedIcon} title="兼容接管" detail="按已核对的适配条件启用"><button className="qt-switch" role="switch" aria-label="兼容接管" aria-checked={guard} onClick={() => setGuard(!guard)}><span /></button></Row>
+      <Row icon={Link2Icon} title="ADB 保持" detail="重连结果需要独立验证"><button className="qt-switch" role="switch" aria-label="ADB 保持" aria-checked={keepAdb} onClick={() => setKeepAdb(!keepAdb)}><span /></button></Row></div>
+      <Notice>配置读回不代表实体 HOME、重启和待机已验证。</Notice>
+      <Primary onClick={() => requireConnection(() => {setConfigured(true);addRecord("保存 QuietTV 配置",`默认桌面${desktop ? "已设置" : "未设置"}  原桌面基线已保存`,"desktop");setSheet(null);})}>保存配置（演示）</Primary>
+      <Primary secondary onClick={() => setSheet(null)}>稍后配置</Primary>
+    </BottomSheet>
+    <BottomSheet open={sheet === "home-verify"} onOpenChange={open => {if (!open) setSheet(null);}} title={checks.every(value => value === "已通过") ? "验证结果" : "验证使用效果"} description="分别记录每一项，不用安装成功代替实际效果。" snap={0.8}>
+      <div className="qt-group">{checkNames.map((value,index) => <Row key={value} icon={checks[index] === "已通过" ? CheckCircledIcon : DesktopIcon} title={value} value={checks[index]} onClick={() => {homeCheckContext.current=true;setSheet(null);setChecking(index);}} />)}</div>
+      <Notice>所有验收结果为原型演示，不操作电视或遥控器。</Notice>
+      <Primary onClick={() => {addRecord("保存验证结果",`${checks.filter(value => value === "已通过").length}/4 项演示通过`,"info");setSheet(null);}}>保存验证结果</Primary>
+      <button className="qt-text-button" onClick={() => setSheet(null)}>关闭</button>
+    </BottomSheet>
     <BottomSheet open={sheet === "devices"} onOpenChange={open => { if (!open) setSheet(null); }} title="你的电视" description="当前只管理一台电视，操作记录独立保留。" snap={0.46}><Row icon={DesktopIcon} title="客厅电视" detail="演示电视 TV-09  Android 9" value={connected ? "已连接" : "未连接"} onClick={() => { setSheet(null); go("device"); }} /><Primary onClick={() => { setConnected(false); go("connect"); }}><PlusIcon />添加或重新连接电视</Primary><button className="qt-text-button" onClick={() => setSheet(null)}>关闭</button></BottomSheet>
     <BottomSheet open={sheet === "send"} onOpenChange={open => { if (!open) setSheet(null); }} title="选择要发送的文件" description="使用示例文件演示手机文件选择，不读取手机资料。" snap={0.52}>{[{ name: "旅行壁纸.jpg", kind: "image", size: "3.1 MB" }, { name: "电视播放器_演示.apk", kind: "apk", size: "28.6 MB" }] .map((item, index) => <Row key={item.name} icon={item.kind === "image" ? ImageIcon : BoxIcon} title={item.name} detail={item.size} onClick={() => { const name = files.some(file => file.name === item.name) ? item.name.replace(/(\.[^.]+)$/, `_${files.length}$1`) : item.name; setFiles(previous => [...previous, { ...item, name, id: `sent-${Date.now()}-${index}`, kind: item.kind as TvFile["kind"] }]); setTransfers(previous => [`${name}  已发到电视（演示）`, ...previous]); addRecord("发送文件", `${name}  仅传输，未安装或应用`, "info"); setSheet(null); setToast("演示传输完成，同名文件不会覆盖"); }} />)}<Notice>传到 Download 目录。APK 需另行确认安装。</Notice><button className="qt-text-button" onClick={() => setSheet(null)}>取消</button></BottomSheet>
     <BottomSheet open={sheet === "package"} onOpenChange={open => { if (!open) setSheet(null); }} title="安装包确认" description="仅演示一个安装包，不进行批量安装。" snap={0.55}><Row icon={BoxIcon} title={page === "app-detail" ? currentApp.name : "视频播放器"} detail="演示 APK  单包应用" /><Row title="校验结果" value="演示签名与版本匹配" /><Notice>覆盖升级需核对包名与签名。重新安装不恢复已删除的数据。</Notice><Primary onClick={() => requireConnection(() => { const id = page === "app-detail" ? selectedApp : "player"; setApps(previous => previous.map(item => item.id === id ? { ...item, state: "installed" } : item)); addRecord("安装应用", `${apps.find(item => item.id === id)?.name}  模拟安装包读回完成`, "info"); setSheet(null); setToast("应用已模拟安装，未恢复旧数据"); })}>确认安装（演示）</Primary><button className="qt-text-button" onClick={() => setSheet(null)}>取消</button></BottomSheet>
     <BottomSheet open={confirm !== null} onOpenChange={open => { if (!open) setConfirm(null); }} title={confirm?.title ?? "确认操作"} description="客厅电视  当前用户 0  演示操作" snap={0.5}><p className="qt-confirm-detail">{confirm?.detail}</p><Primary danger={confirm?.danger} onClick={() => { const action = confirm?.action; setConfirm(null); action?.(); }}>{confirm?.label ?? "确认"}</Primary><Primary secondary onClick={() => setConfirm(null)}>取消</Primary></BottomSheet>
-    <BottomSheet open={checking !== null} onOpenChange={open => { if (!open) setChecking(null); }} title={checking !== null ? checkNames[checking] : "场景验证"} description="原型模拟结果，不操作电视或遥控器。" snap={0.48}><p className="qt-confirm-detail">{checking === 0 ? "用实体遥控器按 HOME，观察是否进入预期桌面。" : checking === 1 ? "实际重启并重连后，核对前台桌面与配置。" : checking === 2 ? "实际进入待机，再唤醒并观察桌面与网络。" : "断开并恢复网络后，重新核对同一设备。"}</p><Primary onClick={() => finishCheck("已通过")}>记录通过（演示）</Primary><Primary secondary onClick={() => finishCheck("未通过")}>记录未通过（演示）</Primary><button className="qt-text-button" onClick={() => finishCheck("待验证")}>稍后验证</button></BottomSheet>
+    <BottomSheet open={checking !== null} onOpenChange={open => { if (!open) closeHomeCheck(); }} title={checking !== null ? checkNames[checking] : "场景验证"} description="原型模拟结果，不操作电视或遥控器。" snap={0.48}><p className="qt-confirm-detail">{checking === 0 ? "用实体遥控器按 HOME，观察是否进入预期桌面。" : checking === 1 ? "实际重启并重连后，核对前台桌面与配置。" : checking === 2 ? "实际进入待机，再唤醒并观察桌面与网络。" : "断开并恢复网络后，重新核对同一设备。"}</p><Primary onClick={() => finishCheck("已通过")}>记录通过（演示）</Primary><Primary secondary onClick={() => finishCheck("未通过")}>记录未通过（演示）</Primary><button className="qt-text-button" onClick={() => finishCheck("待验证")}>稍后验证</button></BottomSheet>
   </div>;
 }
