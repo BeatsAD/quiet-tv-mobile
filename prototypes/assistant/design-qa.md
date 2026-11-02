@@ -164,6 +164,13 @@ P3后续可继续细化电视内屏的字号与动画节奏，不阻止本轮原
 - 已查看最终iPhone浅色搜索及安装截图`evidence/auto-discovery-light.png`、`install-phone-flow-light.png`（393 × 852px），以及Pixel 10深色搜索及安装截图`auto-discovery-pixel-dark.png`、`install-phone-flow-pixel-dark.png`（427 × 952px）。手机轮廓完整，电视状态、主次按钮和固定底栏正常；Pixel手机场景几何读回未超出屏幕。早期深色截图为布局调整前过程证据，不作为最终对照。
 - `npm run build`通过TypeScript、Vite及28个受保护文件完整性检查，Git差异空白检查通过；保留原有JS包体提示。仅验证本轮相关连接与安装流程，未重复未改动的完整应用管理或恢复验收。搜索、安装日志与阶段进度为浏览器场景数据，未执行真实扫描、ADB、VPN或APK安装。
 
+## 安装手机竖直固定与双向交换
+
+- 按最新反馈取消前景手机的倾斜、浮动和相应关键帧，保留手机屏幕的日志与进度；手机与电视间增加回传路径，两条数据流分别正向与反向运行。
+- 浏览器实际进入首页安装，手机计算样式为transform:none、animation:none；截图前后几何位置相同，发送路径偏移发生变化，回传路径动画方向为reverse。暂停断连后，两条路径的动画均为none；减少动态效果偏好下两条路径也停止。
+- 已查看iPhone深浅色截图`evidence/install-upright-phone-dark.png`、`install-upright-phone-light.png`，均393 × 852px。手机竖直，前后景、电视状态和主次按钮正常。
+- `npm run build`通过TypeScript、Vite及28个受保护文件完整性检查，Git差异空白检查通过。仅验证本次姿态和数据流调整，未重复其他完整流程，未操作真实电视。
+
 final result: passed
 
 

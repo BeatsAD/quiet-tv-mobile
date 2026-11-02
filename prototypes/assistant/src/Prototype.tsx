@@ -293,7 +293,7 @@ export default function Prototype() {
         </span>
         {progressVisible && <>
           <span className="qt-transfer-ground" aria-hidden="true" />
-          <svg className="qt-transfer-link" viewBox="0 0 360 264" aria-hidden="true"><path className="qt-transfer-track" d="M 108 178 C 162 222 218 215 280 174" /><path className="qt-transfer-packets" d="M 108 178 C 162 222 218 215 280 174" /></svg>
+          <svg className="qt-transfer-link" viewBox="0 0 360 264" aria-hidden="true"><path className="qt-transfer-track" d="M 108 178 C 162 222 218 215 280 174" /><path className="qt-transfer-packets" d="M 108 178 C 162 222 218 215 280 174" /><path className="qt-transfer-replies" d="M 108 190 C 162 234 218 227 280 186" /></svg>
           <span className="qt-transfer-phone" aria-hidden="true">
             <span className="qt-phone-camera" />
             <span className="qt-phone-screen">
