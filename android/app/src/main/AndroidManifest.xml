@@ -10,9 +10,17 @@
         android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules"
         android:label="@string/app_name" android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.QuietMobile" android:supportsRtl="true">
-        <provider android:name="androidx.core.content.FileProvider"
+        <provider android:name=".data.ApkFileProvider"
             android:authorities="${applicationId}.apkfiles" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/mobile_apk_paths" />
+        </provider>
+        <provider android:name=".data.QrFileProvider"
+            android:authorities="${applicationId}.qrfiles" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/qr_capture_paths" />
+        </provider>
+        <provider android:name=".data.PersonalMediaProvider"
+            android:authorities="${applicationId}.personalmedia" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/personal_media_paths" />
         </provider>
         <service android:name=".task.TransferService" android:exported="false" android:foregroundServiceType="dataSync" />
         <activity android:name=".MainActivity" android:exported="true">

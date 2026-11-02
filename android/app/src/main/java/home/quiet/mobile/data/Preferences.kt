@@ -45,5 +45,8 @@ class PreferenceStore(private val context: Context) {
     } }
     suspend fun setMedia(value: List<PersonalMedia>) { context.settings.edit { it[media] = PersonalMedia.encode(value) } }
     suspend fun setLive(value: Boolean) { context.settings.edit { it[live] = value } }
+    suspend fun acknowledgePersonal(baseline: PersonalSettings, draft: PersonalSettings = baseline) { context.settings.edit {
+        it[personalBaseline] = baseline.normalized().json(); it[personal] = draft.normalized().json(); it[personalDirty] = it[personal] != it[personalBaseline]
+    } }
     suspend fun setAutoUpdate(value: Boolean) { context.settings.edit { it[autoUpdate] = value } }
 }

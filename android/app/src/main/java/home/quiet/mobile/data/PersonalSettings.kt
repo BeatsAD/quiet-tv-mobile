@@ -52,17 +52,17 @@ data class PersonalSettings(
         }
     }
 }
-data class PersonalMedia(val id: String, val name: String, val kind: String, val uri: String = "", val bytes: Long = 0) {
+data class PersonalMedia(val id: String, val name: String, val kind: String, val uri: String = "", val bytes: Long = 0, val previewKind: String = "full") {
     companion object {
         val builtIn = listOf(PersonalMedia("default", "默认颜色主题", "theme"), PersonalMedia("daily", "每日壁纸", "daily"),
             PersonalMedia("coast", "大苏尔海岸", "image"), PersonalMedia("mountains", "大苏尔群山", "image"))
         fun encode(media: List<PersonalMedia>) = JSONArray().apply { media.forEach { m -> put(JSONObject().apply {
-            put("id", m.id); put("name", m.name); put("kind", m.kind); put("uri", m.uri); put("bytes", m.bytes)
+            put("id", m.id); put("name", m.name); put("kind", m.kind); put("uri", m.uri); put("bytes", m.bytes); put("previewKind", m.previewKind)
         }) } }.toString()
         fun parse(raw: String?): List<PersonalMedia> = runCatching {
             val array = JSONArray(raw ?: "[]")
             (0 until array.length()).map { array.getJSONObject(it) }.map {
-                PersonalMedia(it.getString("id"), it.getString("name"), it.getString("kind"), it.getString("uri"), it.optLong("bytes"))
+                PersonalMedia(it.getString("id"), it.getString("name"), it.getString("kind"), it.getString("uri"), it.optLong("bytes"), it.optString("previewKind", "full"))
             }.filter { it.id !in builtIn.map(PersonalMedia::id) && it.kind in listOf("image", "video") && it.uri.startsWith("content://") }.distinctBy { it.id }.take(100)
         }.getOrDefault(emptyList())
     }

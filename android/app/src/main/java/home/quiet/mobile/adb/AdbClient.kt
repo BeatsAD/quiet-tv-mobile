@@ -254,7 +254,8 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         val verifiedIdentity = serial.isNotBlank() && serial != "unknown"
         val key = MessageDigest.getInstance("SHA-256").digest("$serial|$fingerprint|$user".toByteArray())
             .joinToString("") { "%02x".format(it) }
-        return DeviceSnapshot(key, manufacturer, model, api, release, abi, user, endpoint, System.currentTimeMillis(), verifiedIdentity)
+        val fingerprintHash = MessageDigest.getInstance("SHA-256").digest(fingerprint.toByteArray()).joinToString("") { "%02x".format(it) }
+        return DeviceSnapshot(key, manufacturer, model, api, release, abi, user, endpoint, System.currentTimeMillis(), verifiedIdentity, fingerprintHash)
     }
     private fun currentUser(): Int = readShell("am get-current-user").toIntOrNull()?.takeIf { it >= 0 }
         ?: parseForegroundUser(readShell("dumpsys activity activities"))
@@ -266,6 +267,14 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
             "电视未提供可识别的应用列表，不能据此判断没有应用"
         }
         return lines.map { it.removePrefix("package:") }.distinct().sorted()
+    }
+    @Synchronized fun packageUid(pkg: String, user: Int): Int {
+        PackageState.packageName(pkg); require(user >= 0)
+        val output = checked("pm list packages -U --user $user $pkg")
+        val rows = output.lineSequence().filter { it.isNotBlank() }.toList()
+        val uid = rows.mapNotNull { Regex("^package:" + Regex.escape(pkg) + "[ \\t]+uid:([0-9]+)$").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.singleOrNull()
+        require(uid != null && uid >= 0) { "当前用户的应用 UID 无法明确读取，停止设置服务绑定" }
+        return uid
     }
     override fun close() { closed = true; val previous = socket; socket = null; runCatching { previous?.close() } }
 }
@@ -280,6 +289,7 @@ internal fun parseForegroundUser(output: String): Int {
 data class DeviceSnapshot(
     val key: String, val manufacturer: String, val model: String, val api: Int, val release: String,
     val abi: String, val user: Int, val endpoint: Endpoint, val readAt: Long, val uniqueIdentity: Boolean,
+    val fingerprintHash: String = "",
 )
 
 class CommandRejectedException(val exitCode: Int) : IOException("电视拒绝本次操作  退出码 $exitCode")

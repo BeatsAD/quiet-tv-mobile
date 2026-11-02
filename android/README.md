@@ -21,7 +21,7 @@ cd android
 
 ## 运行与检查
 
-当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号10。产物在`app/build/outputs/apk/debug/`。这只是原生基础开发包，不是完整局域网版。开发包在前台保持亮屏便于真机验证，release没有该调试行为。
+当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号11。产物在`app/build/outputs/apk/debug/`。这只是原生基础开发包，不是完整局域网版。开发包在前台保持亮屏便于真机验证，release没有该调试行为。
 
 先用ADB设备清单确认手机唯一目标，再以明确序列号安装，不对清单中的其他设备执行：
 
@@ -66,3 +66,5 @@ Sync实现对照[AOSP文件协议](https://android.googlesource.com/platform/pac
 应用资格、单项操作、APK副本、当前用户恢复与边界见[应用实施记录](../docs/APPLICATION_MANAGEMENT.zh-CN.md)。
 
 助手独立更新客户端、当前缺少的信任材料与系统安装边界见[手机更新协议](../docs/MOBILE_UPDATE_PROTOCOL.zh-CN.md)。
+
+个性化手机认证客户端、设置修订/冲突、完整素材提交、按设备加密草稿与原请求核对已接入；构建11手机6项通过。电视配套与真实同步未验收，见[设置候选协议](../docs/PERSONAL_SERVICE_PROTOCOL.zh-CN.md)。

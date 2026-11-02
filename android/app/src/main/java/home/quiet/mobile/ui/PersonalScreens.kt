@@ -63,6 +63,7 @@ import kotlinx.coroutines.withContext
     var greetingText by rememberSaveable(route) { mutableStateOf(p.greetingText) }
     val draft = PersonalSettings.parse(draftJson).copy(greetingText = greetingText)
     var notice by remember { mutableStateOf<String?>(null) }
+    var connection by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pickingAvatar by rememberSaveable { mutableStateOf(false) }
@@ -97,7 +98,10 @@ import kotlinx.coroutines.withContext
     }
     fun pick(avatar: Boolean = false) { pickingAvatar = avatar; picker.launch(arrayOf(if (avatar || category == "image") "image/*" else "video/*")) }
     fun choose(m: PersonalMedia) {
-        if (m.kind == "daily") { notice = "每日一图需要电视素材接口返回实际图片；当前保留预览，不替代为其他图片。"; return }
+        if (m.kind == "daily" || m.previewKind == "daily") {
+            if (!state.personalLink.loaded || "daily" !in state.personalLink.capabilities?.mediaIds.orEmpty()) { notice = "每日一图需要电视素材接口返回实际图片；当前保留预览，不替代为其他图片。"; return }
+            change(p.copy(wallpaper = m.id, rotation = 0)); return
+        }
         change(if (saver) p.copy(saverMedia = m.id) else if (m.kind == "video") p.copy(wallpaper = m.id, rotation = 0)
             else p.copy(wallpaper = m.id, staticWallpaper = m.id, rotation = p.staticRotation))
     }
@@ -119,9 +123,9 @@ import kotlinx.coroutines.withContext
                     QtSection("与电视同步")
                     QtGroup {
                         QtRow("实时调整", detail = "连接电视后，调整会自动发送", trailing = { QtSwitch(state.preferences.live, "实时调整", onChange = model::setLive) })
-                        QtRow("当前连接", value = if (state.device == null) "未连接" else "设置接口待核对", last = true)
+                        QtRow("当前连接", value = if (state.device == null) "未连接" else if (state.personalLink.loaded) "设置连接已核对" else "设置接口待核对", last = true, onClick = if (state.device != null) ({ connection = true }) else null)
                     }
-                    QtButton(if (state.device == null) "连接电视" else "前往安装 QuietTV") { go(if (state.device == null) "connect" else "home") }
+                    QtButton(if (state.device == null) "连接电视" else if (state.setup == null) "前往安装 QuietTV" else "连接电视设置", enabled = !state.busy) { if (state.device != null && state.setup != null) connection = true else go(if (state.device == null) "connect" else "home") }
                 }
                 "personal-wallpaper", "personal-saver" -> {
                     if (saver) {
@@ -171,7 +175,7 @@ import kotlinx.coroutines.withContext
                                 staticWallpaper = if (value != 0 && category == "image" && first != null) first.id else p.staticWallpaper))
                         }
                         if (category == "video") QtGroup {
-                            val dynamic = media.firstOrNull { it.id == p.wallpaper }?.kind == "video"
+                            val dynamic = media.firstOrNull { it.id == p.wallpaper }?.let { it.kind == "video" || it.kind == "daily" || it.previewKind == "daily" } == true
                             PersonalToggle("启用动态壁纸", dynamic, enabled = pool.isNotEmpty()) { if (it) m?.let(::choose) else change(p.copy(wallpaper = p.staticWallpaper, rotation = p.staticRotation)) }
                             PersonalToggle("壁纸声音", p.sound, last = true) { change(p.copy(sound = it)) }
                         }
@@ -221,12 +225,27 @@ import kotlinx.coroutines.withContext
                     QtTextButton("取消编辑", onClick = back)
                 }
             }
-            if (route != "personal-greeting") QtNotice(if (state.device == null) "连接电视后可同步调整。当前仅在手机中预览。" else "电视需安装支持个性化设置的 QuietTV，并完成设置接口授权。")
+            if (route != "personal-greeting") QtNotice(if (state.device == null) "连接电视后可同步调整。当前仅在手机中预览。" else if (state.busy && state.activeTask == "APPLY_PERSONAL") state.phase else state.personalLink.message)
+            if (media.firstOrNull { it.id == candidate }?.let { it.kind == "video" && it.previewKind == "thumbnail" } == true) QtNotice("此电视视频当前显示已核验的静态缩略图，手机未下载完整视频。")
             if (route != "personal-greeting" && state.preferences.personalDirty) {
-                QtButton("应用当前预览", enabled = false) {}
+                QtButton("应用当前预览", enabled = state.device?.uniqueIdentity == true && state.personalLink.loaded && state.personalLink.status != "CONFLICT" && !state.busy, onClick = model::applyPersonal)
                 QtTextButton("放弃未应用调整", onClick = model::discardPersonal)
             }
         } }
+    }
+    if (connection) QtSheet("连接电视设置", "需要电视 QuietTV 支持手机连接，并在电视上确认设置访问。", { connection = false }) {
+        QtNotice(state.personalLink.message)
+        QrCapture(state.device?.uniqueIdentity == true && !state.busy) { raw -> model.bindPersonal(raw) }
+        QtButton("使用已保存授权重新核对", secondary = true, enabled = state.device != null && !state.busy, onClick = model::connectPersonal)
+        if (state.personalLink.binding != null) {
+            QtButton("载入电视当前配置", enabled = state.device != null && !state.busy) { model.loadPersonalFromTv(); connection = false }
+            QtNotice("载入会更新手机预览，当前手机预览另存。首次授权不会自动发送原有手机预览。")
+            QtTextButton("载入此电视的手机草稿", enabled = state.device != null && !state.busy) { model.restorePersonalPhoneDraft(); connection = false }
+            QtTextButton("解除此手机的设置授权", enabled = state.device != null && !state.busy, onClick = model::revokePersonal)
+        }
+        if (state.busy) QtNotice(state.phase)
+        state.error?.let { QtNotice(it, true) }
+        QtTextButton("关闭") { connection = false }
     }
     notice?.let { message -> QtSheet("素材说明", message, { notice = null }) { QtButton("知道了") { notice = null } } }
 }
@@ -262,7 +281,7 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
             val width = maxWidth; val height = maxHeight
             val blur = if (saver) 0 else if (second) p.secondBlur else p.homeBlur
             val brightness = if (saver) 100 else if (second) p.secondBrightness else p.homeBrightness
-            MediaPicture(media, Modifier.fillMaxSize().blur((blur / 8f).dp), play = media?.kind == "video", sound = p.sound && !saver)
+            MediaPicture(media, Modifier.fillMaxSize().blur((blur / 8f).dp), play = media?.kind == "video" && media.previewKind == "full", sound = p.sound && !saver)
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = (100 - brightness) / 100f)))
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color.Transparent, Color(0x88000000)))))
             if (saver) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -309,7 +328,7 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
     val context = LocalContext.current
     val uri = media?.uri.orEmpty()
     val currentSound by rememberUpdatedState(sound)
-    if (uri.isNotBlank() && media?.kind == "video" && play) {
+    if (uri.isNotBlank() && media?.kind == "video" && media.previewKind == "full" && play) {
         key(uri) {
         val owner = LocalLifecycleOwner.current
         var view by remember { mutableStateOf<VideoView?>(null) }
@@ -329,7 +348,7 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
         }
         }
     } else if (uri.isNotBlank()) {
-        val bitmap by produceState<android.graphics.Bitmap?>(null, uri) { value = withContext(Dispatchers.IO) { runCatching { loadBitmap(context, Uri.parse(uri), media?.kind == "video") }.getOrNull() } }
+        val bitmap by produceState<android.graphics.Bitmap?>(null, uri) { value = withContext(Dispatchers.IO) { runCatching { loadBitmap(context, Uri.parse(uri), media?.kind == "video" && media.previewKind == "full") }.getOrNull() } }
         if (bitmap != null) Image(bitmap!!.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
         else Box(modifier.background(Color(0xFF183448)), contentAlignment = Alignment.Center) { QtIcon(if (media?.kind == "video") Glyph.Video else Glyph.Image, color = Color.White) }
     } else if (media?.id in listOf("coast", "mountains")) {

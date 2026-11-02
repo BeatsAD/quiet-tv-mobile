@@ -241,6 +241,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                     QtRow("预期结果", detail = record.expected.ifBlank { "只读查询" }, last = true)
                 }
                 if (record.state == "UNKNOWN") QtNotice("指令可能已经发出，请重新连接并核对现场结果。此记录不会触发自动重发。", true)
+                if (record.kind == "APPLY_PERSONAL" && record.state == "UNKNOWN") QtButton("查询原设置请求结果", enabled = state.device?.key == record.deviceKey && state.personalLink.status in setOf("READY_TO_LOAD", "READY", "SYNCED", "CONFLICT") && !state.busy) { model.reconcilePersonal(record.id) }
                 QtButton("关闭") { selectedRecord = null }
             }
         } }
@@ -281,4 +282,4 @@ internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "auth
     "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
 internal fun recordTime(value: Long) = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(value))
-internal fun recordStatus(value: String) = when (value) { "COMPLETED" -> "已完成"; "FAILED", "NOT_COMPLETED" -> "未完成"; "WAITING_USER" -> "待系统确认"; "UNKNOWN" -> "结果待核对"; "INTERRUPTED" -> "已中断"; "AUTHORIZING" -> "等待授权"; "READING" -> "正在读回"; else -> "进行中" }
+internal fun recordStatus(value: String) = when (value) { "COMPLETED" -> "已完成"; "FAILED", "NOT_COMPLETED" -> "未完成"; "PARTIAL" -> "部分完成"; "WAITING_USER" -> "待系统确认"; "UNKNOWN" -> "结果待核对"; "INTERRUPTED" -> "已中断"; "AUTHORIZING" -> "等待授权"; "READING" -> "正在读回"; else -> "进行中" }
