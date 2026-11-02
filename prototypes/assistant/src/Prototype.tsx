@@ -230,7 +230,7 @@ export default function Prototype() {
         <p className="qt-home-eyebrow">{homeInstalling ? "当前任务" : verified ? "已完成" : "下一步"}</p>
         <h2>{title}</h2><p className="qt-home-description">{description}</p>
         <Primary disabled={homeInstalling} onClick={homeAction}>{action}</Primary>
-        {homeInstalling ? <button className="qt-text-button" onClick={() => {setHomeInstalling(false);setHomeInterrupted(true);setConnected(false);}}>模拟断连</button> : <button className="qt-home-ai" onClick={() => go("ai")}><span>AI 帮我安装配置</span><ChevronRightIcon /><small>可选</small></button>}
+        {homeInstalling ? <button className="qt-text-button" onClick={() => {setHomeInstalling(false);setHomeInterrupted(true);setConnected(false);}}>模拟断连</button> : <button className="qt-home-ai" onClick={() => go("ai")}><span>AI 帮我安装配置</span><ChevronRightIcon /></button>}
       </section>
     </div>;
   }
@@ -294,8 +294,8 @@ export default function Prototype() {
   return <div className="qt-app" data-theme={theme} data-page={page}>
     <header className="qt-header">
       <div className="qt-header-main">
-        {isRoot ? <>{page === "home" && <span className="qt-wordmark">Quiet<span>TV</span></span>}<span className="qt-demo-label">演示数据</span></> : <><button className="qt-icon-button" aria-label="返回上一页" onClick={back}><ChevronLeftIcon /><span>返回</span></button><strong className="qt-page-title">{pageTitles[page]}</strong></>}
-        <div className="qt-header-actions"><button className="qt-icon-button theme-toggle" aria-label={theme === "dark" ? "切换为浅色" : "切换为深色"} title={theme === "dark" ? "切换为浅色" : "切换为深色"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <SunIcon /> : <MoonIcon />}</button>{isRoot && <button disabled={busy} className="qt-icon-button" aria-label="使用帮助" onClick={() => go("help")}><QuestionMarkCircledIcon /></button>}</div>
+        {isRoot ? <>{page === "home" ? <span className="qt-wordmark">Quiet<span>TV</span></span> : <span className="qt-demo-label">演示数据</span>}</> : <><button className="qt-icon-button" aria-label="返回上一页" onClick={back}><ChevronLeftIcon /><span>返回</span></button><strong className="qt-page-title">{pageTitles[page]}</strong></>}
+        <div className="qt-header-actions">{page !== "home" && <button className="qt-icon-button theme-toggle" aria-label={theme === "dark" ? "切换为浅色" : "切换为深色"} title={theme === "dark" ? "切换为浅色" : "切换为深色"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <SunIcon /> : <MoonIcon />}</button>}{isRoot && <button disabled={busy} className="qt-icon-button" aria-label="使用帮助" onClick={() => go("help")}><QuestionMarkCircledIcon /></button>}</div>
       </div>
       {page !== "home" && <button className="qt-context" onClick={() => { if (!busy) setSheet("devices"); }} disabled={busy}><DesktopIcon /><span>客厅电视</span><small>{networkLabel}</small><ChevronDownIcon /></button>}
     </header>

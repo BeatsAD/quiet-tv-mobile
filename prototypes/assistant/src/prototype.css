@@ -233,7 +233,6 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-app[data-page="home"][data-theme="light"] { --qt-bg: #ffffff; }
 .qt-wordmark { font-size: 25px; font-weight: 700; letter-spacing: -.8px; margin-right: 4px; }
 .qt-wordmark > span { color: var(--qt-accent); }
-.qt-app[data-page="home"] .qt-demo-label { padding: 3px 7px; border-radius: 7px; background: var(--qt-surface-soft); font-size: 12px; }
 .qt-install-home { padding-top: 16px; }
 .qt-home-device { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0; border: 0; background: none; text-align: left; }
 .qt-home-device h1 { font-size: 34px; font-weight: 650; line-height: 1.25; }
@@ -248,9 +247,8 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-home-install h2 { font-size: 30px; font-weight: 650; line-height: 1.3; letter-spacing: -.5px; }
 .qt-home-install .qt-home-description { font-size: 14px; margin-top: 8px; line-height: 1.6; }
 .qt-home-install .qt-button { margin-top: 24px; min-height: 52px; font-size: 18px; }
-.qt-home-ai { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 48px; margin-top: 8px; padding: 8px 0; border: 0; background: none; color: var(--qt-accent) !important; text-align: left; font-size: 16px; font-weight: 500; }
+.qt-home-ai { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 48px; margin-top: 8px; padding: 8px 0; border: 0; background: none; color: var(--qt-accent) !important; text-align: center; font-size: 16px; font-weight: 500; }
 .qt-home-ai > svg { width: 18px; height: 18px; }
-.qt-home-ai > small { color: var(--qt-muted); font-size: 13px; font-weight: 400; margin-left: 3px; }
 .qt-app .mobile-scrollbar { display: none; }
 .device-screen:has(.qt-app) .sheet-content { scrollbar-width: none; }
 .device-screen:has(.qt-app) .sheet-content::-webkit-scrollbar { display: none; }
