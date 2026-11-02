@@ -39,6 +39,12 @@ const initialFiles: TvFile[] = [
 ];
 const checkNames = ["实体 HOME 键", "重启后桌面", "待机与唤醒", "网络恢复后重连"];
 const installSteps = ["核对适配安装包", "传输到客厅索尼电视", "安装并读回版本", "保存安装与恢复记录"];
+const installLogs = [
+  ["$ adb connect", "> session ready", "$ inspect package", "> ABI: armv7", "> SHA256 matched", "$ prepare push", "> channel ready"],
+  ["$ sync: SEND", "> QuietTV.apk", "> stream opened", "> sending data", "> buffer flushed", "> awaiting ack", "> transfer active"],
+  ["$ pm install -r", "> QuietTV.apk", "> session created", "> writing package", "> waiting for pm", "$ inspect version", "> reading result"],
+  ["$ package inspect", "> home.quiet.tv", "> version matched", "$ save baseline", "> HOME recorded", "> restore saved", "> finishing task"],
+];
 // Design-scenario versions only; these are not published Android releases.
 const assistantVersion = "0.1.0";
 const assistantUpdate = { version: "0.1.1", size: "18.6 MB" };
@@ -76,7 +82,10 @@ export default function Prototype() {
   const [port, setPort] = useState("5555");
   const [pairPort, setPairPort] = useState("37123");
   const [pairCode, setPairCode] = useState("");
-  const [connectionMode, setConnectionMode] = useState("IP 连接");
+  const [connectionMode, setConnectionMode] = useState("自动搜索");
+  const [pairingRequired, setPairingRequired] = useState(false);
+  const [discovering, setDiscovering] = useState(true);
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [connectViaRemote, setConnectViaRemote] = useState(false);
   const [error, setError] = useState("");
   const [installed, setInstalled] = useState(false);
@@ -140,6 +149,12 @@ export default function Prototype() {
     return () => window.clearTimeout(timer);
   }, [updateState, updateProgress]);
   useEffect(() => {
+    if (page !== "connect" || connectViaRemote || connectionMode !== "自动搜索") return;
+    setDiscovering(true);
+    const timer = window.setTimeout(() => setDiscovering(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [page, connectViaRemote, connectionMode, searchAttempt]);
+  useEffect(() => {
     if (installed) setApps(previous => previous.some(item => item.id === "quiettv") ? previous : [...previous, { id: "quiettv", name: "QuietTV", pkg: "home.quiet.tv", source: "用户应用", state: "installed", size: "7.8 MB", protected: true, icon: DesktopIcon, color: "blue" }]);
   }, [installed]);
   useEffect(() => {
@@ -157,7 +172,7 @@ export default function Prototype() {
         if (homeInstalling) setHomeInstalling(false);
         else setPage("configure");
       }
-    }, homeInstalling ? 1500 : 1100);
+    }, homeInstalling ? 4000 : 1100);
     return () => window.clearTimeout(timer);
   }, [page, installStage, homeInstalling]);
 
@@ -166,7 +181,7 @@ export default function Prototype() {
   }
   function go(next: Page, viaRemote = false) {
     keyboard.hide(); setError(""); setSheet(null);
-    if (next === "connect") setConnectViaRemote(viaRemote);
+    if (next === "connect") { setConnectViaRemote(viaRemote); if (viaRemote) setPairingRequired(false); }
     setHistory(previous => [...previous, page]); setPage(next);
   }
   function root(next: Tab) {
@@ -207,7 +222,11 @@ export default function Prototype() {
     const octets = ip.trim().split(".");
     if (octets.length !== 4 || octets.some(part => !/^\d{1,3}$/.test(part) || Number(part) > 255)) { setError("请输入有效的电视 IPv4 地址"); return; }
     if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) { setError("连接端口应为 1 至 65535"); return; }
-    if (connectionMode === "配对码" && (!/^\d{6}$/.test(pairCode) || !/^\d+$/.test(pairPort) || Number(pairPort) < 1 || Number(pairPort) > 65535)) { setError("请输入有效的配对端口和六位配对码"); return; }
+    if (pairingRequired && (!/^\d{6}$/.test(pairCode) || !/^\d+$/.test(pairPort) || Number(pairPort) < 1 || Number(pairPort) > 65535)) { setError("请输入有效的配对端口和六位配对码"); return; }
+    setConnected(false); go("authorize");
+  }
+  function connectDiscoveredTv() {
+    keyboard.hide(); setError(""); setIp("192.168.124.10"); setPort("5555"); setPairingRequired(false);
     setConnected(false); go("authorize");
   }
   function openApp(id: string) { setSelectedApp(id); go("app-detail"); }
@@ -254,6 +273,7 @@ export default function Prototype() {
     const waitingForConnection = !connected && !homeInterrupted && !homeInstalling;
     const verified = configured && checks.every(value => value === "已通过");
     const progressVisible = !waitingForConnection && (homeInstalling || homeInterrupted || installed);
+    const phoneLogs = homeInterrupted ? [...installLogs[installStage].slice(0, 4), "! channel lost", "> verify on resume"] : homeInstalling ? installLogs[installStage] : ["$ package inspect", "> home.quiet.tv", "> version matched", "> restore saved", configured ? "> config saved" : "$ next: configure", verified ? "> checks: 4/4" : "> ready"];
     const title = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接中断，先核对结果" : !connected ? "连接你的电视" : verified ? "QuietTV 已准备就绪" : configured ? "验证使用效果" : installed ? "继续配置 QuietTV" : "安装 QuietTV";
     const description = homeInstalling ? "进度显示在电视画面中，请保持连接" : homeInterrupted ? "先重新读取安装状态，再继续未完成的步骤" : !connected ? connection === "remote" ? "确认 Tailscale 已连接，再核对电视的 ADB 地址与授权。" : "手机与电视接入同一局域网，并在电视上开启 ADB 调试。" : verified ? "安装、配置与四项验证已完成" : configured ? "配置已保存，请分别确认 HOME、启动与待机表现" : installed ? "QuietTV 已安装，继续完成桌面与权限配置" : "已识别电视，按适配方案安装与配置";
     const action = homeInstalling ? "正在安装" : homeInterrupted ? "重新连接并核对" : !connected ? "连接电视" : verified ? "查看验证结果" : configured ? "验证使用效果" : installed ? "继续配置" : "开始安装";
@@ -262,7 +282,7 @@ export default function Prototype() {
     return <div className="qt-home qt-install-home">
       <button className="qt-home-device" disabled={busy} onClick={() => setSheet("devices")}><h1>{waitingForConnection ? "尚未连接电视" : "客厅索尼电视"}</h1><ChevronRightIcon /></button>
       <div className="qt-home-meta">{waitingForConnection ? <><span><Link2Icon />{connection === "remote" ? "远程连接" : "局域网连接"}</span><span>等待连接</span></> : <><span><Link2Icon />{networkLabel}</span><span>Android 12</span><span>{installed ? "QuietTV 已安装" : "QuietTV 未安装"}</span></>}</div>
-      <button className="qt-tv-preview" disabled={homeInstalling} onClick={() => waitingForConnection || progressVisible ? homeAction() : go("device")} aria-label={waitingForConnection ? "开始连接电视" : progressVisible ? "查看安装配置进度" : "查看电视设备详情"}>
+      <button className={`qt-tv-preview${progressVisible ? " qt-transfer-scene" : ""}${homeInstalling ? " is-transferring" : homeInterrupted ? " is-paused" : ""}`} disabled={homeInstalling} onClick={() => waitingForConnection || progressVisible ? homeAction() : go("device")} aria-label={waitingForConnection ? "开始连接电视" : progressVisible ? "查看安装配置进度" : "查看电视设备详情"}>
         <span className="qt-tv-picture"><img src={theme === "light" ? "/assets/quiettv/tv-coast-light.png" : "/assets/quiettv/tv-coast.png"} alt={theme === "light" ? "晴日海岸电视预览" : "海岸夕景电视预览"} draggable={false} />
           {(waitingForConnection || progressVisible) && <span className="qt-tv-display" role="status" aria-live="polite">
             {waitingForConnection ? <Link2Icon /> : homeInstalling ? <ReloadIcon className="qt-tv-busy" /> : homeInterrupted ? <ExclamationTriangleIcon /> : <CheckCircledIcon />}
@@ -271,6 +291,23 @@ export default function Prototype() {
             {!waitingForConnection && <span className="qt-tv-stages"><span className={!installed ? "current" : ""}>安装</span><span className={installed && !configured ? "current" : ""}>配置</span><span className={configured ? "current" : ""}>验证</span></span>}
           </span>}
         </span>
+        {progressVisible && <>
+          <span className="qt-transfer-ground" aria-hidden="true" />
+          <svg className="qt-transfer-link" viewBox="0 0 360 264" aria-hidden="true"><path className="qt-transfer-track" d="M 108 178 C 162 222 218 215 280 174" /><path className="qt-transfer-packets" d="M 108 178 C 162 222 218 215 280 174" /></svg>
+          <span className="qt-transfer-phone" aria-hidden="true">
+            <span className="qt-phone-camera" />
+            <span className="qt-phone-screen">
+              <span className="qt-phone-brand">Quiet<span>TV</span><span className="qt-phone-connection">ADB</span></span>
+              <span className="qt-phone-terminal-label">TASK CONSOLE</span>
+              <span className="qt-phone-terminal"><span className="qt-phone-log-lines" key={`${installStage}-${homeInstalling}-${homeInterrupted}`}>{phoneLogs.map((line, index) => <code key={index}>{line}</code>)}</span></span>
+              <span className="qt-phone-task">{homeInterrupted ? "等待重新连接" : homeInstalling ? `${installStage + 1}/4  正在执行` : "任务已完成"}</span>
+              <strong className="qt-phone-percent">{homeInterrupted ? "待核对" : homeInstalling ? `${(installStage + 1) * 25}%` : "100%"}</strong>
+              <span className="qt-phone-progress"><span style={{width: `${installed ? 100 : (installStage + 1) * 25}%`}} /></span>
+              <span className="qt-phone-footer">{homeInterrupted ? "连接已中断" : homeInstalling ? "保持手机与电视连接" : "安装与恢复记录已保存"}</span>
+            </span>
+            <span className="qt-phone-home" />
+          </span>
+        </>}
       </button>
       <section className="qt-home-install" aria-label="QuietTV 安装与配置">
         <p className="qt-home-eyebrow">{waitingForConnection ? "开始使用" : homeInstalling ? "当前任务" : verified ? "已完成" : "下一步"}</p>
@@ -323,16 +360,25 @@ export default function Prototype() {
       case "connect": return <div className="qt-page-body">
         <div className="qt-heading"><span className="qt-kicker">开始之前</span><h1>先连接你的电视</h1><p>{connectViaRemote ? "使用电视的 Tailscale 地址，ADB 授权需单独完成。" : "手机与电视需要在同一可互通的局域网。"}</p></div>
         <Row icon={InfoCircledIcon} title="在电视上开启 ADB 调试" detail="查看地址、端口和授权方法" onClick={() => openAdbGuide("enable")} />
-        <div className="qt-segment" aria-label="连接方式">{["IP 连接", "配对码"].map(value => <button key={value} aria-pressed={connectionMode === value} onClick={() => { setConnectionMode(value); setError(""); }}>{value}</button>)}</div>
+        {!connectViaRemote && <div className="qt-segment" aria-label="连接方式">{["自动搜索", "IP 连接"].map(value => <button key={value} aria-pressed={connectionMode === value} onClick={() => { keyboard.hide(); setConnectionMode(value); setPairingRequired(false); setError(""); }}>{value}</button>)}</div>}
+        {!connectViaRemote && connectionMode === "自动搜索" ? <section className="qt-discovery" aria-label="局域网设备搜索">
+          <div className={`qt-discovery-status${discovering ? " searching" : ""}`} role="status" aria-live="polite"><span className="qt-discovery-radar"><DesktopIcon /></span><strong>{discovering ? "正在搜索附近的电视" : "发现 1 台设备"}</strong><span>{discovering ? "查找同一局域网内的 ADB 服务" : "选择电视，继续连接与授权"}</span></div>
+          {error && <p className="qt-error" role="alert">{error}</p>}
+          {!discovering && <div className="qt-group qt-discovered-devices"><Row icon={DesktopIcon} title="客厅索尼电视" detail="192.168.124.10:5555" value="待授权" onClick={connectDiscoveredTv} /></div>}
+          <Primary secondary disabled={discovering} onClick={() => { setDiscovering(true); setSearchAttempt(value => value + 1); }}><ReloadIcon />{discovering ? "正在搜索" : "重新搜索"}</Primary>
+          <p className="qt-caption qt-discovery-help">未找到电视？请确认已开启 ADB 调试，或使用 IP 连接。</p>
+        </section> : <>
         <label className="qt-field">电视 IP 地址<KeyboardInput aria-label="电视 IP 地址" inputMode="decimal" value={ip} onChange={event => setIp(event.target.value)} onBlur={() => keyboard.hide()} /></label>
-        {connectionMode === "配对码" && <><label className="qt-field">配对端口<KeyboardInput aria-label="配对端口" inputMode="numeric" value={pairPort} onChange={event => setPairPort(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">六位配对码<KeyboardInput aria-label="六位配对码" inputMode="numeric" maxLength={6} value={pairCode} placeholder="输入电视上显示的配对码" onChange={event => setPairCode(event.target.value.replace(/\D/g, ""))} onBlur={() => keyboard.hide()} /></label></>}
         <label className="qt-field">连接端口<KeyboardInput aria-label="连接端口" inputMode="numeric" value={port} onChange={event => setPort(event.target.value)} onBlur={() => keyboard.hide()} /></label>
-        <p className="qt-caption">以电视实际端口为准。配对端口与连接端口分别填写。</p>
+        <button className="qt-text-button qt-pairing-toggle" aria-expanded={pairingRequired} onClick={() => { keyboard.hide(); setPairingRequired(!pairingRequired); setError(""); }}>{pairingRequired ? "收起无线调试配对" : "电视要求输入配对码？"}</button>
+        {pairingRequired && <><label className="qt-field">配对端口<KeyboardInput aria-label="配对端口" inputMode="numeric" value={pairPort} onChange={event => setPairPort(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">六位配对码<KeyboardInput aria-label="六位配对码" inputMode="numeric" maxLength={6} value={pairCode} placeholder="输入电视上显示的配对码" onChange={event => setPairCode(event.target.value.replace(/\D/g, ""))} onBlur={() => keyboard.hide()} /></label></>}
+        <p className="qt-caption">{pairingRequired ? "配对端口与连接端口分别填写，以电视显示为准。" : "连接端口以电视实际显示为准。"}</p>
         {error && <p className="qt-error" role="alert">{error}</p>}
-        <Primary onClick={submitConnection}>{connectionMode === "配对码" ? "配对并连接" : "连接电视"}</Primary>
+        <Primary onClick={submitConnection}>{pairingRequired ? "配对并连接" : "连接电视"}</Primary>
         <button className="qt-text-button" onClick={() => { setIp("192.168.124.10"); setToast("已填入上次连接地址"); }}>使用上次连接地址</button>
+        </>}
       </div>;
-      case "authorize": return <div className="qt-page-body"><div className="qt-big-icon"><DesktopIcon /></div><div className="qt-heading"><h1>请看一下电视</h1><p>在电视的调试授权弹窗中选择允许，再返回核对设备。</p></div><div className="qt-info-table"><Row title="目标地址" value={`${ip}:${port}`} /><Row title="连接阶段" value="等待设备授权" /><Row title="当前方式" value={connectionMode} /></div><Notice>请在电视上允许此手机调试，授权后继续核对设备。</Notice><Primary onClick={() => { setConnected(true); setAdbCloseResult("idle"); setConnection(connectViaRemote ? "remote" : "lan"); setConnectViaRemote(false); addRecord("连接客厅索尼电视", "已授权并核对设备身份", "info"); if (history[0] === "home") root("home"); else go("device"); }}>已在电视允许，继续连接</Primary><Primary secondary onClick={() => { setError("连接已取消，可重新连接后在电视端允许。"); setPage("connect"); }}>取消连接</Primary></div>;
+      case "authorize": return <div className="qt-page-body"><div className="qt-big-icon"><DesktopIcon /></div><div className="qt-heading"><h1>请看一下电视</h1><p>在电视的调试授权弹窗中选择允许，再返回核对设备。</p></div><div className="qt-info-table"><Row title="目标地址" value={`${ip}:${port}`} /><Row title="连接阶段" value="等待设备授权" /><Row title="当前方式" value={pairingRequired ? "无线调试配对" : connectViaRemote ? "IP 连接" : connectionMode} /></div><Notice>请在电视上允许此手机调试，授权后继续核对设备。</Notice><Primary onClick={() => { setConnected(true); setAdbCloseResult("idle"); setConnection(connectViaRemote ? "remote" : "lan"); setConnectViaRemote(false); addRecord("连接客厅索尼电视", "已授权并核对设备身份", "info"); if (history[0] === "home") root("home"); else go("device"); }}>已在电视允许，继续连接</Primary><Primary secondary onClick={() => { setError("连接已取消，可重新连接后在电视端允许。"); setPage("connect"); }}>取消连接</Primary></div>;
       case "device": return <div className="qt-page-body"><div className="qt-device-summary"><IconBox icon={DesktopIcon} /><h1>客厅索尼电视</h1><p>{networkLabel}</p></div><div className="qt-info-table"><Row title="型号" value="KD-65X9000H" /><Row title="系统" value="Android 12  API 31" /><Row title="设备标识" value="BRAVIA VH1" /><Row title="物理面板" value="3840 × 2160" /><Row title="应用界面" value="1920 × 1080" /><Row title="系统架构" value="armeabi-v7a" /><Row title="安卓用户" value="当前用户 0" /><Row title="固件" value="STT2.230505.001.S137" /><Row title="网络接入" value="有线以太网" /><Row title="局域网地址" value={`${ip}:${port}`} /><Row title="可用空间" value="3.2 GB / 4.4 GB" /><Row title="当前桌面" value={desktop ? "QuietTV" : "索尼当贝桌面"} /></div><Notice>面板分辨率与应用界面分辨率分别显示。</Notice><Primary onClick={() => requireConnection(() => go(installed ? "configure" : "install"))}>{installed ? "继续配置 QuietTV" : "安装 QuietTV"}</Primary><Primary secondary onClick={() => { setConnected(false); setToast("已断开连接，保留恢复记录"); root("home"); }}>断开连接</Primary></div>;
       case "install": return <div className="qt-page-body"><div className="qt-heading"><span className="qt-kicker">01 / 安装</span><h1>为这台电视准备好了</h1><p>先确认目标与安装内容，随后按顺序执行。</p></div><div className="qt-info-table"><Row icon={DesktopIcon} title="客厅索尼电视" detail="Android 12  当前用户 0" value="已核对" /><Row icon={BoxIcon} title="QuietTV 适配安装包" detail="安卓 5 及以上  通用架构" value="已核对" /></div><div className="qt-check-list">{["核对包名、签名与完整性", "传输、安装并读回包信息", "保存原桌面和配置基线"].map(value => <div key={value}><CheckCircledIcon /><span>{value}</span></div>)}</div><Notice>安装、配置和使用效果分别记录。</Notice><Primary onClick={startInstall}>确认计划并开始</Primary><Primary secondary onClick={() => go("ai")}>让 AI 解释安装计划</Primary></div>;
       case "installing": return <div className="qt-page-body"><div className="qt-heading"><span className="qt-kicker">正在执行安装任务</span><h1>正在安装 QuietTV</h1><p>客厅索尼电视  当前用户 0</p></div><div className="qt-progress" role="progressbar" aria-valuenow={(installStage + 1) * 25} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${(installStage + 1) * 25}%` }} /></div><div className="qt-step-list">{installSteps.map((value, index) => <div className={index < installStage ? "done" : index === installStage ? "active" : ""} key={value}><span className="qt-step-number">{index < installStage ? <CheckIcon /> : index + 1}</span><div><strong>{value}</strong><small>{index < installStage ? "完成" : index === installStage ? "处理中" : "等待前一步完成"}</small></div></div>)}</div><Primary secondary onClick={() => { setConnected(false); go("interrupted"); }}>暂停并断开连接</Primary></div>;

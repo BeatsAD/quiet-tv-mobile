@@ -138,9 +138,6 @@ P3后续可继续细化电视内屏的字号与动画节奏，不阻止本轮原
 - 已查看iPhone深浅色未连接首页截图：`evidence/home-lan-disconnected-dark.png`、`home-lan-disconnected-light.png`，均为393 × 852px。电视预览、主次按钮和底部导航正常，无新增可见滚动条或顶部控件。
 - `npm run build`通过TypeScript、Vite及28个受保护运行时文件完整性检查；Git差异空白检查通过。本轮仅验证相关首页、连接和断连流程，未操作真实电视、ADB或VPN，未构建APK或部署。
 
-final result: passed
-
-
 ## 工具页支持与助手更新
 
 日期：2026-11-02。范围仅为“关于、版本更新、帮助反馈”及其工具页底部入口，复用现有列表、按钮、主题、滚动和底部弹层，不修改受保护运行时。
@@ -157,3 +154,14 @@ final result: passed
 视觉证据：`evidence/tools-support-dark.png`、`about-dark.png`、`updates-available-dark.png`、`feedback-preview-dark.png`、`about-light-pixel.png`、`help-light-pixel.png`、`updates-light-iphone.png`。截图为浏览器当前视口内的手机预览，未改设备机框或截图缩放来宣称原尺寸对照。
 
 `npm run check:runtime`与`npm run build`通过，28个受保护文件完整。构建仍提示主JS超过500 kB，未扩大为拆包或依赖调整。Git工作区及暂存空白检查通过。更新清单验签、APK校验、自动后台检查、真实安卓覆盖安装和数据保留均未实现或真机验证；场景版本不代表公开发布。工作区并行的连接页与安装画面改动不属于本次交付和提交范围。
+
+## 自动搜索与手机电视安装场景
+
+- 局域网连接页默认自动搜索，一级选项为“自动搜索 / IP 连接”。实际点击重新搜索后，状态恢复搜索中并清空结果，结束后显示索尼设备及地址；选择设备进入授权，取消后返回搜索页并保留取消提示，再次选择和授权后回到首页。
+- 手动IP的无效地址被阻止；按需展开配对输入后，空码被阻止，填写六位码可进入无线调试授权。收起配对后，普通IP连接仍显示正确方式。Tailscale连接页及往返ADB指引均不出现局域网搜索，并保留组网地址，授权方式为IP连接。
+- 安装保持在首页。手机置于前景、电视置于后景，实际读取到数据流、手机浮动、日志滚动三个运行中的CSS动画；连续读取的数据流偏移发生变化。第二阶段手机与电视均显示50%，日志切换为传输内容；完成后手机100%、主按钮“继续配置”，数据流及日志动画停止。
+- 安装中断后，三个场景动画均为none，电视显示结果待核对，主按钮“重新连接并核对”；核对后回到未完成阶段的安装入口。模拟系统减少动态效果后，数据流、浮动、日志动画均为none，阶段与进度保留。
+- 已查看最终iPhone浅色搜索及安装截图`evidence/auto-discovery-light.png`、`install-phone-flow-light.png`（393 × 852px），以及Pixel 10深色搜索及安装截图`auto-discovery-pixel-dark.png`、`install-phone-flow-pixel-dark.png`（427 × 952px）。手机轮廓完整，电视状态、主次按钮和固定底栏正常；Pixel手机场景几何读回未超出屏幕。早期深色截图为布局调整前过程证据，不作为最终对照。
+- `npm run build`通过TypeScript、Vite及28个受保护文件完整性检查，Git差异空白检查通过；保留原有JS包体提示。仅验证本轮相关连接与安装流程，未重复未改动的完整应用管理或恢复验收。搜索、安装日志与阶段进度为浏览器场景数据，未执行真实扫描、ADB、VPN或APK安装。
+
+final result: passed

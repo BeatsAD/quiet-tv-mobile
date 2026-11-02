@@ -256,6 +256,58 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-tv-stages .current { color: #80c1ff; }
 .qt-tv-busy { animation: qt-install-spin 1.8s linear infinite; }
 @keyframes qt-install-spin { to { transform: rotate(360deg); } }
+.qt-discovery-status { display: flex; align-items: center; flex-direction: column; gap: 6px; padding: 20px 0 24px; text-align: center; }
+.qt-discovery-status > strong { font-size: 18px; font-weight: 600; }
+.qt-discovery-status > span:last-child { font-size: 13px; color: var(--qt-muted); }
+.qt-discovery-radar { position: relative; display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: 12px; border-radius: 50%; background: var(--qt-surface); color: var(--qt-accent); }
+.qt-discovery-radar > svg { width: 30px; height: 30px; }
+.searching .qt-discovery-radar::before, .searching .qt-discovery-radar::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--qt-accent); border-radius: 50%; animation: qt-discovery-pulse 1.8s ease-out infinite; }
+.searching .qt-discovery-radar::after { animation-delay: -.9s; }
+.qt-discovered-devices .qt-row { min-height: 76px; }
+.qt-discovery-help { margin-top: 18px; }
+.qt-pairing-toggle { margin: 0 0 8px; text-align: left; }
+@keyframes qt-discovery-pulse { from { transform: scale(.9); opacity: .5; } to { transform: scale(1.55); opacity: 0; } }
+.qt-install-home .qt-transfer-scene { position: relative; height: 264px; perspective: 700px; isolation: isolate; }
+.qt-transfer-scene .qt-tv-picture { position: absolute; z-index: 1; width: 88%; right: 0; top: 6px; transform: rotateY(-5deg); transform-origin: right center; transition: width .4s ease; }
+.qt-transfer-scene .qt-tv-display { padding-left: 32px; gap: 5px; }
+.qt-transfer-scene .qt-tv-display > strong { font-size: 14px; }
+.qt-transfer-scene .qt-tv-detail { font-size: 10px; }
+.qt-transfer-scene .qt-tv-percent { font-size: 22px; }
+.qt-transfer-ground { position: absolute; z-index: 0; left: 4%; right: 0; bottom: 4%; height: 30%; border-radius: 50%; background: radial-gradient(ellipse, rgba(10, 132, 255, .15), transparent 68%); }
+.qt-transfer-link { position: absolute; z-index: 2; inset: 0; width: 100% !important; height: 100% !important; overflow: visible; fill: none; stroke-linecap: round; pointer-events: none; }
+.qt-transfer-track { stroke: #257fc8; stroke-width: 1; opacity: .3; }
+.qt-transfer-packets { stroke: #61bcff; stroke-width: 3; stroke-dasharray: 4 15; opacity: 0; }
+.is-transferring .qt-transfer-packets { opacity: 1; animation: qt-data-stream 1.1s linear infinite; filter: drop-shadow(0 0 4px #188ce0); }
+.qt-transfer-phone { position: absolute; z-index: 3; left: 24px; bottom: 5px; display: block; width: 120px; height: 226px; padding: 12px 5px 11px; border: 1px solid #5b606c; border-radius: 21px; background: linear-gradient(120deg, #6e7580, #151920 12%, #080b10 85%, #4d5562); box-shadow: 5px 12px 24px #0007, inset 0 0 0 2px #1c2029; transform: rotateZ(-7deg) rotateY(9deg); transform-origin: center bottom; text-align: left; }
+.is-transferring .qt-transfer-phone { animation: qt-phone-float 3.6s ease-in-out infinite; }
+.qt-phone-camera { position: absolute; z-index: 2; width: 28px; height: 5px; border-radius: 8px; top: 6px; left: calc(50% - 14px); background: #05070a; box-shadow: inset 0 1px 1px #455062; }
+.qt-phone-screen { display: flex; flex-direction: column; height: 100%; overflow: hidden; padding: 11px 7px 8px; border-radius: 13px; border: 1px solid #29394d; background: linear-gradient(155deg, #102132, #070e18 75%); color: #e6f1ff; }
+.qt-phone-brand { display: flex; align-items: center; font-size: 11px; font-weight: 650; letter-spacing: -.3px; }
+.qt-phone-brand > span:first-child { color: #62baff; }
+.qt-phone-connection { margin-left: auto; color: #91cfb6; font-family: ui-monospace, monospace; font-size: 7px; font-weight: 500; letter-spacing: .5px; }
+.qt-phone-terminal-label { margin-top: 12px; color: #7893b0; font-family: ui-monospace, monospace; font-size: 6px; letter-spacing: 1px; }
+.qt-phone-terminal { display: block; height: 65px; margin-top: 6px; overflow: hidden; mask-image: linear-gradient(transparent, #000 8%, #000 86%, transparent); }
+.qt-phone-log-lines { display: flex; flex-direction: column; }
+.qt-phone-log-lines code { color: #8ca8c6; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 7px; line-height: 13px; white-space: nowrap; }
+.qt-phone-log-lines code:nth-child(2n) { color: #81cdb8; }
+.is-transferring .qt-phone-log-lines { animation: qt-code-flow 3.9s linear infinite; }
+.qt-phone-task { margin-top: auto; padding-top: 5px; font-size: 8px; color: #a5bbd1; }
+.qt-phone-percent { display: block; font-size: 24px; font-weight: 600; line-height: 1.3; letter-spacing: -.5px; }
+.qt-phone-progress { display: block; height: 3px; border-radius: 3px; margin-top: 4px; background: #29384b; overflow: hidden; }
+.qt-phone-progress > span { display: block; height: 100%; background: #64b4ff; border-radius: inherit; transition: width .35s ease; }
+.qt-phone-footer { margin-top: 5px; font-size: 6px; color: #7893b0; }
+.qt-phone-home { position: absolute; bottom: 5px; left: calc(50% - 17px); height: 2px; width: 34px; background: #78889c; border-radius: 2px; }
+.is-paused .qt-phone-percent, .is-paused .qt-phone-log-lines code:last-child { color: #ffd18a; }
+.is-paused .qt-phone-progress > span { background: #ffd18a; }
+.is-paused .qt-transfer-track { stroke: #a5abb4; }
+.qt-app[data-theme="light"] .qt-transfer-phone { box-shadow: 5px 12px 24px #172d4938, inset 0 0 0 2px #1c2029; }
+@keyframes qt-data-stream { to { stroke-dashoffset: -57; } }
+@keyframes qt-code-flow { from { transform: translateY(0); } to { transform: translateY(-26px); } }
+@keyframes qt-phone-float { 0%, 100% { transform: rotateZ(-7deg) rotateY(9deg) translateY(0); } 50% { transform: rotateZ(-5deg) rotateY(9deg) translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .searching .qt-discovery-radar::before, .searching .qt-discovery-radar::after, .is-transferring .qt-transfer-packets, .is-transferring .qt-transfer-phone, .is-transferring .qt-phone-log-lines, .qt-tv-busy { animation: none; }
+  .qt-transfer-scene .qt-tv-picture, .qt-phone-progress > span, .qt-tv-progress > span { transition: none; }
+}
 .qt-page-body > .qt-row { background: var(--qt-surface); border-radius: 12px; margin: 10px 0; }
 .qt-header-main > .qt-icon-button { margin-left: -10px; }
 .qt-header-main > .qt-icon-button svg { width: 20px; }
