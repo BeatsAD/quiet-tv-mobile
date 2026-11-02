@@ -11,7 +11,7 @@ android {
         applicationId = "home.quiet.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
+        versionCode = 12
         versionName = "0.1.0"
         resValue("string", "app_name", "QuietTV 助手")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -40,11 +40,19 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true; resValues = true }
     sourceSets.getByName("main").assets.srcDir("../licenses")
+    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("remoteJni").get().asFile)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+val buildRemoteCore by tasks.registering(Exec::class) {
+    workingDir = rootProject.projectDir.parentFile
+    commandLine("sh", "scripts/build-remote-core.sh")
+    inputs.files(rootProject.fileTree("remote-core") { exclude("**/build/**") }, rootProject.file("../scripts/build-remote-core.sh"))
+    outputs.dir(layout.buildDirectory.dir("remoteJni"))
+}
+tasks.named("preBuild").configure { dependsOn(buildRemoteCore) }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
     implementation(platform(libs.compose.bom))

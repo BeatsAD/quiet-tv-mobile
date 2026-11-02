@@ -40,6 +40,7 @@ class SettingsClientTest {
         val tvId = "fixture-tv-${UUID.randomUUID()}"; val session = "fixture-session-${UUID.randomUUID()}"; val bindingId = "fixture-binding-${UUID.randomUUID()}"
         val secret = ByteArray(32).also(SecureRandom()::nextBytes); val credential = ByteArray(32).also(SecureRandom()::nextBytes)
         val writes = AtomicInteger(); val requests = AtomicInteger(); val uploadRecorded = AtomicBoolean(); var wrongUid = false
+        var adbIdentity: home.quiet.mobile.adb.AdbIdentity? = null
         private var revision = 4L; private val settings = JSONObject().put("homeBlur", 0).put("homeBrightness", 100).put("wallpaper", "coast")
         private val results = mutableMapOf<String, JSONObject>(); private var revoked = false
         private var uploadBytes = 0L; private var uploadHash = ""; private var received = byteArrayOf()
@@ -98,6 +99,15 @@ class SettingsClientTest {
                 assertEquals("Bearer " + Base64.getEncoder().encodeToString(credential), headers["authorization"])
                 if (revoked) { status = 401; body.put("applied", false) }
                 else when {
+                    method == "CONNECT" && path.endsWith("/remote/adb") -> {
+                        socket.outputStream.write(("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: quiettv-adb-v1\r\nX-QuietTV-Request: $id\r\nX-QuietTV-Binding: $bindingId\r\nX-QuietTV-TV: $tvId\r\nX-QuietTV-Context: ${headers.getValue("x-quiettv-context")}\r\n\r\n").toByteArray()); socket.outputStream.flush()
+                        val packet = home.quiet.mobile.adb.AdbPacket.readFrom(input); assertEquals(home.quiet.mobile.adb.AdbPacket.CNXN,packet.command)
+                        val challenge = ByteArray(20).also(SecureRandom()::nextBytes)
+                        home.quiet.mobile.adb.AdbPacket(home.quiet.mobile.adb.AdbPacket.AUTH,1,0,challenge).writeTo(socket.outputStream)
+                        val proof = home.quiet.mobile.adb.AdbPacket.readFrom(input); assertEquals(home.quiet.mobile.adb.AdbPacket.AUTH,proof.command); assertEquals(2,proof.arg0); assertArrayEquals(requireNotNull(adbIdentity).sign(challenge),proof.payload)
+                        home.quiet.mobile.adb.AdbPacket(home.quiet.mobile.adb.AdbPacket.CNXN,0x01000000,4096,"device::\u0000".toByteArray()).writeTo(socket.outputStream)
+                        return
+                    }
                     path.endsWith("/capabilities") -> body.put("fields", JSONArray(listOf("homeBlur", "homeBrightness", "wallpaper"))).put("mediaKinds", JSONArray(listOf("image", "avatar"))).put("maximumMediaBytes", 1048576).put("mediaIds", JSONArray(listOf("coast", "mountains") + if (received.isNotEmpty()) listOf(assetId) else emptyList()))
                     path.endsWith("/settings") && method == "GET" -> body = snapshot(id)
                     path.endsWith("/settings") && method == "POST" -> {
@@ -190,5 +200,22 @@ class SettingsClientTest {
         try { vault.read(other); fail("AAD name substitution") } catch (_: IOException) { }
         RandomAccessFile(source, "rw").use { file -> file.seek(file.length() - 1); val n = file.read(); file.seek(file.length() - 1); file.write(n xor 1) }
         try { vault.read(name); fail("tampered GCM tag") } catch (_: IOException) { }
+    }
+    @Test fun remoteSocketHttpAndTunnelRetainTlsIdentityAndIndependentAdbProof() {
+        Peer().use { peer ->
+            val dial: (String,Int)->java.net.Socket = { host,port -> java.net.Socket(host,port) }
+            SettingsHttp(peer.origin,peer.pin,peer.identity,dial).use { http ->
+                val reply = http.json("GET","/quiettv-mobile/v1/capabilities",peer.credential)
+                assertEquals(200,reply.status); SettingsClient.verifyPeer(reply.json,reply.requestId,peer.identity,peer.tvId)
+            }
+            val service = peer.binding().copy(audience="remote",scopes=setOf("remote.read","remote.bridge"))
+            peer.adbIdentity = home.quiet.mobile.adb.IdentityStore(context).load()
+            SettingsHttp(peer.origin,peer.pin,peer.identity,dial).use { http ->
+                home.quiet.mobile.adb.AdbClient(transport={http.openAdbTunnel(service,peer.credential,{})}).use { adb ->
+                    adb.connect(home.quiet.mobile.adb.Endpoint("127.0.0.1",java.net.URI(peer.origin).port),requireNotNull(peer.adbIdentity)) { fail("Fixture expects an existing independent ADB signature") }
+                }
+            }
+            assertEquals(0,peer.writes.get())
+        }
     }
 }

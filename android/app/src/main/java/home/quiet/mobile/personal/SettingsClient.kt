@@ -12,11 +12,12 @@ import androidx.core.content.FileProvider
 import home.quiet.mobile.data.PersonalMedia
 import org.json.JSONObject
 
-class SettingsClient(val binding: ServiceBinding, private val secrets: SecretStore) : Closeable {
-    private val http = SettingsHttp(binding.origin, binding.certificatePin, binding.peer)
+class SettingsClient(val binding: ServiceBinding, private val secrets: SecretStore,
+    origin: String = binding.origin, socketDial: ((String,Int)->java.net.Socket)? = null) : Closeable {
+    private val http = SettingsHttp(origin, binding.certificatePin, binding.peer, socketDial)
     var capabilities: SettingsCapabilities? = null
         private set
-    private fun verified(reply: ServiceReply): JSONObject {
+    internal fun verified(reply: ServiceReply): JSONObject {
         val j = reply.json
         verifyPeer(j, reply.requestId, binding.peer, binding.tvId)
         require(j.getString("bindingId") == binding.bindingId) { "设置回执不属于此手机绑定" }

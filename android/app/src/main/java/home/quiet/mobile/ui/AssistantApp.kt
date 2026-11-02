@@ -195,7 +195,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "about" -> AboutScreen()
                         "updates" -> UpdateScreen(state, model)
                         "help" -> HelpScreen(state, { value -> report = value; sheet = "feedback" })
-                        "remote", "remote-login" -> RemoteScreens(route, ::go)
+                        "remote", "remote-login", "remote-bind", "remote-tv-auth", "remote-status", "remote-check" -> RemoteScreens(route, state, model, ::go)
                         "ai" -> { QtHeading("AI 助手", "解释安装方案与管理问题"); QtRow("模型设置", "配置自己的模型服务", icon = Glyph.Settings, last = true, onClick = { go("ai-settings") }); QtNotice("基础连接与管理无需模型账号。模型服务正在接入。") }
                         "ai-settings" -> { QtHeading("模型设置", "模型账号与密钥只在这台手机保存。") }
                         "remote-control" -> RemoteControlScreen(state, model)
@@ -261,7 +261,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     QtSection("维护与恢复")
     QtGroup {
         QtRow("恢复中心", "原桌面、应用状态和恢复条件", icon = Glyph.Restore, onClick = { go("recovery") })
-        QtRow("Tailscale 组网", "两端内置加密连接，扫码绑定电视", value = "未开启", icon = Glyph.Link, onClick = { go("remote") })
+        QtRow("Tailscale 组网", "两端内置加密连接，扫码绑定电视", value = if (state.remoteConnected) "远程已连接" else if(state.remoteBinding!=null) "已绑定" else "未开启", icon = Glyph.Link, onClick = { go("remote") })
         QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.Record, last = true, onClick = { go("records") })
     }
     QtSection("偏好与 AI")
@@ -279,7 +279,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
 }
 internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "authorize" to "等待电视授权", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情",
     "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "首页问候语", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
-    "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
+    "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
 internal fun recordTime(value: Long) = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(value))
 internal fun recordStatus(value: String) = when (value) { "COMPLETED" -> "已完成"; "FAILED", "NOT_COMPLETED" -> "未完成"; "PARTIAL" -> "部分完成"; "WAITING_USER" -> "待系统确认"; "UNKNOWN" -> "结果待核对"; "INTERRUPTED" -> "已中断"; "AUTHORIZING" -> "等待授权"; "READING" -> "正在读回"; else -> "进行中" }

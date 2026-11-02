@@ -183,23 +183,3 @@ import home.quiet.mobile.task.*
     }
     QtNotice("反馈文件先保存在手机。核对后，可通过你选择的方式自行分享。")
 }
-@Composable fun RemoteScreens(route: String, go: (String) -> Unit) {
-    if (route == "remote") {
-        QtHeading("Tailscale 组网", "手机与电视内置连接，在外也能管理家里的电视。")
-        QtRow("两端内置，无需另装", "在助手与电视 QuietTV 中开启，扫码完成绑定。", icon = Glyph.Share, last = true)
-        QtSection("设置远程访问")
-        QtGroup {
-            QtRow("开启远程访问", "登录你的 Tailscale 私有网络", value = "待开启", icon = Glyph.Lock, onClick = { go("remote-login") })
-            QtRow("扫码绑定电视", "在电视 QuietTV 中打开远程访问", value = "待绑定", icon = Glyph.Tv, enabled = false)
-            QtRow("完成管理授权", "在电视上允许此手机进行 ADB 调试", value = "待授权", icon = Glyph.Tv, enabled = false)
-            QtRow("检查远程连接", "切换移动网络后核对连接", value = "待检查", icon = Glyph.Success, enabled = false, last = true)
-        }
-        QtButton("开启远程访问") { go("remote-login") }
-        QtNotice("首次设置请在电视旁完成。电视需要先安装支持远程访问的 QuietTV。")
-    } else {
-        QtHeading("登录私有网络", "使用你的 Tailscale 账号，为手机助手开启加密连接。")
-        QtGroup { QtRow("登录对象", value = "QuietTV 手机助手"); QtRow("授权方式", value = "浏览器登录"); QtRow("连接范围", value = "本助手的远程管理", last = true) }
-        QtNotice("内置节点运行库和电视绑定协议尚未接入，当前无法发起真实登录。")
-        QtButton("开启浏览器登录", enabled = false) {}
-    }
-}

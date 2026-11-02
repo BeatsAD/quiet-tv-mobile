@@ -12,6 +12,7 @@ import home.quiet.mobile.release.*
 import home.quiet.mobile.apps.*
 import home.quiet.mobile.rules.AppAction
 import home.quiet.mobile.personal.*
+import home.quiet.mobile.remote.*
 import org.json.JSONObject
 import java.io.IOException
 import java.io.File
@@ -62,6 +63,9 @@ data class AssistantState(
     val appChanges: List<AppChange> = emptyList(),
     val mobileUpdate: MobileUpdateState = MobileUpdateState(),
     val personalLink: PersonalLink = PersonalLink(),
+    val remoteBinding: RemoteBinding? = null,
+    val remoteConnected: Boolean = false,
+    val remoteCheckedAt: Long = 0,
 )
 data class Capture(val path: String, val deviceKey: String, val createdAt: Long)
 data class TransferProgress(val bytes: Long, val total: Long) { val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f }
@@ -88,6 +92,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private var previewJob: Job? = null
     private var pendingPersonal: PersonalSettings? = null
     @Volatile private var settingsClient: SettingsClient? = null
+    @Volatile private var remoteClient: RemoteBindingClient? = null
     private var personalBaseline: PersonalSettings? = null
     private val personalFields = linkedMapOf<String, Long>()
     private var personalSequence = 0L
@@ -123,6 +128,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             mutable.update { it.copy(ready = true, records = stored.first, cached = stored.second) }
             val changes = withContext(Dispatchers.IO) { dao.items("APP_CHANGE").mapNotNull { runCatching { AppChange.parse(it.json) }.getOrNull() } }
             mutable.update { it.copy(appChanges = changes) }
+            val remote = withContext(Dispatchers.IO) { dao.items("REMOTE_BINDING").firstOrNull()?.json?.let { runCatching { RemoteBinding.parse(it) }.getOrNull() } }
+            mutable.update { it.copy(remoteBinding = remote) }
             finishMobileUpdate(false)
         }
     }
@@ -199,8 +206,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun connectPersonal() = execute("READ_SETTINGS_SERVICE", "核对电视设置服务", summary = "设置服务身份、授权与当前修订已读回  未应用手机草稿",
         work = { session, device, c ->
             val binding = dao.item("settings-binding:${device.key}")?.json?.let(ServiceBinding::parse) ?: error("此电视尚无手机设置授权，请扫描电视的连接二维码")
-            require(verifiedSettingsPeer(session, device, binding.peer.packageName) == binding.peer) { "电视应用、用户、固件或连接地址已变化，请重新扫描连接二维码" }
-            val remote = SettingsClient(binding, SecretStore(app))
+            val route = mutable.value.remoteBinding?.takeIf { mutable.value.remoteConnected }
+            val actualPeer = verifiedSettingsPeer(session, device, binding.peer.packageName)
+            require((if(route!=null) actualPeer.copy(host=binding.peer.host) else actualPeer) == binding.peer) { "电视应用、用户、固件或连接地址已变化，请重新扫描连接二维码" }
+            if(route!=null) require(route.service.peer == binding.peer && route.service.tvId == binding.tvId && route.service.certificatePin == binding.certificatePin) { "设置授权与远程绑定不是同一电视服务，请在电视旁重新核对" }
+            val remote = if(route==null) SettingsClient(binding, SecretStore(app)) else SettingsClient(binding,SecretStore(app),route.origin) { host,port ->
+                require(host.removeSurrounding("[","]") == route.ip && port == route.port)
+                RemoteNodeService.core(app).dial(BoundRemoteEndpoint(route.nodeId,route.ip,route.port))
+            }
             try { val caps = remote.handshake(c::checkActive); val snapshot = remote.read(c::checkActive); Triple(remote, caps, snapshot) }
             catch (e: Exception) { remote.close(); throw e }
         }, apply = { (remote, caps, snapshot) ->
@@ -387,7 +400,40 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
     fun stopSearch() { searchJob?.cancel(); discovery.close(); mutable.update { it.copy(searching = false) } }
 
-    fun connect(address: String, port: String, pairingPort: String? = null, pairingCode: String? = null) {
+    fun bindRemote(raw: String) {
+        if(raw.toByteArray().size !in 1..8192) return
+        execute("BIND_REMOTE", "绑定电视远程访问", write = true, summary = "应用远程绑定与电视节点已核对  ADB管理授权仍需独立连接",
+            work = { session,device,c ->
+                require(!mutable.value.remoteConnected) { "首次绑定请使用已核对的局域网连接" }
+                val peer = verifiedSettingsPeer(session,device,JSONObject(raw).getString("packageName"))
+                val service = ServiceOffer.parse(raw,peer,audience="remote").use { offer ->
+                    c("remote-binding:${peer.uid}","仅请求本手机的远程访问","电视批准此绑定  独立ADB授权不受替代")
+                    SettingsClient.bind(offer,ClientIdentity(),SecretStore(app),c::checkActive) { phase -> mutable.update { it.copy(phase=phase) } }
+                }
+                val binding = RemoteBindingClient.readLan(service,SecretStore(app),c::checkActive)
+                saveDocument("remote-binding:${device.key}","REMOTE_BINDING",binding.json()); binding
+            }, apply = { binding -> mutable.update { it.copy(remoteBinding=binding,remoteCheckedAt=0) } })
+    }
+    fun connectRemote() { val binding = mutable.value.remoteBinding ?: return; connect(binding.ip,binding.port.toString(),remote=binding) }
+    fun remotePaused() { if(mutable.value.remoteConnected) disconnect("内置远程已暂停  绑定与恢复记录保留") }
+    fun checkRemote() = execute("CHECK_REMOTE", "核对异地管理连接", summary = "手机移动网络、绑定节点、实际ADB身份及当前用户已读回  电视画面需现场确认",
+        work = { session,device,c ->
+            require(mutable.value.remoteConnected) { "请先通过内置节点连接电视" }
+            val network = connectivity.activeNetwork; val caps = network?.let(connectivity::getNetworkCapabilities)
+            require(caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) { "手机当前并非已核对的移动网络，请切换后再检查" }
+            requireNotNull(remoteClient).check(c::checkActive); require(session.inspect(device.endpoint).key == device.key) { "实际ADB身份已变化" }; System.currentTimeMillis()
+        }, apply = { time -> mutable.update { it.copy(remoteCheckedAt=time) } })
+    fun revokeRemote() = execute("REVOKE_REMOTE", "撤销此手机的电视远程绑定", write = true, summary = "电视已确认撤销此应用远程绑定  组网账号与独立ADB授权保留",
+        work = { session,device,c ->
+            val binding = mutable.value.remoteBinding ?: error("没有远程绑定")
+            require(device.key == binding.service.peer.deviceKey && device.user == binding.service.peer.androidUser) { "当前电视与撤销目标不同" }
+            assertSettingsSession(session,device,SettingsClient(binding.service,SecretStore(app)).also { it.close() })
+            c("remote-binding:${binding.service.bindingId}","已认证远程绑定","电视撤销此绑定与活动桥接")
+            RemoteBindingClient(binding,SecretStore(app),RemoteNodeService.core(app)).use { it.revoke(c::checkActive) }
+            saveDocument("remote-binding:${device.key}","REMOTE_REVOKED",binding.json())
+        }, apply = { if(mutable.value.remoteConnected) disconnect("此手机的电视远程绑定已撤销"); mutable.update { it.copy(remoteBinding=null,remoteCheckedAt=0) } })
+
+    fun connect(address: String, port: String, pairingPort: String? = null, pairingCode: String? = null, remote: RemoteBinding? = null) {
         if (!mutable.value.ready || mutable.value.busy) return
         val approval = pendingIdentityApproval; pendingIdentityApproval = null
         val endpoint = try { Endpoint.parse(address, port) } catch (e: IllegalArgumentException) {
@@ -399,9 +445,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 Endpoint.parse(address, pairingPort)
             }
         } catch (e: IllegalArgumentException) { mutable.update { it.copy(error = e.message) }; return }
-        stopSearch(); client?.close(); settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
-        mutable.update { it.copy(busy = true, device = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视", personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
-        val session = AdbClient(AdbTls::upgrade); client = session
+        stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
+        mutable.update { it.copy(busy = true, device = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视", personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
+        val bridge = remote?.let { RemoteBindingClient(it, SecretStore(app), RemoteNodeService.core(app)) }; remoteClient = bridge
+        val session = AdbClient(AdbTls::upgrade, if(bridge != null) ({ _: Endpoint -> bridge.openAdb { operation?.ensureActive() } }) else null); client = session
         operation = viewModelScope.launch {
             var taskId: Long? = null
             var interrupted = false
@@ -435,6 +482,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     mutable.update { it.copy(phase = "正在核对设备与安卓用户") }
                     dao.updateTask(taskId!!, "READING", "读取设备身份和当前用户", pairingSent, "", System.currentTimeMillis())
                     val snapshot = session.inspect(endpoint)
+                    if(remote != null) {
+                        require(snapshot.uniqueIdentity && snapshot.key == remote.service.peer.deviceKey && snapshot.user == remote.service.peer.androidUser) { "远程ADB目标与已绑定电视不同，停止连接" }
+                        require(verifiedSettingsPeer(session,snapshot,remote.service.peer.packageName).copy(host = remote.service.peer.host) == remote.service.peer) { "远程电视应用或固件已变化，请在电视旁重新绑定" }
+                    }
                     dao.identifyTask(taskId!!, snapshot.key, snapshot.user)
                     val previous = dao.devices().firstOrNull { it.host == endpoint.host && it.port == endpoint.port }
                     val confirmed = approval?.takeIf { it.endpoint == endpoint }
@@ -442,7 +493,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         mutable.update { it.copy(identityConflict = IdentityConflict(requireNotNull(previous), snapshot, session.tlsNegotiated)) }
                         throw IOException("此地址的设备或固件身份已变化，请核对后使用新的设备连接信息")
                     }
-                    if (snapshot.uniqueIdentity) dao.saveDevice(DeviceEntry().apply {
+                    if (snapshot.uniqueIdentity && remote == null) dao.saveDevice(DeviceEntry().apply {
                         identityKey = snapshot.key; manufacturer = snapshot.manufacturer; model = snapshot.model
                         api = snapshot.api.toString(); release = snapshot.release; abi = snapshot.abi
                         androidUser = snapshot.user.toString(); host = endpoint.host; this.port = endpoint.port; readAt = snapshot.readAt
@@ -451,15 +502,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     snapshot
                 }
                 ensureActive()
-                mutable.update { it.copy(device = result, busy = false, phase = "局域网已连接", error = null, installPlan = null, setup = null, installRead = false) }
+                mutable.update { it.copy(device = result, busy = false, phase = if(remote != null) "远程已连接" else "局域网已连接", error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
             catch (failure: Exception) {
                 session.close()
+                bridge?.close()
                 val message = errorMessage(failure)
                 taskId?.let { withContext(NonCancellable + Dispatchers.IO) {
                     dao.updateTask(it, if (pairingSent) "UNKNOWN" else "FAILED", message, pairingSent, "", System.currentTimeMillis())
                 } }
-                if (client === session) mutable.update { it.copy(busy = false, device = null, phase = "连接未完成", error = message) }
+                if (client === session) mutable.update { it.copy(busy = false, device = null, remoteConnected = false, remoteCheckedAt = 0, phase = "连接未完成", error = message) }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
                     taskId?.let { id ->
@@ -892,7 +944,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             var finished = false
             var foreground: ForegroundTransfer? = null
             try {
-                if (kind in setOf("PUSH_FILE", "PULL_FILE", "INSTALL_APK", "DOWNLOAD_QUIETTV", "SCREENSHOT", "READ_SETUP", "PREPARE_INSTALL", "EXPORT_APK", "READ_APP", "PACKAGE_ACTION", "READ_REMOTE_APK", "BIND_SETTINGS", "READ_SETTINGS_SERVICE", "LOAD_PERSONAL_PREVIEW", "APPLY_PERSONAL")) foreground = beginForeground(title)
+                if (kind in setOf("PUSH_FILE", "PULL_FILE", "INSTALL_APK", "DOWNLOAD_QUIETTV", "SCREENSHOT", "READ_SETUP", "PREPARE_INSTALL", "EXPORT_APK", "READ_APP", "PACKAGE_ACTION", "READ_REMOTE_APK", "BIND_REMOTE", "REVOKE_REMOTE", "CHECK_REMOTE", "BIND_SETTINGS", "READ_SETTINGS_SERVICE", "LOAD_PERSONAL_PREVIEW", "APPLY_PERSONAL")) foreground = beginForeground(title)
                 val value = withContext(Dispatchers.IO) {
                     id = dao.insertTask(TaskEntry().apply {
                         this.kind = kind; this.title = title; deviceKey = device.key; writeOperation = write; androidUser = device.user
@@ -912,7 +964,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 ensureActive()
                 apply(value)
-                mutable.update { it.copy(busy = false, feedback = summary, phase = "局域网已连接", activeTask = null, progress = null) }
+                mutable.update { it.copy(busy = false, feedback = summary, phase = if(it.remoteConnected) "远程已连接" else "局域网已连接", activeTask = null, progress = null) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (e: Exception) {
                 var message = errorMessage(e)
@@ -924,11 +976,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     dao.updateTask(it, if (sent && !confirmedNoChange) "UNKNOWN" else if (media > 0 && confirmedNoChange) "PARTIAL" else "FAILED", message, sent, device.key, System.currentTimeMillis())
                 }; finished = true }
                 if (confirmedNoChange) {
-                    if (client === session) mutable.update { it.copy(busy = false, error = message, phase = "局域网已连接", activeTask = null, progress = null,
+                    if (client === session) mutable.update { it.copy(busy = false, error = message, phase = if(it.remoteConnected) "远程已连接" else "局域网已连接", activeTask = null, progress = null,
                         personalLink = it.personalLink.copy(status = if (e is SettingsConflict) "CONFLICT" else "REJECTED", loaded = false, snapshot = (e as? SettingsConflict)?.snapshot ?: it.personalLink.snapshot, message = message)) }
                 } else {
                     session.close()
-                    if (client === session) { settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); client = null; mutable.update { it.copy(busy = false, device = null, error = message, phase = "连接需重新核对", capture = null, activeTask = null, progress = null,
+                    if (client === session) { settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); client = null; mutable.update { it.copy(busy = false, device = null, remoteConnected = false, remoteCheckedAt = 0, error = message, phase = "连接需重新核对", capture = null, activeTask = null, progress = null,
                         personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接中断，设置结果需重新核对")) } }
                 }
             } finally {
@@ -1023,14 +1075,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
     fun disconnect(reason: String = "已断开手机连接") {
         phoneEpoch++
-        personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; personalFields.clear(); personalBaseline = null
+        personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(device = null, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
+        mutable.update { it.copy(device = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
             mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }
-    override fun onCleared() { personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
+    override fun onCleared() { personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
     private fun errorMessage(failure: Exception): String = when (failure) {
         is SocketTimeoutException -> "连接或授权超时，请核对电视地址、调试端口和授权提示"
         is SecurityException -> "局域网访问被系统拒绝，请在手机设置中检查权限"

@@ -11,7 +11,8 @@ import java.net.Socket
 import java.security.MessageDigest
 
 /** A single, serial, traditional TCP ADB session. No automatic retry or writes. */
-class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Socket)? = null) : Closeable {
+class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Socket)? = null,
+    private val transport: ((Endpoint) -> Socket)? = null) : Closeable {
     @Volatile private var socket: Socket? = null
     @Volatile private var closed = false
     private var nextId = 1
@@ -20,11 +21,11 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         private set
     fun connect(endpoint: Endpoint, identity: AdbIdentity, requireTls: Boolean = false, awaitingAuthorization: () -> Unit) {
         check(!closed && socket == null) { "连接已停止，请创建新会话" }
-        val connection = Socket()
+        val connection = transport?.invoke(endpoint) ?: Socket()
         socket = connection
         try {
             if (closed) throw IOException("连接已取消")
-            connection.connect(InetSocketAddress(endpoint.host, endpoint.port), 8000)
+            if (!connection.isConnected) connection.connect(InetSocketAddress(endpoint.host, endpoint.port), 8000)
             connection.soTimeout = 60000
             connection.tcpNoDelay = true
             send(AdbPacket(AdbPacket.CNXN, 0x01000000, 4096, "host::\u0000".toByteArray()))
