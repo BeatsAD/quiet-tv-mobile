@@ -90,9 +90,9 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-notice svg { width: 17px; height: 17px; margin-top: 2px; color: var(--qt-accent, #007aff); }
 .qt-notice.warning svg { color: var(--qt-warn); }
 .qt-field { display: grid; gap: 7px; font-size: 13px; color: var(--qt-muted); margin: 20px 0; }
-.qt-field input, .qt-search input { display: block; min-width: 0; width: 100%; min-height: 49px; border: 1px solid var(--qt-line); border-radius: 9px; background: var(--qt-bg); padding: 11px 12px; font-size: 16px; color: var(--qt-ink); }
-.qt-field input:focus, .qt-search:focus-within { border-color: var(--qt-accent); }
-.qt-field input::placeholder, .qt-search input::placeholder { color: var(--qt-muted); font-size: 14px; }
+.qt-field input { display: block; min-width: 0; width: 100%; min-height: 49px; border: 1px solid var(--qt-line); border-radius: 9px; background: var(--qt-bg); padding: 11px 12px; font-size: 16px; color: var(--qt-ink); }
+.qt-field input:focus { border-color: var(--qt-accent); }
+.qt-field input::placeholder { color: var(--qt-muted); font-size: 14px; }
 .qt-caption { font-size: 12px !important; color: var(--qt-muted); line-height: 1.7 !important; }
 .qt-error { margin: 16px 0 !important; color: var(--qt-danger) !important; }
 .qt-text-button { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; min-height: 44px; width: 100%; border: 0; background: none; color: var(--qt-accent, #0071e3) !important; padding: 8px; font-size: 14px; }
@@ -127,9 +127,6 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-switch span { width: 27px; height: 27px; border-radius: 50%; background: #fff; transition: transform .18s ease; }
 .qt-switch[aria-checked="true"] { background: #34c759; }
 .qt-switch[aria-checked="true"] span { transform: translateX(20px); }
-.qt-search { display: flex; align-items: center; gap: 7px; min-height: 36px; background: var(--qt-surface-soft); border: 1px solid transparent; padding: 0 10px; border-radius: 10px; color: var(--qt-muted); margin-bottom: 20px; }
-.qt-search svg { width: 18px; height: 18px; }
-.qt-search input { background: none; border: 0; min-height: 36px; padding: 5px 0; font-size: 17px; }
 .qt-filter-carousel { margin-bottom: 8px; }
 .qt-filter-track { gap: 8px; }
 .qt-filter { min-height: 36px; padding: 6px 13px; border: 0; border-radius: 8px; background: var(--qt-surface); color: var(--qt-muted); font-size: 14px; white-space: nowrap; }
