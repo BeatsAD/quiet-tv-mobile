@@ -48,7 +48,7 @@
 .qt-header { position: absolute; z-index: 12; top: 0; left: 0; right: 0; padding: var(--device-safe-area-top, 54px) 16px 0; background: var(--qt-bg); }
 .qt-header-main { display: flex; align-items: center; gap: 10px; height: 44px; position: relative; }
 .qt-icon-button { min-width: 44px; height: 44px; border: 0; padding: 8px; background: none; display: flex; align-items: center; justify-content: center; gap: 4px; color: var(--qt-accent) !important; font-size: 17px; }
-.qt-page-title { font-size: 17px; font-weight: 600; position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
+.qt-app .qt-page-title { margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25; letter-spacing: 0; position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 .qt-scroll-region { position: absolute; top: var(--qt-top); bottom: calc(var(--device-safe-area-bottom, 34px) + 76px); left: 0; right: 0; }
 .mobile-app-viewport[data-platform="android"] .qt-scroll-region { bottom: 76px; }
 .qt-scroll-region.keyboard-open, .mobile-app-viewport[data-platform="android"] .qt-scroll-region.keyboard-open { bottom: 0; }
@@ -336,6 +336,10 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-button.secondary { background: var(--qt-surface); border-color: transparent; color: var(--qt-accent) !important; }
 .qt-theme-row .qt-segment { background: var(--qt-surface-soft); }
 .qt-assistant-summary { padding: 20px 0 8px; }
+.qt-disclosure { margin-top: 18px; }
+.qt-disclosure > summary { min-height: 48px; padding: 13px 16px; border-radius: 12px; background: var(--qt-surface); color: var(--qt-accent); font-size: 16px; cursor: pointer; }
+.qt-disclosure > .qt-info-table { margin-top: 10px; }
+.qt-disclosure > summary:focus-visible { outline: 2px solid var(--qt-accent); outline-offset: 3px; }
 .qt-update-status { display: grid; justify-items: center; gap: 10px; padding: 28px 10px 12px; text-align: center; }
 .qt-update-status > .qt-icon-box { width: 48px; height: 48px; border-radius: 13px; }
 .qt-update-status > .qt-icon-box svg { width: 27px; height: 27px; }
