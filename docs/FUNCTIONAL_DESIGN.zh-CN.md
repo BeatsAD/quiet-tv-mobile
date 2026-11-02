@@ -499,6 +499,22 @@ Android 新版本对 ADB 数据备份已有明确限制，不能设计成“任�
 
 适配规则应带来源、版本、兼容范围和真实性校验。执行资格与调查参考分别分发；规则更新只能描述手机已实现的动作，不能下发任意脚本或后台修改电视。恢复资料不随规则更新被覆盖。
 
+### 16.1 助手自身更新与支持页面
+
+“工具”页最底部增加独立的“关于、版本更新、帮助反馈”，放在界面外观之后。关于展示助手身份、版本与发布渠道；版本更新只升级手机上的助手，电视 QuietTV 的选包与 ADB 升级继续使用第 5 节流程；帮助反馈提供常见问题、问题描述、可选的型号/系统信息与分享前预览。
+
+手机助手计划直接分发 APK，不上架应用商店。可采用以下 GitHub 托管方案，后续 Android 实现按此验证；本次不创建远程仓库、发布 APK 或部署更新服务：
+
+1. **发布文件**：GitHub Releases 托管签名 APK、更新说明和 SHA-256 文件；可使用只放发布材料的公开仓库，源码仓库的公开范围另行决定。不在 APK 内置访问私有仓库的开发者令牌。
+2. **版本发现**：优先使用独立的静态签名更新清单，列出助手的包名、versionName、递增 versionCode、最低 API、适用 ABI、文件大小、SHA-256、下载地址、说明与清单 revision。清单可由该发布仓库的 GitHub Pages/Raw 提供，助手内置自己的可信公钥并拒绝已接受 revision 的回退；手机与电视的包、密钥和版本序列独立。GitHub Releases API 可作为发布发现来源，但 `releases/latest` 不包含预发布，测试通道须显式区分。
+3. **检查与下载**：前台打开助手时按偏好检查、提供手动检查入口；若后续加入定期检查，遵守手机后台调度限制。显示发现新版、已是最新版、检查失败、下载/取消、校验失败与待安装，不将断网或旧缓存显示为最新。镜像仅传输同一目标文件，遵循第 5.4 节的校验原则；手机助手须独立验证网络可达性，不声称已完成国内加速适配。
+4. **覆盖安装**：下载后核对受信清单、实际 APK 身份、签名、递增构建号、兼容性与空间，通过安卓安装器请求覆盖安装。默认由用户按系统提示允许此来源安装未知应用并确认；拒绝或取消保留现版本与记录，不自动卸载。Android 12 及以上存在满足 API、权限和自更新等条件时可免确认的接口，但仍必须处理系统要求用户操作的结果，不承诺所有手机静默安装。重新打开后读取实际版本，才能记录更新完成。
+5. **帮助反馈**：默认只生成本机文本，用户可选择附型号与系统并先预览，再主动保存/分享。未配置真实反馈服务前不显示已提交，不自动创建 GitHub Issue 或上传日志。私钥、地址、配对码及无关资料默认不进入报告；问题描述由用户检查是否包含私人信息。
+
+当前浏览器原型仅展示上述页面和检查、下载、安装指引的场景状态，未实现 Android 更新器、发布清单验签、APK 校验、系统安装或后台调度。反馈文本保存为真实浏览器下载；场景版本与大小不预占正式发行版本。
+
+依据：[GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)、[Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)、[Android 直接分发及未知来源安装](https://developer.android.com/distribute/marketing-tools/alternative-distribution)、[Android 应用签名](https://developer.android.com/studio/publish/app-signing)、[安装确认条件](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int))。
+
 ## 17. 实现分层与电视端配合
 
 | 层次 | 职责 |

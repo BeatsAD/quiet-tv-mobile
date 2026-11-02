@@ -10,11 +10,11 @@ import {
   RocketIcon, Share1Icon, StarIcon, StopIcon, SunIcon, TrashIcon,
   UploadIcon, VideoIcon,
 } from "@radix-ui/react-icons";
-import { BottomSheet, Carousel, KeyboardInput, MobileScroll, useKeyboard, useKeyboardInsets } from "./mobile";
+import { BottomSheet, Carousel, KeyboardInput, KeyboardTextarea, MobileScroll, useKeyboard, useKeyboardInsets } from "./mobile";
 
 type Theme = "dark" | "light";
 type Tab = "home" | "apps" | "files" | "tools";
-type Page = Tab | "connect" | "authorize" | "device" | "install" | "installing" | "interrupted" | "configure" | "verify" | "result" | "app-detail" | "file-detail" | "recovery" | "restore" | "restored" | "remote" | "remote-bind" | "remote-status" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "logs" | "records" | "help" | "adb" | "adb-guide" | "adb-close";
+type Page = Tab | "connect" | "authorize" | "device" | "install" | "installing" | "interrupted" | "configure" | "verify" | "result" | "app-detail" | "file-detail" | "recovery" | "restore" | "restored" | "remote" | "remote-bind" | "remote-status" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "logs" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
 type AppState = "installed" | "disabled" | "removed";
 type AppItem = { id: string; name: string; pkg: string; source: "用户应用" | "预装应用"; state: AppState; size: string; protected?: boolean; unknown?: boolean; exported?: boolean; icon: typeof BoxIcon; color: string };
 type TvFile = { id: string; name: string; kind: "image" | "apk" | "text"; size: string };
@@ -39,9 +39,13 @@ const initialFiles: TvFile[] = [
 ];
 const checkNames = ["实体 HOME 键", "重启后桌面", "待机与唤醒", "网络恢复后重连"];
 const installSteps = ["核对适配安装包", "传输到客厅索尼电视", "安装并读回版本", "保存安装与恢复记录"];
+// Design-scenario versions only; these are not published Android releases.
+const assistantVersion = "0.1.0";
+const assistantUpdate = { version: "0.1.1", size: "18.6 MB" };
 const pageTitles: Partial<Record<Page, string>> = {
+  about: "关于", updates: "版本更新",
   adb: "ADB 工具", "adb-guide": "电视端调试设置", "adb-close": "关闭网络 ADB",
-  connect: "连接电视", authorize: "等待电视授权", device: "设备详情", install: "安装计划", installing: "安装 QuietTV", interrupted: "结果待核对", configure: "配置 QuietTV", verify: "验证使用效果", result: "验证结果", "app-detail": "应用详情", "file-detail": "文件详情", recovery: "恢复中心", restore: "恢复原桌面", restored: "恢复结果", remote: "Tailscale 组网", "remote-bind": "Tailscale 组网", "remote-status": "Tailscale 状态", ai: "AI 助手", "ai-settings": "AI 设置", "remote-control": "电视遥控器", screenshot: "屏幕截图", logs: "连接诊断", records: "操作记录", help: "使用帮助",
+  connect: "连接电视", authorize: "等待电视授权", device: "设备详情", install: "安装计划", installing: "安装 QuietTV", interrupted: "结果待核对", configure: "配置 QuietTV", verify: "验证使用效果", result: "验证结果", "app-detail": "应用详情", "file-detail": "文件详情", recovery: "恢复中心", restore: "恢复原桌面", restored: "恢复结果", remote: "Tailscale 组网", "remote-bind": "Tailscale 组网", "remote-status": "Tailscale 状态", ai: "AI 助手", "ai-settings": "AI 设置", "remote-control": "电视遥控器", screenshot: "屏幕截图", logs: "连接诊断", records: "操作记录", help: "帮助反馈",
 };
 
 function IconBox({ icon: Icon, color }: { icon: typeof BoxIcon; color?: string }) {
@@ -96,7 +100,7 @@ export default function Prototype() {
   const [selectedFile, setSelectedFile] = useState("wallpaper");
   const [transfers, setTransfers] = useState<string[]>([]);
   const [records, setRecords] = useState<RecordItem[]>([]);
-  const [sheet, setSheet] = useState<"devices" | "send" | "package" | "home-plan" | "home-configure" | "home-verify" | null>(null);
+  const [sheet, setSheet] = useState<"devices" | "send" | "package" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [toast, setToast] = useState("");
   const [remoteReady, setRemoteReady] = useState(false);
@@ -107,14 +111,34 @@ export default function Prototype() {
   const [model, setModel] = useState("");
   const [apiUrl, setApiUrl] = useState("");
   const [remoteKey, setRemoteKey] = useState("尚未发送按键");
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState(true);
+  const [updateState, setUpdateState] = useState<"idle" | "checking" | "available" | "downloading" | "verifying" | "ready" | "pending">("idle");
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const [helpTopic, setHelpTopic] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const [includeDevice, setIncludeDevice] = useState(false);
   const recordId = useRef(1);
   const busy = page === "installing" || homeInstalling;
   const isRoot = ["home", "apps", "files", "tools"].includes(page);
   const currentApp = apps.find(item => item.id === selectedApp)!;
   const currentFile = files.find(item => item.id === selectedFile);
   const networkLabel = connected ? connection === "lan" ? "局域网已连接" : "远程已连接" : "未连接  上次读取";
+  const feedbackReport = `QuietTV 助手反馈\n助手版本：${assistantVersion}\n\n问题描述：\n${feedback.trim()}${includeDevice ? "\n\n电视信息（上次读取）：\nSony KD-65X9000H\nBRAVIA VH1  Android 12 / API 31" : ""}`;
 
   useEffect(() => { localStorage.setItem("quiettv-prototype-theme", theme); }, [theme]);
+  useEffect(() => {
+    if (page === "updates" && autoCheckUpdates && updateState === "idle") setUpdateState("checking");
+  }, [page, autoCheckUpdates, updateState]);
+  useEffect(() => {
+    if (!["checking", "downloading", "verifying"].includes(updateState)) return;
+    const timer = window.setTimeout(() => {
+      if (updateState === "checking") setUpdateState("available");
+      else if (updateState === "verifying") setUpdateState("ready");
+      else if (updateProgress < 100) setUpdateProgress(previous => previous + 25);
+      else setUpdateState("verifying");
+    }, updateState === "downloading" ? 450 : 900);
+    return () => window.clearTimeout(timer);
+  }, [updateState, updateProgress]);
   useEffect(() => {
     if (installed) setApps(previous => previous.some(item => item.id === "quiettv") ? previous : [...previous, { id: "quiettv", name: "QuietTV", pkg: "home.quiet.tv", source: "用户应用", state: "installed", size: "7.8 MB", protected: true, icon: DesktopIcon, color: "blue" }]);
   }, [installed]);
@@ -187,6 +211,18 @@ export default function Prototype() {
     setConnected(false); go("authorize");
   }
   function openApp(id: string) { setSelectedApp(id); go("app-detail"); }
+  function previewFeedback() {
+    keyboard.hide();
+    if (feedback.trim().length < 5) { setError("请至少填写 5 个字，描述问题和发生步骤。"); return; }
+    setError(""); setSheet("feedback");
+  }
+  function saveFeedback() {
+    const url = URL.createObjectURL(new Blob([feedbackReport], { type: "text/plain;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url; link.download = "QuietTV助手_问题反馈.txt"; link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setSheet(null); setToast("已生成反馈文件，请保存在手机后自行分享");
+  }
   function finishCheck(state: string) {
     setChecks(previous => previous.map((value, index) => index === checking ? state : value)); closeHomeCheck();
   }
@@ -315,7 +351,7 @@ export default function Prototype() {
         <Row icon={StarIcon} title="询问这个应用" detail="AI 解释用途、影响与恢复条件" onClick={() => { setAiQuestion(`${currentApp.name}可以停用吗？`); setAiPlan(true); go("ai"); }} /></div>;
       case "files": return <div className="qt-page-body"><div className="qt-title-line"><div><h1>文件</h1><p>电视共享存储</p></div><button className="qt-round-action" aria-label="发送文件" onClick={() => requireConnection(() => setSheet("send"))}><UploadIcon /></button></div><div className="qt-path"><HomeIcon /><span>共享存储 / Download</span></div><div className="qt-file-list">{files.map(item => <Row key={item.id} icon={item.kind === "image" ? ImageIcon : item.kind === "apk" ? BoxIcon : FileTextIcon} title={item.name} detail={item.size} onClick={() => { setSelectedFile(item.id); go("file-detail"); }} />)}</div><Primary onClick={() => requireConnection(() => setSheet("send"))}><UploadIcon />发到电视</Primary><h2 className="qt-section-title">传输记录</h2>{transfers.length ? transfers.map((value, index) => <Row key={index} icon={CheckCircledIcon} title={value} detail="已完成传输，可在目标设备查看" />) : <p className="qt-caption">还没有传输任务</p>}<Notice>文件传输完成与 APK 安装完成分别显示。</Notice></div>;
       case "file-detail": return currentFile ? <div className="qt-page-body">{currentFile.kind === "image" ? <img className="qt-file-preview" src="/assets/quiettv/tv-coast.png" alt="海岸壁纸预览" /> : <div className="qt-big-icon"><FileIcon /></div>}<div className="qt-heading"><h1 className="qt-file-name">{currentFile.name}</h1><p>{currentFile.size}</p></div><Row title="位置" detail={`/sdcard/Download/${currentFile.name}`} /><Primary onClick={() => requireConnection(() => { setTransfers(previous => [`${currentFile.name}  已保存到手机`, ...previous]); setToast("已保存到手机"); })}><DownloadIcon />保存到手机</Primary>{currentFile.kind === "apk" && <Primary secondary onClick={() => requireConnection(() => setSheet("package"))}>查看安装计划</Primary>}<Primary secondary danger onClick={() => requireConnection(() => ask({ title: "删除这一个文件？", detail: `/sdcard/Download/${currentFile.name}。只删除此文件，不处理目录或其他文件。`, label: "删除文件", danger: true, action: () => { setFiles(previous => previous.filter(item => item.id !== currentFile.id)); addRecord("单文件删除", currentFile.name, "info"); root("files"); setToast("文件已移除"); } }))}><TrashIcon />删除此文件</Primary></div> : <div className="qt-page-body"><Notice>此文件已移除。</Notice><Primary onClick={() => root("files")}>返回文件列表</Primary></div>;
-      case "tools": return <div className="qt-page-body"><div className="qt-heading"><h1>工具</h1><p>日常控制与维护，按需使用。</p></div><h2 className="qt-section-title first">电视控制</h2><div className="qt-group"><Row icon={LockClosedIcon} title="ADB 工具" detail="开启指引、连接检查与有条件关闭" onClick={() => go("adb")} /><Row icon={DesktopIcon} title="遥控器" detail="方向、HOME、返回与文字输入" onClick={() => requireConnection(() => go("remote-control"))} /><Row icon={ImageIcon} title="屏幕截图" detail="查看并保存当前画面" onClick={() => requireConnection(() => go("screenshot"))} /><Row icon={GearIcon} title="设备与系统设置" detail="身份、空间与系统入口" onClick={() => go("device")} /></div><h2 className="qt-section-title">维护与恢复</h2><div className="qt-group"><Row icon={ResetIcon} title="恢复中心" detail="原桌面、应用状态和恢复条件" onClick={() => go("recovery")} /><Row icon={Link2Icon} title="Tailscale 组网" detail="连接手机与电视，支持异地访问" value={remoteReady ? "已设置" : "未设置"} onClick={() => go(remoteReady ? "remote-status" : "remote")} /><Row icon={ActivityLogIcon} title="连接诊断" detail="区分网络、授权与设备能力" onClick={() => go("logs")} /><Row icon={FileTextIcon} title="操作记录" value={`${records.length} 条`} onClick={() => go("records")} /></div><h2 className="qt-section-title">偏好与 AI</h2><Row icon={StarIcon} title="AI 设置与任务" detail={aiConfigured ? "已填写模型设置" : "可选，基础功能无需模型账号"} onClick={() => go("ai-settings")} /><div className="qt-theme-row"><span><SunIcon />界面外观</span><div className="qt-segment">{(["dark", "light"] as Theme[]).map(value => <button key={value} aria-pressed={theme === value} onClick={() => setTheme(value)}>{value === "dark" ? "深色" : "浅色"}</button>)}</div></div></div>;
+      case "tools": return <div className="qt-page-body"><div className="qt-heading"><h1>工具</h1><p>日常控制与维护，按需使用。</p></div><h2 className="qt-section-title first">电视控制</h2><div className="qt-group"><Row icon={LockClosedIcon} title="ADB 工具" detail="开启指引、连接检查与有条件关闭" onClick={() => go("adb")} /><Row icon={DesktopIcon} title="遥控器" detail="方向、HOME、返回与文字输入" onClick={() => requireConnection(() => go("remote-control"))} /><Row icon={ImageIcon} title="屏幕截图" detail="查看并保存当前画面" onClick={() => requireConnection(() => go("screenshot"))} /><Row icon={GearIcon} title="设备与系统设置" detail="身份、空间与系统入口" onClick={() => go("device")} /></div><h2 className="qt-section-title">维护与恢复</h2><div className="qt-group"><Row icon={ResetIcon} title="恢复中心" detail="原桌面、应用状态和恢复条件" onClick={() => go("recovery")} /><Row icon={Link2Icon} title="Tailscale 组网" detail="连接手机与电视，支持异地访问" value={remoteReady ? "已设置" : "未设置"} onClick={() => go(remoteReady ? "remote-status" : "remote")} /><Row icon={ActivityLogIcon} title="连接诊断" detail="区分网络、授权与设备能力" onClick={() => go("logs")} /><Row icon={FileTextIcon} title="操作记录" value={`${records.length} 条`} onClick={() => go("records")} /></div><h2 className="qt-section-title">偏好与 AI</h2><Row icon={StarIcon} title="AI 设置与任务" detail={aiConfigured ? "已填写模型设置" : "可选，基础功能无需模型账号"} onClick={() => go("ai-settings")} /><div className="qt-theme-row"><span><SunIcon />界面外观</span><div className="qt-segment">{(["dark", "light"] as Theme[]).map(value => <button key={value} aria-pressed={theme === value} onClick={() => setTheme(value)}>{value === "dark" ? "深色" : "浅色"}</button>)}</div></div><h2 className="qt-section-title">支持与信息</h2><div className="qt-group qt-support-links" aria-label="支持与信息"><Row icon={InfoCircledIcon} title="关于" onClick={() => go("about")} /><Row icon={ReloadIcon} title="版本更新" value={assistantVersion} onClick={() => go("updates")} /><Row icon={FileTextIcon} title="帮助反馈" onClick={() => go("help")} /></div></div>;
       case "recovery": return <div className="qt-page-body"><div className="qt-heading"><h1>每次改变，都有来路</h1><p>只恢复有记录、且与当前设备匹配的状态。</p></div><Row icon={HomeIcon} title="恢复原桌面" detail={configured ? "已保存：索尼当贝桌面与守护状态" : "尚无已应用的桌面配置"} onClick={() => go("restore")} /><h2 className="qt-section-title">应用恢复</h2>{apps.filter(item => item.state !== "installed").map(item => <Row key={item.id} icon={item.icon} title={item.name} detail={item.state === "disabled" ? "可恢复原启用状态" : item.source === "预装应用" ? "系统保留包可恢复安装" : "需重新安装，数据不可恢复"} value="查看" onClick={() => openApp(item.id)} />)}{apps.every(item => item.state === "installed") && <div className="qt-empty compact"><ArchiveIcon /><h2>暂时没有待恢复应用</h2><p>停用或移除后的记录会出现在这里。</p></div>}<Row icon={FileTextIcon} title="查看完整操作记录" value={`${records.length} 条`} onClick={() => go("records")} /><Notice>APK 副本、配置记录与应用私有数据备份各不相同。</Notice></div>;
       case "restore": return <div className="qt-page-body"><div className="qt-heading"><h1>回到熟悉的桌面</h1><p>客厅索尼电视  当前用户 0</p></div><div className="qt-info-table"><Row title="恢复目标" value="索尼当贝桌面" /><Row title="原状态记录" value={configured ? "本次配置基线" : "尚无可恢复记录"} /><Row title="QuietTV 安装" value="保留" /></div><div className="qt-check-list">{["核对原桌面组件仍然可用", "暂停 QuietTV 兼容接管", "恢复桌面选择并读回", "请用户确认实体 HOME 结果"].map(value => <div key={value}><CheckCircledIcon /><span>{value}</span></div>)}</div><Notice warning>不会卸载 QuietTV、清空应用数据或恢复出厂。无记录时不猜测原值。</Notice><Primary disabled={!configured} onClick={() => requireConnection(() => ask({ title: "恢复为索尼当贝桌面？", detail: "仅恢复客厅索尼电视当前用户的桌面配置，并暂停本助手设置的兼容接管。其他应用保持当前状态。", label: "确认恢复", action: () => { setDesktop(false); setGuard(false); setConfigured(false); setChecks(checkNames.map(() => "待验证")); setRecords(previous => previous.map(item => item.kind === "desktop" ? { ...item, restored: true } : item)); addRecord("恢复原桌面", "索尼当贝桌面已恢复  实体 HOME 仍待确认", "info"); go("restored"); } }))}>恢复原桌面</Primary></div>;
       case "restored": return <div className="qt-page-body"><div className="qt-big-icon green"><CheckCircledIcon /></div><div className="qt-heading"><h1>原桌面已恢复</h1><p>QuietTV 仍保留在电视中，兼容接管已暂停。</p></div><Row title="默认桌面" value="索尼当贝桌面" /><Row title="兼容接管" value="已暂停" /><Row title="实体 HOME" value="待确认" /><Notice>真实使用时，还需按实体 HOME 并观察电视画面。</Notice><Primary onClick={() => { addRecord("确认原桌面 HOME", "用户已在电视上确认实体 HOME 正常", "info"); setToast("原桌面 HOME 结果已记录"); root("home"); }}>记录 HOME 正常</Primary><Primary secondary onClick={() => go("records")}>查看恢复记录</Primary></div>;
@@ -342,7 +378,43 @@ export default function Prototype() {
       case "screenshot": return <div className="qt-page-body"><div className="qt-heading"><h1>电视画面预览</h1><p>索尼电视  1920 × 1080</p></div><img className="qt-file-preview" src="/assets/quiettv/sony-home.png" alt="索尼电视桌面截图" /><Primary onClick={() => setToast("电视画面已刷新")}><ReloadIcon />刷新画面</Primary><Primary secondary onClick={() => { setTransfers(previous => ["电视截图.png  保存到手机", ...previous]); setToast("电视截图已保存到手机"); }}><DownloadIcon />保存到手机</Primary></div>;
       case "logs": return <div className="qt-page-body"><div className="qt-heading"><h1>先找出卡在哪一步</h1><p>网络、设备与授权分层查看。</p></div>{[{ title: "连接地址", detail: `${ip}:${port}`, value: connected ? "可达" : "未连接" }, { title: "设备身份", detail: "BRAVIA VH1  Android 12  用户 0", value: connected ? "已核对" : "上次读取" }, { title: "ADB 授权", detail: "由电视端明确允许", value: connected ? "可用" : "待确认" }].map(value => <Row key={value.title} icon={connected ? CheckCircledIcon : ExclamationTriangleIcon} {...value} />)}<Notice>网络超时不代表固件封锁，节点在线也不代表电视可管理。</Notice><Primary onClick={() => { setConnected(false); setToast("已切换为断开连接"); }}>断开连接</Primary><Primary secondary onClick={() => go("connect")}>重新连接并核对</Primary><Row icon={StarIcon} title="让 AI 分析" onClick={() => { setAiQuestion("分析连接失败"); setAiPlan(true); go("ai"); }} /></div>;
       case "records": return <div className="qt-page-body"><div className="qt-heading"><h1>每一步，都能回看</h1><p>客厅索尼电视  当前会话  {records.length} 条记录</p></div>{records.map(item => <Row key={item.id} icon={item.restored ? ResetIcon : CheckCircledIcon} title={item.name} detail={item.detail} value={item.restored ? "已恢复" : "已完成"} />)}{!records.length && <div className="qt-empty"><FileTextIcon /><h2>还没有操作记录</h2><p>安装、应用处理和恢复后会显示在这里。</p></div>}<Notice>记录不包含密钥或配对码。</Notice><Primary secondary onClick={() => setToast("当前列表即报告内容，可查看每项操作结果")}>预览诊断报告</Primary></div>;
-      case "help": return <div className="qt-page-body"><div className="qt-heading"><h1>一部手机，就可以开始</h1><p>连接电视后，完成安装、配置与日常维护。</p></div><Row title="1  电视开启 ADB" detail="在电视开发者选项或品牌调试入口中开启。具体路径以型号与固件为准。" /><Row title="2  输入地址与端口" detail="手机与电视处于可互通网络。配对码、配对端口与连接端口分别填写。" /><Row title="3  在电视上允许授权" detail="允许后核对型号、固件和当前用户，再执行安装或应用管理。" /><Row title="4  异地管理先在家准备" detail="手机与电视通过 Tailscale 加入同一网络，再单独完成电视 ADB 授权。" /><Notice>首次连接需要在电视上开启调试并允许手机授权。</Notice><Primary onClick={() => go("connect")}>前往连接电视</Primary></div>;
+      case "about": return <div className="qt-page-body">
+        <div className="qt-device-summary qt-assistant-summary"><IconBox icon={DesktopIcon} /><h1>QuietTV 助手</h1><p>连接、安装与维护，一部手机完成。</p></div>
+        <div className="qt-info-table"><Row title="当前版本" value={assistantVersion} /><Row title="发布渠道" value="GitHub Releases" /><Row title="运行平台" value="Android 手机" /></div>
+        <div className="qt-group"><Row icon={ReloadIcon} title="检查助手更新" onClick={() => go("updates")} /><Row icon={FileTextIcon} title="使用帮助与反馈" onClick={() => go("help")} /></div>
+        <Notice>设备资料与恢复记录由你管理。反馈内容可先预览，选择后再分享。</Notice>
+      </div>;
+      case "updates": return <div className="qt-page-body">
+        <div className="qt-heading"><h1>版本更新</h1><p>更新这部手机上的 QuietTV 助手。</p></div>
+        <div className="qt-group"><Row title="当前版本" value={assistantVersion} /><Row icon={BellIcon} title="自动检查更新" detail="发现新版后提醒，由你确认安装"><button className="qt-switch" role="switch" aria-label="自动检查更新" aria-checked={autoCheckUpdates} onClick={() => setAutoCheckUpdates(!autoCheckUpdates)}><span /></button></Row></div>
+        <section className="qt-update-status" aria-live="polite" role="status">
+          <IconBox icon={updateState === "ready" ? CheckCircledIcon : updateState === "pending" ? InfoCircledIcon : ReloadIcon} />
+          <h2>{({ idle: "随时获取最新版本", checking: "正在检查更新", available: "发现新版本", downloading: "正在下载安装包", verifying: "正在校验安装包", ready: "安装包已准备好", pending: "安装结果待核对" })[updateState]}</h2>
+          <p>{updateState === "idle" ? "从官方发布渠道检查助手版本。" : updateState === "checking" ? "正在获取版本信息，请稍候。" : updateState === "downloading" ? `已下载 ${updateProgress}%  保持网络连接` : updateState === "verifying" ? "核对文件完整性与应用签名。" : updateState === "ready" ? "校验已完成，接下来由安卓系统确认安装。" : updateState === "pending" ? "在系统中完成安装后，重新打开助手核对版本。取消安装将保留当前版本。" : `QuietTV 助手 ${assistantUpdate.version}  ${assistantUpdate.size}`}</p>
+        </section>
+        {updateState === "downloading" && <div className="qt-progress" role="progressbar" aria-label="助手更新下载进度" aria-valuenow={updateProgress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${updateProgress}%` }} /></div>}
+        {!["idle", "checking"].includes(updateState) && <><h2 className="qt-section-title">本次更新</h2><div className="qt-group"><Row title="助手版本" value={assistantUpdate.version} /><Row title="安装包大小" value={assistantUpdate.size} /><Row title="更新内容" detail="优化电视连接引导，完善安装进度与帮助反馈。" /></div></>}
+        {["idle", "checking"].includes(updateState) && <Primary disabled={updateState === "checking"} onClick={() => setUpdateState("checking")}>{updateState === "checking" ? "正在检查" : "检查更新"}</Primary>}
+        {updateState === "available" && <><Primary onClick={() => { setUpdateProgress(0); setUpdateState("downloading"); }}><DownloadIcon />下载新版本</Primary><button className="qt-text-button" onClick={() => setUpdateState("checking")}>重新检查</button></>}
+        {["downloading", "verifying"].includes(updateState) && <Primary secondary onClick={() => { setUpdateState("available"); setUpdateProgress(0); }}>取消下载</Primary>}
+        {["ready", "pending"].includes(updateState) && <Primary onClick={() => { keyboard.hide(); setSheet("assistant-install"); }}>{updateState === "pending" ? "查看安装指引" : "安装新版"}</Primary>}
+        <Notice>助手通过 GitHub 发布。自动检查与下载安装包无需应用商店，安装需按手机系统提示确认。电视上的 QuietTV 在电视页单独更新。</Notice>
+      </div>;
+      case "help": return <div className="qt-page-body">
+        <div className="qt-heading"><h1>帮助反馈</h1><p>先看看常见问题，也可以整理问题反馈。</p></div>
+        <h2 className="qt-section-title first">常见问题</h2><div className="qt-group qt-help-topics">{[
+          ["连接与授权", "手机与电视接入可互通网络，在电视上开启 ADB。连接后允许手机调试；无线配对的配对端口和连接端口需分别填写。"],
+          ["如何安装与更新", "电视上的 QuietTV 从电视页安装或升级；本手机助手从版本更新页获取新版。安卓可能要求先允许本助手安装未知应用，再确认安装。"],
+          ["恢复能找回哪些内容", "恢复中心只处理有记录且现场匹配的配置或应用状态。APK 副本不含账号与私有数据，重新安装不能找回已删除的数据。"],
+        ].map(([title, answer], index) => <div key={title}><button className="qt-row" aria-expanded={helpTopic === title} aria-controls={`qt-help-answer-${index}`} onClick={() => setHelpTopic(helpTopic === title ? null : title)}><span className="qt-row-copy"><strong>{title}</strong></span><ChevronRightIcon className="qt-chevron" /></button>{helpTopic === title && <p className="qt-help-answer" id={`qt-help-answer-${index}`}>{answer}</p>}</div>)}</div>
+        <button className="qt-text-button" onClick={() => openAdbGuide("enable")}>查看电视 ADB 开启指引</button>
+        <h2 className="qt-section-title">问题反馈</h2>
+        <label className="qt-field">问题描述<KeyboardTextarea aria-label="问题描述" value={feedback} maxLength={1200} placeholder="你做了什么、遇到什么问题、希望有什么结果？" onChange={event => { setFeedback(event.target.value); setError(""); }} onBlur={() => keyboard.hide()} /></label>
+        <div className="qt-group"><Row title="附上电视型号与系统" detail="仅附上次读取的信息，不含地址与授权凭据"><button className="qt-switch" role="switch" aria-label="附上电视型号与系统" aria-checked={includeDevice} onClick={() => setIncludeDevice(!includeDevice)}><span /></button></Row></div>
+        {error && <p className="qt-error" role="alert">{error}</p>}
+        <Primary onClick={previewFeedback}>预览反馈内容</Primary>
+        <Notice>先预览并保存反馈文本，再自行分享。请勿填写密码、配对码或其他私人信息。</Notice>
+      </div>;
     }
   }
 
@@ -358,6 +430,18 @@ export default function Prototype() {
     {!keyboard.visible && <nav className="qt-nav" aria-label="主导航" style={{ bottom: bottomInset }}>{([{ key: "home", label: "电视", icon: DesktopIcon }, { key: "apps", label: "应用", icon: GridIcon }, { key: "files", label: "文件", icon: ArchiveIcon }, { key: "tools", label: "工具", icon: MixerHorizontalIcon }] as const).map(({ key, label, icon: Icon }) => <button disabled={busy} key={key} aria-current={tab === key ? "page" : undefined} onClick={() => root(key)}><Icon /><span>{label}</span></button>)}</nav>}
     {floating && page !== "ai" && !keyboard.visible && <button disabled={busy} className="qt-ai-float" aria-label="展开 AI 小浮窗" style={{ bottom: bottomInset + 88 }} onClick={() => go("ai")}><StarIcon /><span>AI</span></button>}
     {toast && <div className="qt-toast" role="status" style={{ bottom: bottomInset + (keyboard.visible ? 16 : 90) }}>{toast}</div>}
+
+    <BottomSheet open={sheet === "assistant-install"} onOpenChange={open => { if (!open) setSheet(null); }} title="安装 QuietTV 助手" description="更新此手机上的助手，电视安装与配置不在此操作。" snap={0.6}>
+      <Row icon={BoxIcon} title="QuietTV 助手" value={assistantUpdate.version} />
+      <div className="qt-step-list"><div><span className="qt-step-number">1</span><div><strong>允许本助手安装应用</strong><small>安卓提示时，前往设置允许此来源安装未知应用，然后返回。</small></div></div><div><span className="qt-step-number">2</span><div><strong>在系统安装页确认</strong><small>安装后重新打开助手核对版本；取消不会升级当前版本。</small></div></div></div>
+      <Primary onClick={() => { setSheet(null); setUpdateState("pending"); }}>继续安装</Primary>
+      <Primary secondary onClick={() => setSheet(null)}>稍后安装</Primary>
+    </BottomSheet>
+    <BottomSheet open={sheet === "feedback"} onOpenChange={open => { if (!open) setSheet(null); }} title="反馈内容预览" description="内容仅保存到本机，不会自动发送。" snap={0.7}>
+      <pre className="qt-feedback-preview">{feedbackReport}</pre>
+      <Primary onClick={saveFeedback}><DownloadIcon />保存反馈文本</Primary>
+      <Primary secondary onClick={() => setSheet(null)}>返回编辑</Primary>
+    </BottomSheet>
 
     <BottomSheet open={sheet === "home-plan"} onOpenChange={open => {if (!open) setSheet(null);}} title="确认安装计划" description="本轮安装与配置将在首页完成，电视画面显示进度。" snap={0.66}>
       <Row icon={DesktopIcon} title="客厅索尼电视" detail="Android 12  当前用户 0" value="已核对" />
