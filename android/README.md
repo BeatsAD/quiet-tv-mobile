@@ -6,7 +6,7 @@
 
 - JDK 17及以上，本轮使用JDK21。
 - Gradle9.3.1、AGP9.1.1、内置Kotlin2.2.10；Wrapper固定发行SHA-256。
-- SDK Platform37.0、Build Tools36.0.0，最低运行Android8/API26。
+- SDK Platform37.0、Build Tools36.0.0，最低运行Android8/API26，仅支持ARM64（`arm64-v8a`）。
 - Compose BOM2025.08.01、Room2.7.2、DataStore1.1.7；具体版本见[版本目录](gradle/libs.versions.toml)。
 
 `local.properties`填写本机`sdk.dir`，或通过`ANDROID_HOME`指定SDK；该配置不提交。设置`JAVA_HOME`后，在手机仓库根目录生成独立调试签名：
@@ -21,7 +21,11 @@ cd android
 
 ## 运行与检查
 
-当前组合包0.1.0构建30已在Motorola保留数据覆盖安装29→30，包含首页浮窗、搜索雷达、统一间距、关于页修复和缺省插画。4项手机专项及安装字节/数据核对通过，见[构建30手机记录](../docs/RADAR_FLOAT_PHONE_QA.zh-CN.md)。此前main整合任务只合并源码，见[整合记录](../docs/MAIN_EMPTY_STATE_MERGE.zh-CN.md)。
+当前构建配置只保留`arm64-v8a`：应用`ndk.abiFilters`同时过滤远程、加密、ADB配对等所有JNI库，远程构建脚本只编译ARM64。已有忽略目录中其他ABI的历史文件不进入新APK，无需清理缓存；新包名称注明`arm64-v8a`。
+
+当前手机包0.1.0构建31已在Motorola保留数据覆盖更新30→31，APK仅含ARM64，52.2MB（较原通用包减少58%）。重新构建ARM64远程核心，4项手机检查及数据保留通过，见[构建31记录](../docs/ARM64_ONLY_PHONE_QA.zh-CN.md)。
+
+历史组合包0.1.0构建30已在Motorola保留数据覆盖安装29→30，包含首页浮窗、搜索雷达、统一间距、关于页修复和缺省插画。4项手机专项及安装字节/数据核对通过，见[构建30手机记录](../docs/RADAR_FLOAT_PHONE_QA.zh-CN.md)。此前main整合任务只合并源码，见[整合记录](../docs/MAIN_EMPTY_STATE_MERGE.zh-CN.md)。
 
 历史插画手机包为0.1.0构建29，9张缺省插画缩为600×420透明WebP共236KB，在后台解码，仅插画以50%不透明度显示。保留数据手机更新、4项专项和实际页面检查见[插画记录](../docs/EMPTY_STATE_ILLUSTRATIONS.zh-CN.md)。
 
@@ -31,7 +35,7 @@ debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，
 
 构建23已包含本轮 ADB 指引和样式修改，已在 Motorola XT2201-2 保留数据覆盖安装22→23，完成深浅色与指引相关实机检查；来源、归档、摘要和验收范围见[ADB页面手机验收](../docs/ADB_PAGE_PHONE_QA.zh-CN.md)。
 
-历史构建25，已包含统一连接状态/独立连接方式，以及合入的构建24工具图标和文件模块，保留数据覆盖安装24→25，手机专项3项及安装字节/数据核对通过。来源、归档与实际范围见[连接状态手机记录](../docs/CONNECTION_STATUS_PHONE_QA.zh-CN.md)。后续不同字节的新包构建号需高于29。
+历史构建25，已包含统一连接状态/独立连接方式，以及合入的构建24工具图标和文件模块，保留数据覆盖安装24→25，手机专项3项及安装字节/数据核对通过。来源、归档与实际范围见[连接状态手机记录](../docs/CONNECTION_STATUS_PHONE_QA.zh-CN.md)。后续不同字节的新包构建号需高于31。
 
 历史构建24复用工具图标任务的已验证归档原字节，重新保留数据覆盖安装并核对文件入口、历史及返回，没有从当时工作区构建23配置重新生成同号不同内容的包，详见[文件模块手机记录](../docs/FILE_MODULE_PHONE_QA.zh-CN.md)。
 
@@ -87,4 +91,4 @@ Sync实现对照[AOSP文件协议](https://android.googlesource.com/platform/pac
 
 可选模型SSE、请求内容预览、按服务地址密钥隔离及同一任务入口见[模型客户端](../docs/AI_CLIENT.zh-CN.md)。
 
-内置远程构建另需Go1.27.3及NDK30.0.16248370；将Go加入PATH，SDK可通过`ANDROID_SDK_ROOT`指定。Gradle自动调用本仓库`scripts/build-remote-core.sh`生成四ABI库，不运行父工程。固定模块版本和校验见`remote-core/go.mod/go.sum`。
+内置远程构建另需Go1.27.3及NDK30.0.16248370；将Go加入PATH，SDK可通过`ANDROID_SDK_ROOT`指定。Gradle自动调用本仓库`scripts/build-remote-core.sh`仅生成ARM64库，不运行父工程。固定模块版本和校验见`remote-core/go.mod/go.sum`。

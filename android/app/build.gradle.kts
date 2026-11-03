@@ -11,8 +11,9 @@ android {
         applicationId = "home.quiet.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 30
+        versionCode = 31
         versionName = "0.1.0"
+        ndk { abiFilters += "arm64-v8a" }
         resValue("string", "app_name", "QuietTV 助手")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         javaCompileOptions.annotationProcessorOptions.arguments["room.schemaLocation"] = "$projectDir/schemas"
@@ -50,7 +51,7 @@ val buildRemoteCore by tasks.registering(Exec::class) {
     workingDir = rootProject.projectDir.parentFile
     commandLine("sh", "scripts/build-remote-core.sh")
     inputs.files(rootProject.fileTree("remote-core") { exclude("**/build/**") }, rootProject.file("../scripts/build-remote-core.sh"))
-    outputs.dir(layout.buildDirectory.dir("remoteJni"))
+    outputs.dir(layout.buildDirectory.dir("remoteJni/arm64-v8a"))
 }
 tasks.named("preBuild").configure { dependsOn(buildRemoteCore) }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }

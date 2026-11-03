@@ -4,7 +4,7 @@
 
 ## 已接入
 
-固定Tailscale `v1.104.4`、Go `1.27.3`、NDK `30.0.16248370`，本仓库`android/remote-core/`独立编译JNI C-shared库。四ABI均以API26编译，链接16KiB页对齐。Gradle自己的preBuild生成忽略目录`app/build/remoteJni`，不引用电视工程或预装独立Tailscale客户端。
+固定Tailscale `v1.104.4`、Go `1.27.3`、NDK `30.0.16248370`，本仓库`android/remote-core/`独立编译JNI C-shared库。当前仅编译`arm64-v8a`，目标API26、链接16KiB页对齐；其他架构已从构建目标及交付包移除。Gradle自己的preBuild生成忽略目录`app/build/remoteJni`，不引用电视工程或预装独立Tailscale客户端。
 
 默认关闭，打开页面不创建/登录节点。用户主动开启后以connectedDevice前台服务运行，提供暂停通知；不申请VpnService，不修改系统路由，不设置开机启动，不在进程终止后自动开启。前台服务按[Android官方类型及权限要求](https://developer.android.com/develop/background-work/services/fgs/service-types)声明；厂商后台保活仍需实测。
 
@@ -30,7 +30,7 @@ JNI与Kotlin之间的单连接回环中继只监听127.0.0.1随机端口，必�
 
 ## 验证边界
 
-本机Go验证：封装读回、密文无明文、篡改/AAD替换拒绝、墓碑、仅接受尾网地址。四ABI编译与JNI加载另验。手机只进行OFF状态准备/读取/关闭，不调用start/login，不真实入网。受控HTTPS对端验证Socket传输、证书及HTTP升级后独立ADB挑战，不代表Tailscale网络、电视节点或电视桥接验收。
+本机Go验证：封装读回、密文无明文、篡改/AAD替换拒绝、墓碑、仅接受尾网地址。当前ARM64编译与JNI加载已在构建31完成手机OFF状态检查，见[ARM64更新记录](ARM64_ONLY_PHONE_QA.zh-CN.md)；后续历史四ABI记录仅对应当时旧包。手机只进行OFF状态准备/读取/关闭，不调用start/login，不真实入网。受控HTTPS对端验证Socket传输、证书及HTTP升级后独立ADB挑战，不代表Tailscale网络、电视节点或电视桥接验收。
 
 真实入网、账号审批、双端绑定/撤销、直连/中继、移动网络、能耗/吞吐、VPN冲突、后台/最低API及旧电视均待相应条件。没有连接或安装电视、没有部署控制服务、没有发布APK。完整M6退出条件尚未满足。
 
