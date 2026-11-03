@@ -68,6 +68,11 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     var selectedRecord by rememberSaveable { mutableStateOf<Long?>(null) }
     fun go(next: String) {
         focus.clearFocus(); model.stopSearch()
+        if (route == "home" && next in setOf("connect", "authorize", "adb-guide")) {
+            if (next != "authorize") pairCode = ""
+            sheet = when (next) { "connect" -> "home-connect"; "authorize" -> "home-authorize"; else -> "home-guide" }
+            return
+        }
         if (next !in setOf("connect", "authorize")) pairCode = ""
         if (next in rootRoutes) { history.clear(); selected = next } else if (next != route) history.add(route)
         route = next
@@ -82,6 +87,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         }
     }
     fun homeAction() {
+        if (state.busy) { sheet = if (state.device == null && state.connectionStatus.inProgress) "home-authorize" else "home-progress"; return }
         if (state.device == null) { go("connect"); return }
         go("home")
         if (!state.installRead) { model.readInstallation(); sheet = "home-plan" }
@@ -116,9 +122,23 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         reportPicker.launch("QuietTV助手_操作记录.txt")
     }
     BackHandler(history.isNotEmpty()) { back() }
-    LaunchedEffect(route, auto) { if (route == "connect" && auto) networkAction("search") }
-    LaunchedEffect(state.busy) { if (state.busy && route == "connect") go("authorize") }
-    LaunchedEffect(state.device?.key) { if (state.device != null && route in setOf("connect", "authorize")) { go("home"); model.readInstallation() } }
+    val connecting = route == "connect" || sheet == "home-connect"
+    LaunchedEffect(connecting, auto) { if (connecting && auto) networkAction("search") }
+    LaunchedEffect(state.busy) { if (state.busy && route == "connect") go("authorize") else if (state.busy && sheet == "home-connect") sheet = "home-authorize" }
+    LaunchedEffect(state.device?.key) {
+        if (state.device != null && (route in setOf("connect", "authorize") || sheet in setOf("home-connect", "home-authorize"))) {
+            val fromHome = route == "home"
+            if (route != "home") go("home")
+            if (fromHome) sheet = "home-plan"
+            model.readInstallation()
+        }
+    }
+    LaunchedEffect(state.busy, state.setup) {
+        if (!state.busy && state.error == null && state.setup != null) {
+            if (sheet == "home-progress") sheet = "home-configure"
+            else if (sheet == "home-configuring") sheet = "home-verify"
+        }
+    }
     LaunchedEffect(state.installRead) { if (state.installRead && route == "home" && sheet == "home-plan" && state.setup != null && state.artifact == null) sheet = if (state.setup?.configured == true) "home-verify" else "home-configure" }
     LaunchedEffect(state.preferences.dark) {
         val style = if (state.preferences.dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -126,6 +146,48 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     }
     AssistantTheme(state.preferences.dark, route == "home") {
         val c = LocalPrototypeColors.current
+        fun closeConnection() {
+            focus.clearFocus(); model.stopSearch(); pairCode = ""
+            if (state.busy && state.device == null) model.disconnect()
+            sheet = null
+        }
+        val connectionContent: @Composable () -> Unit = {
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(vertical = 16.dp))
+            QtSegments(listOf("自动搜索", "IP 连接"), if (auto) "自动搜索" else "IP 连接") { auto = it == "自动搜索"; pairing = false; pairCode = ""; if (!auto) model.stopSearch() }
+            if (auto) {
+                if (state.searching) Text("正在搜索附近的电视…", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
+                else if (state.discoveries.isEmpty()) Text(state.searchMessage.ifBlank { "未发现设备，可使用 IP 连接。" }, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
+                if (state.discoveries.isNotEmpty()) QtGroup { state.discoveries.forEachIndexed { i, d ->
+                    QtRow(d.name, "${d.host}:${d.port}", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
+                        host = d.host; auto = false
+                        if (d.kind == home.quiet.mobile.adb.AdbServiceKind.Pairing) { pairPort = d.port.toString(); pairing = true; pairCode = "" }
+                        else { port = d.port.toString(); pairing = false; model.connect(host, port) }
+                    })
+                } }
+                QtTextButton("重新搜索", enabled = !state.searching) { networkAction("search") }
+            } else {
+                QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP")
+                QtField("连接端口", port, { port = it.filter(Char::isDigit).take(5) }, numeric = true)
+                QtTextButton(if (pairing) "收起无线调试配对" else "电视要求输入配对码？") { pairing = !pairing; if (!pairing) pairCode = "" }
+                if (pairing) {
+                    QtField("配对端口", pairPort, { pairPort = it.filter(Char::isDigit).take(5) }, numeric = true)
+                    QtField("六位配对码", pairCode, { pairCode = it.filter(Char::isDigit).take(6) }, "输入电视上显示的配对码", numeric = true)
+                    Text("配对端口与连接端口分别填写，以电视显示为准。", fontSize = 12.sp, color = c.muted)
+                }
+                QtButton(if (pairing) "配对并连接" else "连接电视", enabled = state.ready && !state.busy) { networkAction("connect") }
+                if (state.cached != null) QtTextButton("使用上次连接地址") { state.cached?.let { host = it.host; port = it.port.toString() } }
+            }
+            state.error?.let { QtNotice(it, true) }
+            QtTextButton("如何开启电视 ADB") { go("adb-guide") }
+        }
+        val authorizationContent: @Composable () -> Unit = {
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(vertical = 16.dp))
+            Text(state.connectionStatus.hint, color = c.muted, fontSize = 14.sp)
+            QtRow("目标地址", value = "$host:$port", last = true)
+            state.error?.let { QtNotice(it, true) }
+            if (!state.busy) QtButton(if (pairing) "返回核对配对信息" else "重新连接") { if (pairing) go("connect") else networkAction("connect") }
+            QtTextButton("取消连接") { model.disconnect(); pairCode = ""; if (route == "home") sheet = "home-connect" else back() }
+        }
         Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = c.background, contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = { QtBottomBar(selected, true) { go(it) } }) { insets ->
@@ -145,44 +207,8 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 28.dp)) {
                     when (route) {
                         "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { model.disconnect("任务已停止，重新连接后先核对已发送的步骤") })
-                        "connect" -> {
-                            QtHeading("先连接你的电视", "手机与电视需要在同一可互通的局域网。")
-                            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 16.dp))
-                            QtRow("在电视上开启 ADB 调试", "查看地址、端口和授权方法", icon = Glyph.Info, last = true, onClick = { go("adb-guide") })
-                            QtSegments(listOf("自动搜索", "IP 连接"), if (auto) "自动搜索" else "IP 连接") { auto = it == "自动搜索"; pairing = false; if (!auto) model.stopSearch() }
-                            if (auto) {
-                                QtEmpty(if (state.searching) "正在搜索附近的电视" else if (state.discoveries.isEmpty()) "未发现广播服务" else "发现 ${state.discoveries.size} 台设备",
-                                    if (state.searching) "查找同一局域网内的 ADB 服务" else state.searchMessage, Glyph.Tv)
-                                if (state.discoveries.isNotEmpty()) QtGroup { state.discoveries.forEachIndexed { i, d ->
-                                    QtRow(d.name, "${d.host}:${d.port}", value = if (d.kind == home.quiet.mobile.adb.AdbServiceKind.Pairing) "输入配对码" else "待授权", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
-                                        host = d.host; auto = false
-                                        if (d.kind == home.quiet.mobile.adb.AdbServiceKind.Pairing) { pairPort = d.port.toString(); pairing = true; pairCode = "" }
-                                        else { port = d.port.toString(); pairing = false; model.connect(host, port) }
-                                    })
-                                } }
-                                QtButton(if (state.searching) "正在搜索" else "重新搜索", secondary = true, enabled = !state.searching) { networkAction("search") }
-                                QtNotice("未找到电视？请确认已开启 ADB 调试，或使用 IP 连接。")
-                            } else {
-                                QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP")
-                                QtField("连接端口", port, { port = it.filter(Char::isDigit).take(5) }, numeric = true)
-                                QtTextButton(if (pairing) "收起无线调试配对" else "电视要求输入配对码？") { pairing = !pairing; if (!pairing) pairCode = "" }
-                                if (pairing) {
-                                    QtField("配对端口", pairPort, { pairPort = it.filter(Char::isDigit).take(5) }, numeric = true)
-                                    QtField("六位配对码", pairCode, { pairCode = it.filter(Char::isDigit).take(6) }, "输入电视上显示的配对码", numeric = true)
-                                }
-                                Text(if (pairing) "配对端口与连接端口分别填写，以电视显示为准。" else "连接端口以电视实际显示为准。", fontSize = 12.sp, color = c.muted)
-                                QtButton(if (pairing) "配对并连接" else "连接电视", enabled = state.ready && !state.busy) { networkAction("connect") }
-                                QtTextButton("使用上次连接地址", enabled = state.cached != null) { state.cached?.let { host = it.host; port = it.port.toString() } }
-                            }
-                        }
-                        "authorize" -> {
-                            QtHeading(if (state.connectionStatus == ConnectionStatus.AwaitingAuthorization) "请在电视上授权" else state.connectionStatus.label, state.connectionStatus.hint)
-                            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 16.dp))
-                            QtGroup { QtRow("连接地址", value = "$host:$port"); QtRow("当前阶段", value = state.phase, last = true) }
-                            QtNotice("请核对授权提示。设备响应通过后，助手会自动继续。")
-                            QtButton(if (state.busy) state.connectionStatus.label else if (pairing) "返回核对配对信息" else "重新连接", enabled = !state.busy) { if (pairing) go("connect") else networkAction("connect") }
-                            QtTextButton("取消连接") { model.disconnect(); pairCode = ""; back() }
-                        }
+                        "connect" -> connectionContent()
+                        "authorize" -> authorizationContent()
                         "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { sheet = "package" })
                         "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" })
                         "files" -> FilesScreen(state, model, { go("file-transfers") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
@@ -206,7 +232,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "remote-control" -> RemoteControlScreen(state, model)
                         "screenshot" -> ScreenshotScreen(state, model)
                     }
-                    state.error?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
+                    state.error?.takeIf { sheet?.startsWith("home-") != true && route !in setOf("connect", "authorize") }?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
                         fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
                 }
             }
@@ -219,7 +245,16 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             }
         }
         }
-        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null })
+        if (state.identityConflict == null && sheet in setOf("home-connect", "home-authorize", "home-guide")) {
+            QtSheet(if (sheet == "home-guide") "开启电视 ADB" else "连接电视", "", ::closeConnection) {
+                when (sheet) {
+                    "home-connect" -> connectionContent()
+                    "home-authorize" -> authorizationContent()
+                    else -> AdbGuideScreen(compact = true) { go("connect") }
+                }
+            }
+        }
+        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it })
         if (sheet == "devices") QtSheet("你的电视", "连接后重新核对设备身份与当前安卓用户。", { sheet = null }) {
             ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 12.dp))
             state.device?.let { QtRow(it.model, "Android ${it.release}  当前用户 ${it.user}", icon = Glyph.Tv, last = true) }

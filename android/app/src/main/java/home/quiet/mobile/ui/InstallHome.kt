@@ -47,7 +47,7 @@ import home.quiet.mobile.task.*
         "Android ${it.release}" + if (state.installRead) "  " + if (installed) "QuietTV 已安装" else "QuietTV 未安装" else ""
     })
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 20.dp).height(if (scene) 264.dp else 232.dp)
-        .clickable(enabled = !installing, role = Role.Button) { if (complete) screenshot() else action() }, contentAlignment = Alignment.Center) {
+        .clickable(role = Role.Button) { if (complete) screenshot() else action() }, contentAlignment = Alignment.Center) {
         val pictureWidth = if (scene) maxWidth * .88f else maxWidth
         val pictureHeight = pictureWidth * (992f / 1586f)
         Box(Modifier.align(if (scene) Alignment.TopEnd else Alignment.Center).padding(top = if (scene) 6.dp else 0.dp).requiredSize(pictureWidth, pictureHeight).graphicsLayer { if (scene) { rotationY = -5f; cameraDistance = 700f } }) {
@@ -110,7 +110,7 @@ import home.quiet.mobile.task.*
         if (connected) Text("下一步", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
         Text(title, color = c.ink, fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.SemiBold)
         Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 23.sp, modifier = Modifier.padding(top = 8.dp))
-        QtButton(button, enabled = state.ready && !state.busy, home = true, onClick = action)
+        QtButton(if (installing) "查看安装进度" else button, enabled = state.ready, home = true, onClick = action)
         if (installing) QtTextButton("停止后续步骤", onClick = stop)
         if (!connected) Row(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = guide).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
             Text("如何开启电视 ADB", color = c.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium); QtIcon(Glyph.Chevron, color = c.accent, size = 18.dp)

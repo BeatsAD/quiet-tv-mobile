@@ -230,6 +230,16 @@ button.qt-row:hover { background: var(--qt-surface); }
 }
 .device-screen:has(.qt-app[data-theme="dark"]) .sheet-description { color: #98989e; }
 .device-screen:has(.qt-app[data-theme="dark"]) .sheet-handle { background: #636366; }
+
+.qt-connection-compact .qt-connection-summary { margin-bottom: 16px; }
+.qt-connection-compact .qt-segment { margin: 0 0 16px; }
+.qt-connection-compact .qt-caption { margin: 12px 0; }
+.qt-home-flow .qt-page-body { padding: 0; }
+.qt-home-flow .qt-heading h1 { display: none; }
+.qt-home-flow .qt-heading { margin-top: 0; }
+.qt-home-flow .qt-disclosure { margin: 16px 0; }
+.qt-flow-phase { color: var(--qt-ink); font-size: 17px; line-height: 1.5; margin: 0 0 16px; }
+.qt-flow-progress { width: 100%; height: 5px; accent-color: var(--qt-accent); }
 .device-screen:has(.qt-app[data-theme="dark"]) .status-bar { color: #fff; }
 .device-screen:has(.qt-app[data-theme="dark"]) .status-indicator-svg,
 .device-screen:has(.qt-app[data-theme="dark"]) .home-indicator-svg { filter: invert(1); }

@@ -122,12 +122,13 @@ private val adbConnectionSteps = listOf(
     "确认本手机授权" to "回到手机连接；电视若出现调试授权提示，核对后允许本手机。已有电脑授权不能代替本手机授权。",
 )
 
-@Composable fun AdbGuideScreen(connect: () -> Unit) {
+@Composable fun AdbGuideScreen(compact: Boolean = false, connect: () -> Unit) {
     val c = LocalPrototypeColors.current
     var brand by rememberSaveable { mutableStateOf("generic") }
     var connectionOpen by rememberSaveable { mutableStateOf(false) }
     val guide = adbBrandGuides.first { it.id == brand }
-    QtHeading("在电视上开启 ADB", "选择电视品牌，使用实体遥控器操作。入口以型号和固件为准。")
+    if (!compact) QtHeading("在电视上开启 ADB", "选择电视品牌，使用实体遥控器操作。入口以型号和固件为准。")
+    else Text("选择电视品牌，使用实体遥控器操作。", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         adbBrandGuides.forEach { item ->
