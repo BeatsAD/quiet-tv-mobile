@@ -15,9 +15,9 @@
 
 已加入[可交互手机原型](prototypes/assistant/README.md)，支持深浅色主题和安装配置、应用管理、文件、工具、恢复与远程访问流程。浏览器原型以Sony既有记录和场景数据展示体验；`android/`已按M0～M7接入手机端分阶段实现，使用真实连接与本机状态，不把原型计时或样例数据迁入生产逻辑。当前实现及构建/手机/电视验证范围分别见[实施状态](docs/IMPLEMENTATION_STATUS.zh-CN.md)，完整产品仍按开发方案分阶段完成。
 
-当前本地开发包为`0.1.0`构建22，修正个性化首次空态、离线草稿文案和同步可用条件；11项相关模拟器检查、29项JVM测试通过，未安装到实体手机。见[个性化状态修复记录](docs/PERSONAL_OFFLINE_STATE.zh-CN.md)。
+构建22修正个性化首次空态、离线草稿文案和同步可用条件；11项相关模拟器检查、29项JVM测试通过，随后已完成Motorola手机21→22保留数据覆盖安装与主要未连接页面检查。检查期间同机由并行任务升级为23，构建22的证据范围见[个性化状态修复记录](docs/PERSONAL_OFFLINE_STATE.zh-CN.md)。
 
-实体Motorola XT2201-2手机最近核对的仍是构建21，接入用户确认的[磨砂玻璃启动图标](android/artwork/README.md)，已保留数据覆盖安装，读回版本及APK摘要与交付文件一致。构建19精简28组重复说明，12项相关手机竖屏检查通过，详见[文案清理记录](docs/UI_COPY_CLEANUP.zh-CN.md)。核心功能的构建17基线见[手机与模拟器验收](docs/PHONE_EMULATOR_QA.zh-CN.md)。保留深色外观开关和个性化图标；电视配套、完整逐状态视觉/设备及异地验收仍有待办，当前暂停电视验证。没有远程发布或付费模型调用。详见[开发进度](docs/DEVELOPMENT_PROGRESS.zh-CN.md)。
+构建21接入用户确认的[磨砂玻璃启动图标](android/artwork/README.md)，已在Motorola XT2201-2保留数据覆盖安装，读回版本及APK摘要与交付文件一致。构建19精简28组重复说明，12项相关手机竖屏检查通过，详见[文案清理记录](docs/UI_COPY_CLEANUP.zh-CN.md)。核心功能的构建17基线见[手机与模拟器验收](docs/PHONE_EMULATOR_QA.zh-CN.md)。保留深色外观开关和个性化图标；电视配套、完整逐状态视觉/设备及异地验收仍有待办，当前暂停电视验证。没有远程发布或付费模型调用。详见[开发进度](docs/DEVELOPMENT_PROGRESS.zh-CN.md)。
 
 ## 独立边界
 
