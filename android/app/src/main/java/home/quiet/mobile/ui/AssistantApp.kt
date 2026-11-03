@@ -156,7 +156,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                             if (auto) {
                                 QtGap(QtSpacing.Section)
                                 QtEmpty(if (state.searching) "正在搜索附近的电视" else if (state.discoveries.isEmpty()) "未发现广播服务" else "发现 ${state.discoveries.size} 台设备",
-                                    if (state.searching) "查找同一局域网内的 ADB 服务" else state.searchMessage, Glyph.Tv)
+                                    if (state.searching) "查找同一局域网内的 ADB 服务" else state.searchMessage, illustration = EmptyIllustration.Search)
                                 if (state.discoveries.isNotEmpty()) { QtGap(QtSpacing.Section); QtGroup { state.discoveries.forEachIndexed { i, d ->
                                     QtRow(d.name, "${d.host}:${d.port}", value = if (d.kind == home.quiet.mobile.adb.AdbServiceKind.Pairing) "输入配对码" else "待授权", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
                                         host = d.host; auto = false
@@ -191,6 +191,10 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         }
                         "authorize" -> {
                             QtHeading(if (state.connectionStatus == ConnectionStatus.AwaitingAuthorization) "请在电视上授权" else state.connectionStatus.label, state.connectionStatus.hint)
+                            if (state.connectionStatus == ConnectionStatus.AwaitingAuthorization) {
+                                QtGap()
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { EmptyStateArtwork(EmptyIllustration.Authorization) }
+                            }
                             QtGap()
                             ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier)
                             QtGap()
@@ -202,9 +206,9 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                             QtGap(QtSpacing.Related)
                             QtTextButton("取消连接") { model.disconnect(); pairCode = ""; back() }
                         }
-                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { sheet = "package" })
+                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { sheet = "package" }, { go("connect") })
                         "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" })
-                        "files" -> FilesScreen(state, model, { go("file-transfers") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
+                        "files" -> FilesScreen(state, model, { go("file-transfers") }, { go("connect") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
                         "tools" -> ToolsScreen(state, model, ::go)
@@ -212,7 +216,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "adb", "adb-close", "adb-guide" -> AdbScreens(route, state, model, ::go)
                         "records" -> {
                             QtHeading("操作记录")
-                            if (state.records.isEmpty()) { QtGap(QtSpacing.Section); QtEmpty("还没有操作记录", "连接与管理后，可在这里查看结果。", Glyph.Record) }
+                            if (state.records.isEmpty()) { QtGap(QtSpacing.Section); QtEmpty("暂无操作记录", "连接与管理后，可在这里查看结果。", illustration = EmptyIllustration.Records) }
                             if (state.records.isNotEmpty()) QtGap()
                             state.records.forEach { r -> QtGroup { QtRow(r.title, listOfNotNull(recordObject(r), recordTime(r.updatedAt)).joinToString("\n"), value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; QtGap(QtSpacing.Related) }
                             QtGap(if (state.records.isEmpty()) QtSpacing.Section else QtSpacing.Inline)
@@ -225,7 +229,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "remote", "remote-login", "remote-bind", "remote-tv-auth", "remote-status", "remote-check" -> RemoteScreens(route, state, model, ::go)
                         "ai", "ai-settings" -> AiScreens(route,state,model,::go) { floatingAi=true;go("home") }
                         "remote-control" -> RemoteControlScreen(state, model)
-                        "screenshot" -> ScreenshotScreen(state, model)
+                        "screenshot" -> ScreenshotScreen(state, model) { go("connect") }
                     }
                     state.error?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
                         fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }) }

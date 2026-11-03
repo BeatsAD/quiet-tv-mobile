@@ -21,7 +21,7 @@ import home.quiet.mobile.BuildConfig
 import home.quiet.mobile.R
 import home.quiet.mobile.task.*
 
-@Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit) {
+@Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit) {
     val c = LocalPrototypeColors.current
     var filter by rememberSaveable { mutableStateOf("全部") }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -40,12 +40,21 @@ import home.quiet.mobile.task.*
     val apps = if (filter == "已处理") changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
         ?: ListedApp(change.pkg, false, change.backup?.label) }
         else state.apps.filter { when (filter) { "用户应用" -> !it.system; "预装应用" -> it.system; else -> true } }
-    if (state.device == null) { QtGap(QtSpacing.Section); QtEmpty("连接电视后查看应用", icon = Glyph.Apps) }
+    if (state.device == null) {
+        QtGap(QtSpacing.Section)
+        QtEmpty("电视未连接", "连接后查看电视应用。", illustration = EmptyIllustration.Connection)
+        QtGap(QtSpacing.Section)
+        QtButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
+    }
     else {
         QtGap()
         QtButton(if (state.busy) "正在读取" else "读取应用列表", enabled = !state.busy, secondary = true, onClick = refresh)
         Spacer(Modifier.height(12.dp))
-        if (state.appsRead && apps.isEmpty()) { QtGap(QtSpacing.Related); QtEmpty("此分类下暂无应用", "切换分类，查看其他应用。") }
+        if (state.appsRead && apps.isEmpty()) {
+            QtGap(QtSpacing.Related)
+            QtEmpty(if (filter == "已处理") "暂无已处理应用" else "此分类暂无应用", "切换分类，查看其他应用。", illustration = EmptyIllustration.Apps)
+            if (filter != "全部") { QtGap(QtSpacing.Section); QtTextButton("查看全部应用") { filter = "全部" } }
+        }
         QtGroup { apps.forEachIndexed { index, app ->
             val change = changes.firstOrNull { it.pkg == app.packageName }
             QtRow(app.label ?: app.packageName, if (filter == "已处理") "操作记录  ${change?.action.orEmpty()}" else
@@ -134,7 +143,11 @@ import home.quiet.mobile.task.*
         QtRow("恢复原桌面", if (state.setup?.configured == true) "按此设备的原状态记录恢复" else "尚无已应用的桌面配置", icon = Glyph.Home, last = true, onClick = { go("restore") })
         QtGap(QtSpacing.Section); QtSection("应用恢复"); QtGap(QtSpacing.Text)
         val changes = state.appChanges.filter { it.deviceKey == state.device?.key && it.user == state.device?.user && it.status in setOf("APPLIED", "PLANNED") }.distinctBy { it.pkg }
-        if (changes.isEmpty()) QtEmpty("暂时没有待恢复应用", "停用或移除后的记录会出现在这里。")
+        if (state.device == null) {
+            QtEmpty("连接后查看可恢复项", "核对原电视与当前用户后继续。", illustration = EmptyIllustration.Connection)
+            QtGap(QtSpacing.Section)
+            QtButton("连接电视", enabled = state.ready && !state.busy) { go("connect") }
+        } else if (changes.isEmpty()) QtEmpty("暂无可恢复应用", "当前电视没有待恢复的应用。", illustration = EmptyIllustration.Apps)
         else QtGroup { changes.forEachIndexed { i, change ->
             QtRow(change.backup?.label ?: change.pkg, if (change.action == "UNINSTALL") "重新安装与私有数据恢复分别处理" else "按原启用状态与现场匹配恢复", value = if (change.status == "PLANNED") "待核对" else "可核对", icon = Glyph.Restore,
                 last = i == changes.lastIndex, enabled = !state.busy, onClick = { openApp(change.pkg) })

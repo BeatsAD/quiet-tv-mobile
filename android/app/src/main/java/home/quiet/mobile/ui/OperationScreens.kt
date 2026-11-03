@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun FilesScreen(state: AssistantState, model: AssistantViewModel, history: () -> Unit, open: (RemoteFile, String) -> Unit) {
+@Composable fun FilesScreen(state: AssistantState, model: AssistantViewModel, history: () -> Unit, connect: () -> Unit, open: (RemoteFile, String) -> Unit) {
     val c = LocalPrototypeColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -68,13 +68,13 @@ import java.io.File
             }
         }
     }
-    if (state.device == null) { QtGap(QtSpacing.Section); QtEmpty("连接电视后查看文件") }
+    if (state.device == null) { QtGap(QtSpacing.Section); QtEmpty("电视未连接", "连接后查看电视文件。", illustration = EmptyIllustration.Connection) }
     else {
         QtGap()
         QtButton(if (state.busy) state.phase else "读取电视目录", secondary = true, enabled = !state.busy, onClick = { model.readFiles() })
         Spacer(Modifier.height(12.dp))
         parent?.let { QtRow("返回上一级", it, icon = Glyph.Up, last = true, enabled = canBrowse, onClick = { model.readFiles(it) }) }
-        if (state.filesRead && state.files.isEmpty()) { QtGap(QtSpacing.Related); QtEmpty("此目录下暂无文件") }
+        if (state.filesRead && state.files.isEmpty()) { QtGap(QtSpacing.Related); QtEmpty("文件夹为空", illustration = EmptyIllustration.Folder) }
         QtGroup { state.files.forEachIndexed { i, file -> QtRow(file.name, if (file.directory || file.symbolicLink) null else formatSize(file.bytes), value = if (file.directory) "文件夹" else if (file.symbolicLink) "链接" else if (!file.regular) "只读" else null,
             icon = if (file.directory || file.symbolicLink) Glyph.Files else if (file.name.endsWith(".apk", true)) Glyph.Package else if (file.name.substringAfterLast('.').lowercase() in listOf("jpg", "jpeg", "png", "webp")) Glyph.Image else Glyph.Record,
             minHeight = 68.dp, last = i == state.files.lastIndex, onClick = if (canBrowse) ({
@@ -82,7 +82,8 @@ import java.io.File
             }) else null) } }
     }
     QtGap(if (state.device == null || state.filesRead && state.files.isEmpty()) QtSpacing.Section else QtSpacing.Content)
-    QtButton(if (preparing) "正在读取手机文件" else "发到电视", enabled = state.device?.uniqueIdentity == true && !state.busy && !preparing) { pickerKey = state.device!!.key; send.launch(arrayOf("*/*")) }
+    if (state.device == null) QtButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
+    else QtButton(if (preparing) "正在读取手机文件" else "发到电视", enabled = state.device.uniqueIdentity && !state.busy && !preparing) { pickerKey = state.device.key; send.launch(arrayOf("*/*")) }
     if (state.fileDirectory != RemotePaths.DOWNLOAD) Text("文件发送至 /sdcard/Download", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
     if (state.busy) { QtGap(QtSpacing.Related); QtTextButton("停止任务并断开连接") { model.disconnect("文件任务已停止，请重新连接后核对结果") } }
     FileTransferNotice(state)
@@ -93,7 +94,7 @@ import java.io.File
     QtHeading("传输记录")
     val records = state.records.filter { it.kind in listOf("PUSH_FILE", "PULL_FILE", "DELETE_FILE") }
     QtGap(if (records.isEmpty()) QtSpacing.Section else QtSpacing.Content)
-    if (records.isEmpty()) QtEmpty("还没有传输任务", icon = Glyph.Record)
+    if (records.isEmpty()) QtEmpty("暂无传输记录", illustration = EmptyIllustration.Records)
     else records.forEach { QtRow(it.title, listOfNotNull(recordObject(it), recordTime(it.updatedAt)).joinToString("\n"), value = recordStatus(it.state), icon = Glyph.Record, last = true) }
     FileTransferNotice(state)
 }
@@ -109,7 +110,7 @@ import java.io.File
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null && file != null) model.pullFile(file, uri, deviceKey)
     }
-    if (file == null) { QtGap(QtSpacing.Section); QtEmpty("文件信息不可用", "返回目录，重新读取当前设备。"); QtGap(QtSpacing.Section); QtButton("返回文件列表", onClick = back); return }
+    if (file == null) { QtGap(QtSpacing.Section); QtEmpty("文件信息不可用", "返回目录，重新读取当前设备。", illustration = EmptyIllustration.Pending); QtGap(QtSpacing.Section); QtButton("返回文件列表", onClick = back); return }
     val supported = RemotePaths.isDownloadFile(file.path) && file.regular
     val enabled = state.device?.key == deviceKey && !state.busy && supported
     val canDelete = enabled && state.device?.uniqueIdentity == true
@@ -178,7 +179,7 @@ import java.io.File
     Box(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(16.dp))
         .clickable(enabled, role = Role.Button, onClick = action).semantics { contentDescription = label }, contentAlignment = Alignment.Center) { QtIcon(icon, color = if (enabled) c.accent else c.muted) }
 }
-@Composable fun ScreenshotScreen(state: AssistantState, model: AssistantViewModel) {
+@Composable fun ScreenshotScreen(state: AssistantState, model: AssistantViewModel, connect: () -> Unit) {
     val c = LocalPrototypeColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -196,9 +197,11 @@ import java.io.File
     if (bitmap != null) {
         Image(bitmap!!.asImageBitmap(), "已读取的电视截图", Modifier.fillMaxWidth().aspectRatio(bitmap!!.width.toFloat() / bitmap!!.height), contentScale = ContentScale.Fit)
         Text("读取时间  ${recordTime(capture!!.createdAt)}", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
-    } else QtEmpty("暂无当前画面", if (state.device == null) "连接电视后获取截图" else "点击刷新电视画面获取截图", Glyph.Image)
+    } else if (state.device == null) QtEmpty("电视未连接", "连接后获取电视画面。", illustration = EmptyIllustration.Connection)
+    else QtEmpty("尚未获取电视画面", "获取一次当前电视画面。", illustration = EmptyIllustration.Media)
     QtGap(if (bitmap == null) QtSpacing.Section else QtSpacing.Content)
-    QtButton(if (state.busy) "正在读取画面" else "刷新电视画面", enabled = state.device != null && !state.busy, onClick = model::screenshot)
+    if (state.device == null) QtButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
+    else QtButton(if (state.busy) "正在读取画面" else if (bitmap == null) "获取电视画面" else "刷新电视画面", enabled = !state.busy, onClick = model::screenshot)
     QtGap(QtSpacing.Related)
     QtButton("保存到手机", secondary = true, enabled = capture != null && bitmap != null && !state.busy) { pending = capture?.path; save.launch("QuietTV_截图_${capture?.createdAt}.png") }
     result?.let { QtGap(QtSpacing.Related); QtNotice(it) }

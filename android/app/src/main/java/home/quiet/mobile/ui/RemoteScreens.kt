@@ -98,7 +98,8 @@ import kotlinx.coroutines.withContext
             ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 12.dp))
             QtGroup { QtRow("手机节点",value=node.label); QtRow("电视绑定",value=if(binding!=null) "已保存  待核对" else "未绑定"); QtRow("异地检查",value=if(state.remoteCheckedAt>0) recordTime(state.remoteCheckedAt) else "待移动网络验证",last=true) }
             QtGap(QtSpacing.Section)
-            QtEmpty(if(state.remoteCheckedAt>0) "本次连接检查完成" else "等待开始检查", "节点绑定与实际 ADB 分别核对，电视画面仍需现场确认。",if(state.remoteCheckedAt>0) Glyph.Success else Glyph.Info)
+            QtEmpty(if(state.remoteCheckedAt>0) "本次连接检查完成" else "等待开始检查", "节点绑定与实际 ADB 分别核对，电视画面仍需现场确认。",
+                icon = if(state.remoteCheckedAt>0) Glyph.Success else null, illustration = if(state.remoteCheckedAt>0) null else EmptyIllustration.Search)
             QtGap(QtSpacing.Section)
             QtButton(if(state.remoteConnected) "已切换移动网络，开始检查" else "先连接电视",enabled=node.running && binding!=null && !state.busy) { if(state.remoteConnected) model.checkRemote() else model.connectRemote() }
         }

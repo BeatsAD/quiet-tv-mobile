@@ -246,12 +246,14 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
         .clickable(role = Role.Button, onClick = onChange).padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related)) { Text(title, fontSize = 16.sp, lineHeight = 24.sp, color = c.accent) }
     if (expanded) { QtGap(QtSpacing.Related); content() }
 }
-@Composable fun QtEmpty(title: String, detail: String = "", icon: Glyph = Glyph.Files) {
+@Composable fun QtEmpty(title: String, detail: String = "", icon: Glyph? = null, illustration: EmptyIllustration? = null) {
     val c = LocalPrototypeColors.current
     Column(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Text), horizontalAlignment = Alignment.CenterHorizontally) {
-        QtIcon(icon, color = c.muted, size = 38.dp); QtGap(QtSpacing.Related)
-        Text(title, fontSize = 18.sp, lineHeight = 24.sp, color = c.ink, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        if (detail.isNotBlank()) Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = QtSpacing.Text))
+        if (illustration != null) EmptyStateArtwork(illustration)
+        else if (icon != null) QtIcon(icon, color = c.muted, size = 38.dp)
+        if (illustration != null || icon != null) QtGap(QtSpacing.Related)
+        Text(title, fontSize = 15.sp, lineHeight = 22.sp, color = c.ink, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center)
+        if (detail.isNotBlank()) Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = QtSpacing.Text))
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)

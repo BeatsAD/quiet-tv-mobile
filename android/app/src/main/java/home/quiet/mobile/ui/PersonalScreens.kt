@@ -146,7 +146,7 @@ import kotlinx.coroutines.withContext
         item { Column {
             if (hasPreview) QtGap()
             if (!hasPreview) {
-                QtEmpty("尚未读取电视设置", "连接电视后读取，或先在手机中预览。", Glyph.Tv)
+                QtEmpty("尚未读取电视设置", "连接电视后读取，或先在手机中预览。", illustration = EmptyIllustration.Settings)
                 QtGap(QtSpacing.Section)
                 QtButton(connectionLabel, enabled = !state.busy, onClick = ::connect)
                 QtGap(QtSpacing.Related)
@@ -195,7 +195,7 @@ import kotlinx.coroutines.withContext
                     }
                     val pool = media.filter { (it.kind == "video") == (category == "video") }
                     QtGap(if (pool.isEmpty()) QtSpacing.Section else QtSpacing.Related)
-                    if (pool.isEmpty()) QtEmpty("添加一段喜欢的视频", "从手机选择，核对电视格式后使用。", Glyph.Video)
+                    if (pool.isEmpty()) QtEmpty("暂无视频素材", "从手机选择，核对电视格式后使用。", illustration = EmptyIllustration.Media)
                     else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         pool.forEach { m -> Column(Modifier.width(142.dp).clip(RoundedCornerShape(12.dp))
                             .border(2.dp, if (candidate == m.id) c.accent else Color.Transparent, RoundedCornerShape(12.dp))

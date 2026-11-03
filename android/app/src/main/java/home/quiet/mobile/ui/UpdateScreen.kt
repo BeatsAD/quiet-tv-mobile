@@ -17,7 +17,8 @@ import home.quiet.mobile.task.*
         QtRow("自动检查更新", last = true, trailing = { QtSwitch(state.preferences.autoUpdate, "自动检查更新", onChange = model::setAutoUpdate) })
     }
     QtGap(QtSpacing.Related)
-    QtNotice(update.message ?: "检查助手自己的受信发布通道，电视版本单独管理。")
+    if (update.status == "UNCONFIGURED") QtEmpty("更新渠道未配置", update.message.orEmpty(), illustration = EmptyIllustration.Settings)
+    else QtNotice(update.message ?: "检查助手自己的受信发布通道，电视版本单独管理。")
     update.release?.let { release ->
         QtGap()
         QtGroup {
