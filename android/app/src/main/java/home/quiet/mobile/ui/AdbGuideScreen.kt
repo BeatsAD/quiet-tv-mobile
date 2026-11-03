@@ -128,20 +128,21 @@ private val adbConnectionSteps = listOf(
     var connectionOpen by rememberSaveable { mutableStateOf(false) }
     val guide = adbBrandGuides.first { it.id == brand }
     QtHeading("在电视上开启 ADB", "选择电视品牌，使用实体遥控器操作。入口以型号和固件为准。")
+    QtGap()
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         adbBrandGuides.forEach { item ->
             val selected = item.id == brand
             Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(if (selected) Color(0xFF0071E3) else c.surface)
                 .selectable(selected, role = Role.Tab, onClick = { brand = item.id })
-                .padding(horizontal = 13.dp, vertical = 12.dp)) {
-                Text(item.brand, color = if (selected) Color.White else c.ink, fontSize = 14.sp,
+                .padding(horizontal = 12.dp, vertical = 12.dp)) {
+                Text(item.brand, color = if (selected) Color.White else c.ink, fontSize = 14.sp, lineHeight = 22.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
     Spacer(Modifier.height(16.dp))
-    Text(guide.scope, color = c.ink, fontSize = 17.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+    Text(guide.scope, color = c.ink, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(16.dp))
     AdbGuideSteps(guide.steps)
     Spacer(Modifier.height(16.dp))
@@ -149,24 +150,25 @@ private val adbConnectionSteps = listOf(
     Row(Modifier.padding(top = 16.dp).fillMaxWidth().heightIn(min = 48.dp)
         .clip(RoundedCornerShape(12.dp)).background(c.surface)
         .clickable(role = Role.Button, onClick = { connectionOpen = !connectionOpen })
-        .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("连接与授权", color = c.accent, fontSize = 16.sp, lineHeight = 24.sp, modifier = Modifier.weight(1f))
         QtIcon(Glyph.Chevron, color = c.accent, size = 16.dp, modifier = Modifier.rotate(if (connectionOpen) -90f else 90f))
     }
     if (connectionOpen) {
-        Spacer(Modifier.height(16.dp))
+        QtGap(QtSpacing.Related)
         AdbGuideSteps(adbConnectionSteps)
         Spacer(Modifier.height(16.dp))
         AdbGuideNotice("首次开启需在电视端操作，手机不能仅凭 IP 远程打开 ADB。")
     }
+    QtGap()
     QtButton("已在电视开启，去连接", onClick = connect)
 }
 
 @Composable private fun AdbGuideNotice(text: String) {
     val c = LocalPrototypeColors.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QtIcon(Glyph.Info, color = c.accent, size = 17.dp, modifier = Modifier.padding(top = 2.dp))
-        Text(text, color = c.muted, fontSize = 13.sp, lineHeight = 21.sp, modifier = Modifier.weight(1f))
+        Text(text, color = c.muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
     }
 }
 
@@ -174,13 +176,13 @@ private val adbConnectionSteps = listOf(
     val c = LocalPrototypeColors.current
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         steps.forEachIndexed { i, (title, detail) ->
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(30.dp).border(1.dp, c.line, RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
-                    Text("${i + 1}", color = c.muted, fontSize = 14.sp)
+                    Text("${i + 1}", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(title, color = c.ink, fontSize = 15.sp, lineHeight = 22.5.sp, fontWeight = FontWeight.Medium)
-                    Text(detail, color = c.muted, fontSize = 12.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp))
+                    Text(title, color = c.ink, fontSize = 15.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium)
+                    Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 8.dp))
                 }
             }
         }

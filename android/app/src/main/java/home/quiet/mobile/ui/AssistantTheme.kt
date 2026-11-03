@@ -26,7 +26,8 @@ private val lightPalette = lightColorScheme(
     val colors = prototypeColors(dark).let { if (home && !dark) it.copy(background = Color.White) else it }
     CompositionLocalProvider(LocalPrototypeColors provides colors) {
     MaterialTheme(colorScheme = if (dark) darkPalette else lightPalette,
-        typography = Typography(bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 17.sp, lineHeight = 23.sp),
-            bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 21.sp)), content = content)
+        typography = Typography(bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 17.sp, lineHeight = 24.sp),
+            bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 22.sp),
+            bodySmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 13.sp, lineHeight = 20.sp)), content = content)
     }
 }

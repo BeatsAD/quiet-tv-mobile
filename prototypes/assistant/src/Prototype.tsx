@@ -932,11 +932,11 @@ export default function Prototype() {
   }
 
   return <div className="qt-app" data-theme={theme} data-page={page}>
-    <header className="qt-header">
+    {(!isRoot || page === "home") && <header className="qt-header">
       <div className="qt-header-main">
         {isRoot ? (page === "home" && <span className="qt-wordmark">Quiet<span>TV</span></span>) : <><button className="qt-icon-button" aria-label="返回上一页" onClick={back}><ChevronLeftIcon /><span>返回</span></button><h1 className="qt-page-title">{pageTitles[page]}</h1></>}
       </div>
-    </header>
+    </header>}
     <div className={`qt-scroll-region ${keyboard.visible ? "keyboard-open" : ""}`} key={page}>
       <MobileScroll className="qt-scroll"><main className="qt-screen-content">{content()}</main></MobileScroll>
     </div>

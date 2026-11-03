@@ -97,7 +97,7 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
     }
     val drag = rememberDraggableState { delta -> dragPosition = (dragPosition + delta).coerceIn(0f, width.toFloat()); fromPosition(dragPosition) }
     // Preserve the prototype's 28dp visual row; the transparent gesture area is 48dp
-    // and stays within the surrounding 13dp row padding.
+    // and stays within the surrounding row padding.
     Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxWidth().requiredHeight(48.dp).onSizeChanged { width = it.width }
             .semantics {
@@ -131,13 +131,13 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
     Column {
         val click = if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button,
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-        Row(Modifier.fillMaxWidth().heightIn(min = minHeight).then(click).padding(horizontal = 16.dp, vertical = 11.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = minHeight).then(click).padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (icon != null) QtIconBox(icon, color = if (danger) Color(0xFFFF3B30) else color)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
                 Text(title, color = if (danger) c.danger else if (enabled) c.ink else c.muted, fontSize = 17.sp,
-                    fontWeight = FontWeight.Normal, lineHeight = 23.sp)
-                if (!detail.isNullOrBlank()) Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                    fontWeight = FontWeight.Normal, lineHeight = 24.sp)
+                if (!detail.isNullOrBlank()) Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 20.sp)
             }
             trailing?.invoke()
             if (!value.isNullOrBlank()) Text(value, color = c.muted, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.widthIn(max = 155.dp))
@@ -146,16 +146,16 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
         if (!last) Box(Modifier.fillMaxWidth().padding(start = if (icon == null) 16.dp else 57.dp).height(.5.dp).background(c.line))
     }
 }
-@Composable fun QtSection(text: String, first: Boolean = false) {
-    Text(text, fontSize = 13.sp, color = LocalPrototypeColors.current.muted,
-        modifier = Modifier.padding(start = 16.dp, top = if (first) 4.dp else 28.dp, bottom = 7.dp))
+@Composable fun QtSection(text: String) {
+    Text(text, fontSize = 13.sp, lineHeight = 20.sp, color = LocalPrototypeColors.current.muted,
+        modifier = Modifier.padding(start = QtSpacing.Content))
 }
 @Composable fun QtHeading(title: String? = null, detail: String? = null) {
     val c = LocalPrototypeColors.current
-    Column(Modifier.padding(bottom = 22.dp)) {
+    Column {
         if (title != null) Text(title, fontSize = 34.sp, fontWeight = FontWeight.Bold, lineHeight = 41.sp, letterSpacing = (-.7).sp, color = c.ink)
         if (detail != null) Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp,
-            modifier = Modifier.padding(top = if (title == null) 0.dp else 9.dp))
+            modifier = Modifier.padding(top = if (title == null) 0.dp else QtSpacing.Text))
     }
 }
 @Composable fun QtButton(text: String, enabled: Boolean = true, secondary: Boolean = false, danger: Boolean = false,
@@ -165,12 +165,12 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
     val bg = if (secondary || danger) c.surface else Color(0xFF0071E3)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    Row(Modifier.padding(top = if (home) 24.dp else 16.dp).fillMaxWidth().heightIn(min = if (home) 52.dp else 49.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = if (home) 52.dp else 49.dp)
         .graphicsLayer { scaleX = if (pressed) .99f else 1f; scaleY = scaleX }
         .alpha(if (enabled) 1f else .42f).clip(RoundedCornerShape(10.dp)).background(bg)
         .clickable(enabled = enabled, role = Role.Button, interactionSource = interaction, indication = null, onClick = onClick)
-        .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)) {
+        .padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text, Alignment.CenterHorizontally)) {
         icon?.let { QtIcon(it, color = ink) }
         Text(text, fontSize = if (home) 18.sp else 16.sp, fontWeight = if (secondary) FontWeight.Medium else FontWeight.SemiBold,
             lineHeight = 24.sp, color = ink)
@@ -178,19 +178,19 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
 }
 @Composable fun QtTextButton(text: String, enabled: Boolean = true, danger: Boolean = false, icon: Glyph? = null, onClick: () -> Unit) {
     val c = LocalPrototypeColors.current
-    Row(Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 48.dp).alpha(if (enabled) 1f else .42f)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).alpha(if (enabled) 1f else .42f)
         .clickable(enabled = enabled, role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
         .padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
         icon?.let { QtIcon(it, color = if (danger) c.danger else c.accent, size = 18.dp) }
-        Text(text, fontSize = 14.sp, color = if (danger) c.danger else c.accent)
+        Text(text, fontSize = 14.sp, lineHeight = 22.sp, color = if (danger) c.danger else c.accent)
     }
 }
 @Composable fun QtNotice(text: String, warning: Boolean = false) {
     val c = LocalPrototypeColors.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 16.dp).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Content), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
         QtIcon(if (warning) Glyph.Warning else Glyph.Info, color = if (warning) c.warning else c.accent, size = 17.dp,
             modifier = Modifier.padding(top = 2.dp))
-        Text(text, color = c.muted, fontSize = 13.sp, lineHeight = 21.sp, modifier = Modifier.weight(1f))
+        Text(text, color = c.muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
     }
 }
 @Composable fun QtSwitch(checked: Boolean, label: String, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
@@ -208,50 +208,50 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
 }
 @Composable fun QtSegments(options: List<String>, selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     val c = LocalPrototypeColors.current
-    Row(modifier.fillMaxWidth().padding(vertical = 12.dp).clip(RoundedCornerShape(9.dp)).background(c.soft).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        options.forEach { item -> Box(Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(7.dp))
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(c.soft).padding(QtSpacing.Inline), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
+        options.forEach { item -> Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp))
             .background(if (selected == item) c.surface else Color.Transparent)
-            .selectable(selected == item, role = Role.RadioButton, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = { onSelect(item) }).padding(horizontal = 10.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
-            Text(item, color = if (selected == item) c.ink else c.muted, fontSize = 14.sp)
+            .selectable(selected == item, role = Role.RadioButton, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = { onSelect(item) }).padding(horizontal = QtSpacing.Related, vertical = QtSpacing.Text), contentAlignment = Alignment.Center) {
+            Text(item, color = if (selected == item) c.ink else c.muted, fontSize = 14.sp, lineHeight = 22.sp)
         } }
     }
 }
 @Composable fun QtChoices(options: List<String>, selected: String, enabled: (String) -> Boolean = { true }, onSelect: (String) -> Unit) {
     val c = LocalPrototypeColors.current
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 10.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
         options.forEach { item -> Box(Modifier.heightIn(min = 48.dp).alpha(if (enabled(item)) 1f else .42f).clip(RoundedCornerShape(9.dp))
             .background(c.surface).border(1.dp, if (item == selected) c.accent else c.line, RoundedCornerShape(9.dp))
             .selectable(item == selected, enabled = enabled(item), role = Role.RadioButton, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = { onSelect(item) }).padding(horizontal = 13.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-            Text(item, fontSize = 13.sp, color = if (selected == item) c.accent else c.ink)
+            Text(item, fontSize = 13.sp, lineHeight = 20.sp, color = if (selected == item) c.accent else c.ink)
         } }
     }
 }
 @Composable fun QtField(label: String, value: String, onValueChange: (String) -> Unit, placeholder: String = "", numeric: Boolean = false,
     multiline: Boolean = false, transformation: VisualTransformation = VisualTransformation.None) {
     val c = LocalPrototypeColors.current
-    Column(Modifier.padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(label, fontSize = 13.sp, color = c.muted)
+    Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+        Text(label, fontSize = 13.sp, lineHeight = 20.sp, color = c.muted)
         BasicTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = if (multiline) 124.dp else 49.dp)
-            .clip(RoundedCornerShape(if (multiline) 12.dp else 9.dp)).background(c.surface).padding(horizontal = 16.dp, vertical = 11.dp)
+            .clip(RoundedCornerShape(if (multiline) 12.dp else 9.dp)).background(c.surface).padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related)
             .semantics { contentDescription = label },
-            textStyle = TextStyle(fontSize = 17.sp, color = c.ink, lineHeight = 26.sp), cursorBrush = SolidColor(c.accent),
+            textStyle = TextStyle(fontSize = 17.sp, color = c.ink, lineHeight = 24.sp), cursorBrush = SolidColor(c.accent),
             singleLine = !multiline, keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
             visualTransformation = transformation,
-            decorationBox = { inner -> Box { if (value.isEmpty()) Text(placeholder, color = c.muted, fontSize = 14.sp); inner() } })
+            decorationBox = { inner -> Box { if (value.isEmpty()) Text(placeholder, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp); inner() } })
     }
 }
 @Composable fun QtDisclosure(title: String, expanded: Boolean, onChange: () -> Unit, content: @Composable () -> Unit) {
     val c = LocalPrototypeColors.current
-    Box(Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface)
-        .clickable(role = Role.Button, onClick = onChange).padding(horizontal = 16.dp, vertical = 13.dp)) { Text(title, fontSize = 16.sp, color = c.accent) }
-    if (expanded) { Spacer(Modifier.height(10.dp)); content() }
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(c.surface)
+        .clickable(role = Role.Button, onClick = onChange).padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related)) { Text(title, fontSize = 16.sp, lineHeight = 24.sp, color = c.accent) }
+    if (expanded) { QtGap(QtSpacing.Related); content() }
 }
 @Composable fun QtEmpty(title: String, detail: String = "", icon: Glyph = Glyph.Files) {
     val c = LocalPrototypeColors.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 38.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        QtIcon(icon, color = c.muted, size = 38.dp); Spacer(Modifier.height(14.dp))
-        Text(title, fontSize = 18.sp, color = c.ink, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        if (detail.isNotBlank()) Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 7.dp))
+    Column(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Text), horizontalAlignment = Alignment.CenterHorizontally) {
+        QtIcon(icon, color = c.muted, size = 38.dp); QtGap(QtSpacing.Related)
+        Text(title, fontSize = 18.sp, lineHeight = 24.sp, color = c.ink, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        if (detail.isNotBlank()) Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = QtSpacing.Text))
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
@@ -259,9 +259,10 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
     val c = LocalPrototypeColors.current
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = c.background, contentColor = c.ink, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
-            Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
-            if (description.isNotBlank()) Text(description, fontSize = 14.sp, lineHeight = 22.sp, color = c.muted, modifier = Modifier.padding(top = 7.dp, bottom = 16.dp))
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = QtSpacing.Content).padding(bottom = QtSpacing.Section)) {
+            Text(title, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
+            if (description.isNotBlank()) Text(description, fontSize = 14.sp, lineHeight = 22.sp, color = c.muted, modifier = Modifier.padding(top = QtSpacing.Text))
+            QtGap()
             content()
         }
     }
