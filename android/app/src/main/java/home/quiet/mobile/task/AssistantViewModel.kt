@@ -1,0 +1,1168 @@
+package home.quiet.mobile.task
+
+import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import home.quiet.mobile.QuietApplication
+import home.quiet.mobile.adb.*
+import home.quiet.mobile.data.*
+import home.quiet.mobile.release.*
+import home.quiet.mobile.apps.*
+import home.quiet.mobile.rules.AppAction
+import home.quiet.mobile.personal.*
+import home.quiet.mobile.remote.*
+import home.quiet.mobile.ai.*
+import org.json.JSONObject
+import java.io.IOException
+import java.io.File
+import java.io.OutputStream
+import android.net.Uri
+import android.content.Intent
+import androidx.core.content.FileProvider
+import android.graphics.BitmapFactory
+import java.security.MessageDigest
+import java.util.UUID
+import java.net.SocketTimeoutException
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class ListedApp(val packageName: String, val system: Boolean, val label: String? = null, val enabled: Int? = null, val bytes: Long? = null)
+data class AssistantState(
+    val ready: Boolean = false,
+    val preferences: Preferences = Preferences(),
+    val device: DeviceSnapshot? = null,
+    val cached: DeviceEntry? = null,
+    val busy: Boolean = false,
+    val phase: String = "尚未连接电视",
+    val error: String? = null,
+    val records: List<TaskEntry> = emptyList(),
+    val apps: List<ListedApp> = emptyList(),
+    val appsRead: Boolean = false,
+    val discoveries: List<DiscoveredDevice> = emptyList(),
+    val searching: Boolean = false,
+    val searchMessage: String = "搜索真实广播的 ADB 服务",
+    val files: List<RemoteFile> = emptyList(),
+    val filesRead: Boolean = false,
+    val fileDirectory: String = RemotePaths.DOWNLOAD,
+    val capture: Capture? = null,
+    val feedback: String? = null,
+    val identityConflict: IdentityConflict? = null,
+    val artifact: ApkArtifact? = null,
+    val installPlan: InstallPlan? = null,
+    val setup: DesktopSetup? = null,
+    val installRead: Boolean = false,
+    val homeSupported: Boolean = false,
+    val activeTask: String? = null,
+    val progress: TransferProgress? = null,
+    val appDetails: AppDetails? = null,
+    val appChanges: List<AppChange> = emptyList(),
+    val mobileUpdate: MobileUpdateState = MobileUpdateState(),
+    val personalLink: PersonalLink = PersonalLink(),
+    val remoteBinding: RemoteBinding? = null,
+    val remoteConnected: Boolean = false,
+    val remoteCheckedAt: Long = 0,
+    val ai: AiState = AiState(),
+) {
+    val personalSettingsReady: Boolean get() = device?.let { target ->
+        target.uniqueIdentity && personalLink.loaded && personalLink.status in setOf("READY", "SYNCED") &&
+            personalLink.snapshot != null && personalLink.capabilities != null &&
+            personalLink.binding?.peer?.let { it.deviceKey == target.key && it.androidUser == target.user } == true
+    } == true
+}
+data class Capture(val path: String, val deviceKey: String, val createdAt: Long)
+data class TransferProgress(val bytes: Long, val total: Long) { val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f }
+data class IdentityConflict(val previous: DeviceEntry, val candidate: DeviceSnapshot, val tls: Boolean)
+private data class IdentityApproval(val previousKey: String, val newKey: String, val endpoint: Endpoint, val tls: Boolean)
+
+internal fun identityMatches(previous: String?, actual: String, approvedPrevious: String?, approvedActual: String?) =
+    previous == null || previous == actual || (previous == approvedPrevious && actual == approvedActual)
+
+internal class TaskExecution(private val context: kotlin.coroutines.CoroutineContext, val taskId: Long = -1, private val send: (String, String, String) -> Unit) {
+    fun checkActive() = context.ensureActive()
+    operator fun invoke(target: String, baseline: String, expected: String) { checkActive(); send(target, baseline, expected) }
+}
+
+class AssistantViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as QuietApplication
+    private val dao = app.database.assistantDao()
+    private val mutable = MutableStateFlow(AssistantState())
+    val state = mutable.asStateFlow()
+    private val discovery = DeviceDiscovery(app)
+    private var searchJob: Job? = null
+    private var operation: Job? = null
+    private var phoneEpoch = 0L
+    private var previewJob: Job? = null
+    private var pendingPersonal: PersonalSettings? = null
+    @Volatile private var settingsClient: SettingsClient? = null
+    @Volatile private var remoteClient: RemoteBindingClient? = null
+    @Volatile private var aiClient: AiClient? = null
+    private var aiJob: Job? = null
+    private var personalBaseline: PersonalSettings? = null
+    private val personalFields = linkedMapOf<String, Long>()
+    private var personalSequence = 0L
+    private var personalPreviewEpoch = 0L
+    private var uiActive = false
+    private var personalLiveJob: Job? = null
+    private var personalDraftJob: Job? = null
+    private val personalDraftLock = Mutex()
+    private val observationLock = Mutex()
+    private var client: AdbClient? = null
+    @Volatile private var pairingClient: AdbPairing? = null
+    private var pendingIdentityApproval: IdentityApproval? = null
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: Network) { viewModelScope.launch {
+            if (mutable.value.device != null || mutable.value.busy) disconnect("手机网络已变化，请重新连接并核对")
+        } }
+    }
+    init {
+        connectivity.registerDefaultNetworkCallback(callback)
+        viewModelScope.launch {
+            app.preferences.values.collect { prefs ->
+                if (prefs.personal == pendingPersonal) pendingPersonal = null
+                val display = pendingPersonal?.let { prefs.copy(personal = it, personalDirty = true) } ?: prefs
+                mutable.update { it.copy(preferences = display) }
+            }
+        }
+        viewModelScope.launch {
+            val stored = withContext(Dispatchers.IO) {
+                dao.recoverInterrupted(System.currentTimeMillis())
+                dao.tasks() to dao.devices().firstOrNull()
+            }
+            mutable.update { it.copy(ready = true, records = stored.first, cached = stored.second) }
+            val changes = withContext(Dispatchers.IO) { dao.items("APP_CHANGE").mapNotNull { runCatching { AppChange.parse(it.json) }.getOrNull() } }
+            mutable.update { it.copy(appChanges = changes) }
+            val remote = withContext(Dispatchers.IO) { dao.items("REMOTE_BINDING").firstOrNull()?.json?.let { runCatching { RemoteBinding.parse(it) }.getOrNull() } }
+            mutable.update { it.copy(remoteBinding = remote) }
+            val ai = withContext(Dispatchers.IO) { val config = dao.item("ai-config")?.json?.let { runCatching { AiConfig.parse(it) }.getOrNull() }; val key = config?.let { runCatching { SecretStore(app).read(it.credentialName) }.getOrNull() }; val has = key!=null; key?.fill(0); AiState(config=config,hasKey=has) }
+            mutable.update { it.copy(ai=ai) }
+            finishMobileUpdate(false)
+        }
+    }
+    fun setDark(value: Boolean) { viewModelScope.launch { app.preferences.setDark(value) } }
+    fun startPersonalPreview() { viewModelScope.launch { app.preferences.setPersonal(mutable.value.preferences.personal) } }
+    fun setPersonal(value: PersonalSettings) {
+        personalPreviewEpoch++
+        val normalized = value.normalized()
+        val previous = JSONObject(mutable.value.preferences.personal.json())
+        val next = JSONObject(normalized.json())
+        if (mutable.value.personalSettingsReady) {
+            next.keys().forEach { key -> if (previous.get(key) != next.get(key) && key in mutable.value.personalLink.capabilities?.fields.orEmpty()) personalFields[key] = ++personalSequence }
+        }
+        pendingPersonal = normalized
+        mutable.update { it.copy(preferences = it.preferences.copy(personal = normalized)) }
+        val deviceKey = mutable.value.device?.key
+        viewModelScope.launch { app.preferences.setPersonal(normalized) }
+        personalDraftJob?.cancel()
+        if (deviceKey != null) personalDraftJob = viewModelScope.launch {
+            delay(250)
+            try { personalDraftLock.withLock { ensureActive(); withContext(Dispatchers.IO) { val context = coroutineContext; SecretStore(app).put("personal-draft:$deviceKey", normalized.json().toByteArray(), context::ensureActive) } } }
+            catch (e: Exception) { if (e is CancellationException) throw e; if (mutable.value.device?.key == deviceKey) mutable.update { it.copy(error = "此电视的手机草稿加密保存未完成，原草稿保留") } }
+        }
+        schedulePersonal()
+    }
+    fun discardPersonal() { personalPreviewEpoch++; personalLiveJob?.cancel(); personalFields.clear(); personalSequence++; pendingPersonal = null; viewModelScope.launch { app.preferences.discardPersonal() } }
+    fun addMedia(value: PersonalMedia) {
+        val media = (mutable.value.preferences.media + value).distinctBy { it.id }.take(100)
+        mutable.update { it.copy(preferences = it.preferences.copy(media = media)) }
+        viewModelScope.launch { app.preferences.setMedia(media) }
+    }
+    fun setLive(value: Boolean) {
+        if (!mutable.value.personalSettingsReady || mutable.value.busy) return
+        viewModelScope.launch { app.preferences.setLive(value) }
+    }
+    fun setUiActive(value: Boolean) { uiActive = value; if (!value) personalLiveJob?.cancel() }
+    private fun schedulePersonal() {
+        personalLiveJob?.cancel()
+        if (!uiActive || !mutable.value.preferences.live || !mutable.value.personalSettingsReady || personalFields.isEmpty()) return
+        val binding = mutable.value.personalLink.binding ?: return
+        personalLiveJob = viewModelScope.launch {
+            delay(220)
+            state.first { !it.busy || it.device?.key != binding.peer.deviceKey }
+            if (uiActive && mutable.value.device?.key == binding.peer.deviceKey && mutable.value.personalSettingsReady) applyPersonal()
+        }
+    }
+    private fun verifiedSettingsPeer(session: AdbClient, device: DeviceSnapshot, pkg: String): VerifiedServicePeer {
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv") && device.uniqueIdentity)
+        val installed = session.packageState(pkg, device.user) ?: error("请先安装支持手机设置连接的 QuietTV")
+        require(installed.installed && installed.enabled in 0..1 && device.fingerprintHash.matches(Regex("[0-9a-f]{64}"))) { "当前用户的 QuietTV 或固件身份尚未核对" }
+        val archive = installedArtifact(session, installed, device.api, {}, identityOnly = true)
+        return VerifiedServicePeer(device.key, device.user, device.endpoint.host, pkg, session.packageUid(pkg, device.user), installed.versionCode, device.fingerprintHash, archive.signers)
+    }
+    private fun assertSettingsSession(session: AdbClient, device: DeviceSnapshot, remote: SettingsClient) {
+        val peer = remote.binding.peer
+        require(peer.deviceKey == device.key && peer.androidUser == device.user && peer.fingerprintHash == device.fingerprintHash &&
+            session.packageState(peer.packageName, device.user)?.let { it.installed && it.versionCode == peer.versionCode && it.enabled in 0..1 } == true && session.packageUid(peer.packageName, device.user) == peer.uid) { "设置目标的应用或用户状态已变化，请重新连接设置服务" }
+    }
+    fun bindPersonal(raw: String) {
+        if (raw.toByteArray().size !in 1..8192) { mutable.update { it.copy(error = "连接二维码大小无效") }; return }
+        execute("BIND_SETTINGS", "授权电视设置访问", write = true, summary = "电视已批准此手机的设置访问  能力与配置已读取  尚未应用手机预览",
+            work = { session, device, c ->
+                val pkg = JSONObject(raw).getString("packageName")
+                val peer = verifiedSettingsPeer(session, device, pkg)
+                val binding = ServiceOffer.parse(raw, peer).use { offer ->
+                    c("settings:${peer.uid}", "仅请求设置与素材访问", "电视明确确认  独立凭据保存  不授予 ADB 权限")
+                    SettingsClient.bind(offer, ClientIdentity(), SecretStore(app), c::checkActive) { phase -> mutable.update { it.copy(phase = phase) } }
+                }
+                saveDocument("settings-binding:${device.key}", "SETTINGS_BINDING", binding.json())
+                val remote = SettingsClient(binding, SecretStore(app))
+                try { val caps = remote.handshake(c::checkActive); val snapshot = remote.read(c::checkActive); Triple(remote, caps, snapshot) }
+                catch (e: Exception) { remote.close(); throw e }
+            }, apply = { (remote, caps, snapshot) ->
+                settingsClient?.close(); settingsClient = remote; personalFields.clear(); personalBaseline = null
+                mutable.update { it.copy(personalLink = PersonalLink("READY_TO_LOAD", remote.binding, caps, snapshot, false, "设置访问已授权，请读取电视配置后开始调整")) }
+            })
+    }
+    fun connectPersonal() = execute("READ_SETTINGS_SERVICE", "核对电视设置服务", summary = "设置服务身份、授权与当前修订已读回  未应用手机草稿",
+        work = { session, device, c ->
+            val binding = dao.item("settings-binding:${device.key}")?.json?.let(ServiceBinding::parse) ?: error("此电视尚无手机设置授权，请扫描电视的连接二维码")
+            val route = mutable.value.remoteBinding?.takeIf { mutable.value.remoteConnected }
+            val actualPeer = verifiedSettingsPeer(session, device, binding.peer.packageName)
+            require((if(route!=null) actualPeer.copy(host=binding.peer.host) else actualPeer) == binding.peer) { "电视应用、用户、固件或连接地址已变化，请重新扫描连接二维码" }
+            if(route!=null) require(route.service.peer == binding.peer && route.service.tvId == binding.tvId && route.service.certificatePin == binding.certificatePin) { "设置授权与远程绑定不是同一电视服务，请在电视旁重新核对" }
+            val remote = if(route==null) SettingsClient(binding, SecretStore(app)) else SettingsClient(binding,SecretStore(app),route.origin) { host,port ->
+                require(host.removeSurrounding("[","]") == route.ip && port == route.port)
+                RemoteNodeService.core(app).dial(BoundRemoteEndpoint(route.nodeId,route.ip,route.port))
+            }
+            try { val caps = remote.handshake(c::checkActive); val snapshot = remote.read(c::checkActive); Triple(remote, caps, snapshot) }
+            catch (e: Exception) { remote.close(); throw e }
+        }, apply = { (remote, caps, snapshot) ->
+            settingsClient?.close(); settingsClient = remote; personalFields.clear(); personalBaseline = null
+            mutable.update { it.copy(personalLink = PersonalLink("READY_TO_LOAD", remote.binding, caps, snapshot, false, "已读取电视当前修订，手机原预览尚未发送")) }
+        })
+    private fun mediaMap(device: String): MutableMap<String, String> {
+        val raw = dao.item("settings-media:$device")?.json ?: "{}"
+        val json = JSONObject(raw); return json.keys().asSequence().associateWith { json.getString(it) }.toMutableMap()
+    }
+    private fun saveMediaMap(device: String, values: Map<String, String>) = saveDocument("settings-media:$device", "SETTINGS_MEDIA", JSONObject(values).toString())
+    private fun phoneSettings(snapshot: SettingsSnapshot, mappings: Map<String, String>, media: List<PersonalMedia>, previous: PersonalSettings): PersonalSettings {
+        val values = JSONObject(previous.json())
+        snapshot.values.keys().forEach { key ->
+            val value = snapshot.values.get(key)
+            val display = if (key in setOf("wallpaper", "staticWallpaper", "saverMedia") && value is String && (value.startsWith("asset:") || value == "daily"))
+                media.firstOrNull { mappings[it.id] == value }?.id ?: value
+                else if (key == "avatarImage" && value is String && value.startsWith("asset:")) mappings.entries.firstOrNull { it.value == value && it.key.startsWith("content://${app.packageName}.personalmedia/") }?.key ?: ""
+                else value
+            values.put(key, display)
+        }
+        return PersonalSettings.parse(values.toString())
+    }
+    fun loadPersonalFromTv() {
+        val remote = settingsClient ?: return
+        val previewEpoch = personalPreviewEpoch
+        execute("LOAD_PERSONAL_PREVIEW", "载入电视配置", summary = "电视配置与可读素材缩略图已载入手机  原手机预览另存  未修改电视",
+            work = { session, device, c ->
+                assertSettingsSession(session, device, remote)
+                val caps = remote.handshake(c::checkActive); val snapshot = remote.read(c::checkActive)
+                val mappings = mediaMap(remote.binding.storageScope); val library = mutable.value.preferences.media.toMutableList()
+                val ids = listOf("wallpaper", "staticWallpaper", "saverMedia", "avatarImage").mapNotNull { snapshot.values.opt(it) as? String }.filter { it.startsWith("asset:") || it == "daily" }.distinct()
+                for (id in ids) {
+                    val entry = remote.thumbnail(app, id, c::checkActive).copy(id = "tv:${device.key.take(16)}:$id")
+                    library.removeAll { it.id == entry.id }; library.add(entry); mappings[entry.id] = id; mappings[entry.uri] = id
+                }
+                saveMediaMap(remote.binding.storageScope, mappings)
+                val previous = mutable.value.preferences.personal
+                SecretStore(app).put("personal-preview-before:${device.key}", previous.json().toByteArray())
+                val phone = phoneSettings(snapshot, mappings, library, previous)
+                Triple(phone, library.take(100), snapshot) to caps
+            }, apply = { (values, caps) ->
+                val (phone, media, snapshot) = values
+                if (previewEpoch != personalPreviewEpoch) {
+                    mutable.update { it.copy(personalLink = it.personalLink.copy(status = "READY_TO_LOAD", loaded = false, snapshot = snapshot, capabilities = caps, message = "读取期间手机预览有新调整，保留预览，请再次确认载入")) }
+                    return@execute
+                }
+                personalFields.clear(); personalBaseline = phone; pendingPersonal = phone
+                val merged = (media + mutable.value.preferences.media).distinctBy { it.id }.take(100)
+                val readAt = System.currentTimeMillis()
+                val source = mutable.value.device?.let { "${it.model}  用户 ${it.user}" }.orEmpty()
+                mutable.update { it.copy(preferences = it.preferences.copy(personal = phone, media = merged, personalDirty = false, personalPreviewAvailable = true, personalReadAt = readAt, personalSource = source), personalLink = it.personalLink.copy(status = "READY", loaded = true, snapshot = snapshot, capabilities = caps, message = "已载入电视配置  后续调整按当前修订提交")) }
+                viewModelScope.launch { app.preferences.setMedia(merged); app.preferences.acknowledgePersonal(phone, source = source, readAt = readAt) }
+            })
+    }
+    fun restorePersonalPhoneDraft() {
+        val key = mutable.value.device?.key ?: return
+        if (mutable.value.busy) return
+        viewModelScope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) { SecretStore(app).read("personal-draft:$key") } ?: error("此电视尚无已保存的手机草稿")
+                try {
+                if (mutable.value.device?.key != key || mutable.value.busy) return@launch
+                val draft = PersonalSettings.parse(raw.toString(Charsets.UTF_8)); personalFields.clear(); personalBaseline = null; personalLiveJob?.cancel(); pendingPersonal = draft
+                mutable.update { it.copy(preferences = it.preferences.copy(personal = draft, personalPreviewAvailable = true, personalReadAt = 0, personalSource = ""), personalLink = it.personalLink.copy(status = "PREVIEW", loaded = false, message = "已载入此电视的手机草稿，尚未发送；读取电视配置后再调整")) }
+                app.preferences.setPersonal(draft, fromPhoneDraft = true)
+                } finally { raw.fill(0) }
+            } catch (e: Exception) { if (e is CancellationException) throw e; if (mutable.value.device?.key == key) mutable.update { it.copy(error = "手机草稿未能读取，当前预览保留") } }
+        }
+    }
+    fun applyPersonal() {
+        val remote = settingsClient ?: return
+        val link = mutable.value.personalLink
+        val baseline = personalBaseline ?: return
+        if (!mutable.value.personalSettingsReady || personalFields.isEmpty() || mutable.value.busy) return
+        val snapshot = link.snapshot ?: return
+        val fields = personalFields.toMap(); val phone = mutable.value.preferences.personal
+        execute("APPLY_PERSONAL", "应用个性化调整", write = true, summary = "本次设置已保存并读回  素材只在完整校验后引用",
+            work = { session, device, c ->
+                assertSettingsSession(session, device, remote)
+                val caps = remote.capabilities ?: error("设置能力尚未核对")
+                val patch = JSONObject(); val values = JSONObject(phone.json()); val mappings = mediaMap(remote.binding.storageScope)
+                val library = mutable.value.preferences.media.toMutableList(); var marked = false; var mediaCommitted = 0
+                val request = UUID.randomUUID().toString()
+                fun mark() { if (!marked) {
+                    saveDocument("settings-request:$request", "SETTINGS_REQUEST", JSONObject().put("deviceKey", device.key).put("user", device.user).put("bindingId", remote.binding.bindingId).put("requestId", request).put("baseRevision", snapshot.revision).put("taskId", c.taskId).put("mediaCommitted", 0).toString())
+                    SecretStore(app).put("settings-request:$request", JSONObject().put("phone", phone.json()).put("baseline", baseline.json()).toString().toByteArray())
+                    c("settings-request:$request", "revision=${snapshot.revision} fields=" + fields.keys.sorted().joinToString(","), "保存并读回新修订  不记录问候语或素材内容"); marked = true
+                } }
+                for (field in fields.keys) {
+                    var value: Any = values.get(field)
+                    if (field in setOf("wallpaper", "staticWallpaper", "saverMedia", "avatarImage") && value is String && value.isNotEmpty() && value !in caps.mediaIds) {
+                        val ref = value
+                        val known = mappings[ref]?.takeIf { it in remote.capabilities?.mediaIds.orEmpty() }
+                        value = known ?: run {
+                            val local = if (field == "avatarImage") PersonalMedia(ref, "头像", "image", ref) else library.firstOrNull { it.id == ref } ?: error("所选手机素材无法读取")
+                            require(local.previewKind == "full") { "此项仅为电视素材缩略图，请选择原始素材" }
+                            val kind = if (field == "avatarImage") "avatar" else local.kind
+                            require(kind in caps.mediaKinds) { "电视尚不支持所选素材类型，保留手机预览" }
+                            val material = PersonalAssets.prepare(app, Uri.parse(local.uri), kind, caps.maximumMediaBytes, c::checkActive)
+                            val hash = ApkInspector.sha256(material.file)
+                            val pending = dao.items("SETTINGS_UPLOAD").map { it to JSONObject(it.json) }.firstOrNull { (_, json) -> json.optString("deviceKey") == device.key && json.optString("bindingId") == remote.binding.bindingId && json.optString("sha256") == hash && json.optString("state") != "COMMITTED" }
+                            val recovered = pending?.let { (record, json) ->
+                                val (state, asset) = remote.uploadResult(json.getString("uploadId"), material.file.length(), hash, c::checkActive)
+                                require(state != "UNKNOWN") { "上次素材传输结果未知，停止新传输，请先核对电视资料库" }
+                                saveDocument(record.key, "SETTINGS_UPLOAD", json.put("state", state).apply { if (asset != null) put("assetId", asset) }.toString()); asset
+                            }
+                            mark()
+                            val asset = recovered ?: remote.upload(material.file, kind, material.mime, c::checkActive, { n -> mutable.update { it.copy(phase = "正在传输素材  $n / ${material.file.length()} 字节") } }) { upload ->
+                                saveDocument("settings-upload:${c.taskId}", "SETTINGS_UPLOAD", JSONObject().put("deviceKey", device.key).put("bindingId", remote.binding.bindingId).put("uploadId", upload).put("sha256", hash).put("bytes", material.file.length()).put("state", "ALLOCATED").toString())
+                            }
+                            if (recovered == null) {
+                                mediaCommitted++
+                                dao.item("settings-upload:${c.taskId}")?.let { record -> saveDocument(record.key, "SETTINGS_UPLOAD", JSONObject(record.json).put("state", "COMMITTED").put("assetId", asset).toString()) }
+                                dao.item("settings-request:$request")?.let { record -> saveDocument(record.key, "SETTINGS_REQUEST", JSONObject(record.json).put("mediaCommitted", mediaCommitted).toString()) }
+                            }
+                            mappings[ref] = asset; mappings[material.uri] = asset; saveMediaMap(remote.binding.storageScope, mappings)
+                            if (field != "avatarImage") { library.removeAll { it.id == local.id }; library.add(local.copy(uri = material.uri, bytes = material.file.length())) }
+                            asset
+                        }
+                    }
+                    patch.put(field, value)
+                }
+                mark(); c.checkActive()
+                SecretStore(app).put("settings-request:$request", JSONObject().put("phone", phone.json()).put("baseline", baseline.json()).put("wirePatch", patch).toString().toByteArray())
+                mutable.update { it.copy(phase = "正在提交并核对设置  修订 ${snapshot.revision}") }
+                val actual = remote.apply(request, snapshot.revision, patch, c::checkActive)
+                if (actual.values.optString("wallpaper") == "daily" && patch.optString("wallpaper") == "daily") {
+                    val entry = remote.thumbnail(app, "daily", c::checkActive).copy(id = "tv:${device.key.take(16)}:daily")
+                    library.removeAll { it.id == entry.id }; library.add(entry); mappings[entry.id] = "daily"; mappings[entry.uri] = "daily"; saveMediaMap(remote.binding.storageScope, mappings)
+                }
+                val newBaseline = phoneSettings(actual, mappings, library, baseline)
+                Triple(actual, newBaseline, library.take(100))
+            }, apply = { (actual, newBaseline, media) ->
+                val current = JSONObject(mutable.value.preferences.personal.json()); val accepted = JSONObject(newBaseline.json())
+                fields.forEach { (key, sequence) -> if (personalFields[key] == sequence) { personalFields.remove(key); current.put(key, accepted.get(key)) } }
+                val draft = PersonalSettings.parse(current.toString()); personalBaseline = newBaseline; pendingPersonal = draft
+                val merged = (media + mutable.value.preferences.media).distinctBy { it.id }.take(100)
+                val readAt = System.currentTimeMillis()
+                val source = mutable.value.device?.let { "${it.model}  用户 ${it.user}" }.orEmpty()
+                mutable.update { it.copy(preferences = it.preferences.copy(personal = draft, media = merged, personalReadAt = readAt, personalSource = source), personalLink = it.personalLink.copy(status = "SYNCED", snapshot = actual, capabilities = remote.capabilities, message = "本次调整已保存并读回", appliedAt = readAt)) }
+                viewModelScope.launch { app.preferences.setMedia(merged); app.preferences.acknowledgePersonal(newBaseline, draft, source, readAt) }
+                schedulePersonal()
+            })
+    }
+    fun reconcilePersonal(taskId: Long) {
+        val remote = settingsClient ?: return
+        execute("CHECK_PERSONAL_RESULT", "核对上次设置结果", summary = "原设置请求的保存回执已核对  未重发旧调整  当前配置需另行读取",
+            work = { session, device, c ->
+                assertSettingsSession(session, device, remote)
+                val task = dao.task(taskId) ?: error("原任务记录不存在")
+                require(task.kind == "APPLY_PERSONAL" && task.sent && task.deviceKey == device.key && task.androidUser == device.user && task.target.startsWith("settings-request:")) { "原设置任务与当前设备或用户不同" }
+                val request = task.target.removePrefix("settings-request:")
+                val meta = dao.item("settings-request:$request")?.json?.let(::JSONObject) ?: error("原请求信息不足")
+                require(meta.getLong("taskId") == taskId && meta.getString("bindingId") == remote.binding.bindingId) { "原请求不属于此设置绑定" }
+                val actual = remote.requestResult(request, c::checkActive) ?: error("电视未保留此请求的确定结果，不自动重发")
+                val secret = SecretStore(app).read("settings-request:$request") ?: error("原设置计划不足，保留待核对")
+                try {
+                    val patch = JSONObject(secret.toString(Charsets.UTF_8)).getJSONObject("wirePatch")
+                    require(actual.saved && patch.keys().asSequence().all { patch.get(it) == actual.values.get(it) }) { "原请求回执与保存计划不匹配，保留待核对" }
+                } finally { secret.fill(0) }
+                dao.updateTask(task.id, "COMPLETED", "原设置请求的确定保存回执已查询  未重发  不代表当前配置未再改变", true, device.key, System.currentTimeMillis()); actual
+            }, apply = { actual -> personalFields.clear(); personalBaseline = null; mutable.update { it.copy(personalLink = it.personalLink.copy(status = "READY_TO_LOAD", loaded = false, snapshot = actual, message = "原请求结果已核对，请重新载入电视当前配置")) } })
+    }
+    fun revokePersonal() {
+        val remote = settingsClient ?: return
+        execute("REVOKE_SETTINGS", "解除此手机的设置授权", write = true, summary = "电视已确认撤销本设置绑定  本机对应凭据已失效",
+            work = { session, device, c -> assertSettingsSession(session, device, remote); c("settings-binding:${remote.binding.bindingId}", "已认证的设置绑定", "此绑定已撤销"); remote.revoke(c::checkActive) },
+            apply = { remote.close(); settingsClient = null; personalFields.clear(); personalBaseline = null; personalLiveJob?.cancel(); mutable.update { it.copy(personalLink = PersonalLink(message = "此手机的设置授权已解除")) } })
+    }
+    fun setAutoUpdate(value: Boolean) { viewModelScope.launch { app.preferences.setAutoUpdate(value) } }
+    fun setPreview(value: Preferences) {
+        mutable.update { it.copy(preferences = value) }
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch { delay(200); app.preferences.setPreview(value) }
+    }
+    fun search() {
+        if (mutable.value.busy) return
+        searchJob?.cancel()
+        mutable.update { it.copy(searching = true, discoveries = emptyList(), searchMessage = "正在搜索局域网 ADB 服务") }
+        discovery.start(found = { device -> mutable.update { old ->
+            old.copy(discoveries = (old.discoveries.filterNot { it.host == device.host && it.port == device.port && it.kind == device.kind } + device).take(30))
+        } }, failed = { mutable.update { it.copy(searching = false, searchMessage = "搜索不可用，请检查局域网权限或使用 IP 连接") } })
+        searchJob = viewModelScope.launch {
+            delay(8000); discovery.close()
+            mutable.update { it.copy(searching = false, searchMessage = if (it.discoveries.isEmpty()) "没有发现广播服务，可使用 IP 连接" else "选择设备后仍需授权并核对身份") }
+        }
+    }
+    fun stopSearch() { searchJob?.cancel(); discovery.close(); mutable.update { it.copy(searching = false) } }
+
+    fun saveAi(endpoint:String,model:String,key:String) {
+        if(mutable.value.ai.busy || mutable.value.ai.saving) return
+        mutable.update { it.copy(ai=it.ai.copy(saving=true)) }
+        viewModelScope.launch {
+            try {
+                val config=AiConfig(endpoint.trim(),model.trim())
+                withContext(Dispatchers.IO) {
+                    if(key.isNotEmpty()) { require(key.length in 8..4096 && key.all {it.code in 33..126}) { "请填写有效 API Key" }; val bytes=key.toByteArray();try{SecretStore(app).put(config.credentialName,bytes)}finally{bytes.fill(0)} }
+                    else { require(config.endpoint==mutable.value.ai.config?.endpoint && mutable.value.ai.hasKey) { "请为此服务地址填写 API Key" } }
+                    saveDocument("ai-config","AI_CONFIG",config.json())
+                }
+                mutable.update { it.copy(ai=it.ai.copy(config=config,hasKey=true,saved=true,saving=false,message="模型配置已在本机保存  尚未发起模型请求")) }
+            } catch(e:Exception) { if(e is CancellationException)throw e;mutable.update { it.copy(ai=it.ai.copy(saved=false,saving=false,message="配置未能保存，请核对 HTTPS 地址、模型名称与访问凭据")) } }
+        }
+    }
+    fun clearAiKey() {
+        val config=mutable.value.ai.config ?: return
+        if(mutable.value.ai.saving) return
+        stopAi()
+        mutable.update { it.copy(ai=it.ai.copy(hasKey=false,message="正在移除此手机的模型凭据")) }
+        viewModelScope.launch { try { withContext(Dispatchers.IO){SecretStore(app).revoke(config.credentialName)};mutable.update{it.copy(ai=it.ai.copy(hasKey=false,saved=false,message="此手机的模型凭据已移除"))} }catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(ai=it.ai.copy(message="凭据移除未完成，请重试"))}} }
+    }
+    fun aiContext(includeApp:Boolean):String {
+        val s=mutable.value
+        return buildString {
+            s.device?.let { appendLine("设备：${it.manufacturer.take(80)} ${it.model.take(80)}  Android ${it.release.take(40)}  API ${it.api}  当前用户 ${it.user}") } ?: appendLine("当前未连接电视，没有现场设备读取结果。")
+            appendLine("安装状态：${if(!s.installRead) "未读取" else s.setup?.let { "QuietTV ${it.versionCode}  已读取，配置${if(it.configured) "已保存" else "尚未完成"}  使用观察${it.checks.count { c->c.value=="PASS" }}/4" } ?: "当前用户未安装"}")
+            appendLine("默认桌面配置资格：${if(s.homeSupported) "现场接口已核对，实际使用需另验" else "尚未核对或不支持"}")
+            if(includeApp) s.appDetails?.let { appendLine("用户选择的应用：${it.state.packageName}  版本 ${it.state.versionCode}  当前用户已安装 ${it.state.installed}  启用状态 ${it.state.enabled}") }
+            appendLine("系统组件资格来自本机精确规则，模型不能新增规则或改变资格。没有截图、IP、设备序列号、密钥、完整应用列表或文件内容。")
+        }.take(8000)
+    }
+    fun askAi(question:String,context:String,expectedKey:String?) {
+        val current=mutable.value.ai;val config=current.config ?: return
+        if(current.busy || current.saving || !current.hasKey || mutable.value.device?.key!=expectedKey) { mutable.update{it.copy(ai=it.ai.copy(message="目标或模型状态已变化，请重新预览请求"))};return }
+        if(question.isBlank() || question.length>2000 || context.length>8000)return
+        val client=AiClient(config,SecretStore(app));aiClient=client
+        mutable.update{it.copy(ai=it.ai.copy(busy=true,question=question,answer="",message="正在请求 ${config.destination}",usage="",targetKey=expectedKey,sourceContext=context))}
+        aiJob=viewModelScope.launch {
+            try {
+                val result=withContext(Dispatchers.IO){ client.ask(question,context,coroutineContext::ensureActive) { text->mutable.update { old->if(aiClient===client) old.copy(ai=old.ai.copy(answer=text)) else old } } }
+                mutable.update{it.copy(ai=it.ai.copy(busy=false,answer=result.text,message=result.outcome,usage=result.usage))}
+            } catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(ai=it.ai.copy(busy=false,message="模型请求未完成，已收到内容保留。请核对网络、服务协议、访问凭据或额度。"))}}
+            finally {client.close();if(aiClient===client)aiClient=null}
+        }
+    }
+    fun stopAi() { aiClient?.close();aiClient=null;aiJob?.cancel();aiJob=null;mutable.update{it.copy(ai=it.ai.copy(busy=false,message=if(it.ai.busy) "已停止本次模型请求  已收到内容保留" else it.ai.message))} }
+
+    fun bindRemote(raw: String) {
+        if(raw.toByteArray().size !in 1..8192) return
+        execute("BIND_REMOTE", "绑定电视远程访问", write = true, summary = "应用远程绑定与电视节点已核对  ADB管理授权仍需独立连接",
+            work = { session,device,c ->
+                require(!mutable.value.remoteConnected) { "首次绑定请使用已核对的局域网连接" }
+                val peer = verifiedSettingsPeer(session,device,JSONObject(raw).getString("packageName"))
+                val service = ServiceOffer.parse(raw,peer,audience="remote").use { offer ->
+                    c("remote-binding:${peer.uid}","仅请求本手机的远程访问","电视批准此绑定  独立ADB授权不受替代")
+                    SettingsClient.bind(offer,ClientIdentity(),SecretStore(app),c::checkActive) { phase -> mutable.update { it.copy(phase=phase) } }
+                }
+                val binding = RemoteBindingClient.readLan(service,SecretStore(app),c::checkActive)
+                saveDocument("remote-binding:${device.key}","REMOTE_BINDING",binding.json()); binding
+            }, apply = { binding -> mutable.update { it.copy(remoteBinding=binding,remoteCheckedAt=0) } })
+    }
+    fun connectRemote() { val binding = mutable.value.remoteBinding ?: return; connect(binding.ip,binding.port.toString(),remote=binding) }
+    fun remotePaused() { if(mutable.value.remoteConnected) disconnect("内置远程已暂停  绑定与恢复记录保留") }
+    fun checkRemote() = execute("CHECK_REMOTE", "核对异地管理连接", summary = "手机移动网络、绑定节点、实际ADB身份及当前用户已读回  电视画面需现场确认",
+        work = { session,device,c ->
+            require(mutable.value.remoteConnected) { "请先通过内置节点连接电视" }
+            val network = connectivity.activeNetwork; val caps = network?.let(connectivity::getNetworkCapabilities)
+            require(caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) { "手机当前并非已核对的移动网络，请切换后再检查" }
+            requireNotNull(remoteClient).check(c::checkActive); require(session.inspect(device.endpoint).key == device.key) { "实际ADB身份已变化" }; System.currentTimeMillis()
+        }, apply = { time -> mutable.update { it.copy(remoteCheckedAt=time) } })
+    fun revokeRemote() = execute("REVOKE_REMOTE", "撤销此手机的电视远程绑定", write = true, summary = "电视已确认撤销此应用远程绑定  组网账号与独立ADB授权保留",
+        work = { session,device,c ->
+            val binding = mutable.value.remoteBinding ?: error("没有远程绑定")
+            require(device.key == binding.service.peer.deviceKey && device.user == binding.service.peer.androidUser) { "当前电视与撤销目标不同" }
+            assertSettingsSession(session,device,SettingsClient(binding.service,SecretStore(app)).also { it.close() })
+            c("remote-binding:${binding.service.bindingId}","已认证远程绑定","电视撤销此绑定与活动桥接")
+            RemoteBindingClient(binding,SecretStore(app),RemoteNodeService.core(app)).use { it.revoke(c::checkActive) }
+            saveDocument("remote-binding:${device.key}","REMOTE_REVOKED",binding.json())
+        }, apply = { if(mutable.value.remoteConnected) disconnect("此手机的电视远程绑定已撤销"); mutable.update { it.copy(remoteBinding=null,remoteCheckedAt=0) } })
+
+    fun connect(address: String, port: String, pairingPort: String? = null, pairingCode: String? = null, remote: RemoteBinding? = null) {
+        if (!mutable.value.ready || mutable.value.busy) return
+        val approval = pendingIdentityApproval; pendingIdentityApproval = null
+        val endpoint = try { Endpoint.parse(address, port) } catch (e: IllegalArgumentException) {
+            mutable.update { it.copy(error = e.message) }; return
+        }
+        val pairEndpoint = try {
+            if (pairingPort == null) null else {
+                require(pairingCode?.matches(Regex("[0-9]{6}")) == true) { "请输入电视显示的六位配对码" }
+                Endpoint.parse(address, pairingPort)
+            }
+        } catch (e: IllegalArgumentException) { mutable.update { it.copy(error = e.message) }; return }
+        stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
+        mutable.update { it.copy(busy = true, device = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视", personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
+        val bridge = remote?.let { RemoteBindingClient(it, SecretStore(app), RemoteNodeService.core(app)) }; remoteClient = bridge
+        val session = AdbClient(AdbTls::upgrade, if(bridge != null) ({ _: Endpoint -> bridge.openAdb { operation?.ensureActive() } }) else null); client = session
+        operation = viewModelScope.launch {
+            var taskId: Long? = null
+            var interrupted = false
+            var pairingSent = false
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    taskId = dao.insertTask(TaskEntry().apply {
+                        createdAt = now; updatedAt = now; writeOperation = pairEndpoint != null
+                        if (pairEndpoint != null) { kind = "PAIR_AND_CONNECT"; title = "配对并核对电视" }
+                    })
+                    dao.updateTask(taskId!!, "CONNECTING", "正在建立 ADB 通道", false, "", now)
+                    val identity = IdentityStore(app).load()
+                    if (pairEndpoint != null) {
+                        check(dao.prepareSend(taskId!!, "adb-pair:${pairEndpoint.host}:${pairEndpoint.port}", "新配对授权尚未核对", "配对后仍需 TLS 连接与设备核对", -1, System.currentTimeMillis()) == 1)
+                        pairingSent = true
+                        val pair = AdbPairing(); pairingClient = pair
+                        try {
+                            ensureActive()
+                            mutable.update { it.copy(phase = "正在配对  请保持电视配对页面有效") }
+                            pair.pair(pairEndpoint, requireNotNull(pairingCode).toByteArray(Charsets.US_ASCII), identity)
+                        } finally { pair.close(); if (pairingClient === pair) pairingClient = null }
+                        ensureActive()
+                        mutable.update { it.copy(phase = "已完成配对  正在连接并核对身份") }
+                    }
+                    ensureActive()
+                    session.connect(endpoint, identity, requireTls = pairEndpoint != null || approval?.takeIf { it.endpoint == endpoint }?.tls == true) {
+                        mutable.update { it.copy(phase = "请在电视上允许此手机的调试授权") }
+                        dao.updateTask(taskId!!, "AUTHORIZING", "等待电视授权", pairingSent, "", System.currentTimeMillis())
+                    }
+                    mutable.update { it.copy(phase = "正在核对设备与安卓用户") }
+                    dao.updateTask(taskId!!, "READING", "读取设备身份和当前用户", pairingSent, "", System.currentTimeMillis())
+                    val snapshot = session.inspect(endpoint)
+                    if(remote != null) {
+                        require(snapshot.uniqueIdentity && snapshot.key == remote.service.peer.deviceKey && snapshot.user == remote.service.peer.androidUser) { "远程ADB目标与已绑定电视不同，停止连接" }
+                        require(verifiedSettingsPeer(session,snapshot,remote.service.peer.packageName).copy(host = remote.service.peer.host) == remote.service.peer) { "远程电视应用或固件已变化，请在电视旁重新绑定" }
+                    }
+                    dao.identifyTask(taskId!!, snapshot.key, snapshot.user)
+                    val previous = dao.devices().firstOrNull { it.host == endpoint.host && it.port == endpoint.port }
+                    val confirmed = approval?.takeIf { it.endpoint == endpoint }
+                    if (!identityMatches(previous?.identityKey, snapshot.key, confirmed?.previousKey, confirmed?.newKey)) {
+                        mutable.update { it.copy(identityConflict = IdentityConflict(requireNotNull(previous), snapshot, session.tlsNegotiated)) }
+                        throw IOException("此地址的设备或固件身份已变化，请核对后使用新的设备连接信息")
+                    }
+                    if (snapshot.uniqueIdentity && remote == null) dao.saveDevice(DeviceEntry().apply {
+                        identityKey = snapshot.key; manufacturer = snapshot.manufacturer; model = snapshot.model
+                        api = snapshot.api.toString(); release = snapshot.release; abi = snapshot.abi
+                        androidUser = snapshot.user.toString(); host = endpoint.host; this.port = endpoint.port; readAt = snapshot.readAt
+                    })
+                    dao.updateTask(taskId!!, "COMPLETED", if (snapshot.uniqueIdentity) if (pairingSent) "配对与 TLS 连接已完成  设备与当前用户已核对" else "设备与当前安卓用户已读取  未修改电视" else "设备信息已读取  缺少唯一标识  不保存设备绑定", pairingSent, snapshot.key, System.currentTimeMillis())
+                    snapshot
+                }
+                ensureActive()
+                mutable.update { it.copy(device = result, busy = false, phase = if(remote != null) "远程已连接" else "局域网已连接", error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
+            } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
+            catch (failure: Exception) {
+                session.close()
+                bridge?.close()
+                val message = errorMessage(failure)
+                taskId?.let { withContext(NonCancellable + Dispatchers.IO) {
+                    dao.updateTask(it, if (pairingSent) "UNKNOWN" else "FAILED", message, pairingSent, "", System.currentTimeMillis())
+                } }
+                if (client === session) mutable.update { it.copy(busy = false, device = null, remoteConnected = false, remoteCheckedAt = 0, phase = "连接未完成", error = message) }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    taskId?.let { id ->
+                        if (interrupted) dao.updateTask(id, if (pairingSent) "UNKNOWN" else "INTERRUPTED", if (pairingSent) "配对已停止  授权结果待核对  不自动重试" else "连接已停止  未修改电视", pairingSent, "", System.currentTimeMillis())
+                    }
+                    val records = dao.tasks(); val cached = dao.devices().firstOrNull()
+                    mutable.update { it.copy(records = records, cached = cached) }
+                }
+            }
+        }
+    }
+    fun confirmIdentityChange() {
+        if (mutable.value.busy) return
+        val conflict = mutable.value.identityConflict ?: return
+        pendingIdentityApproval = IdentityApproval(conflict.previous.identityKey, conflict.candidate.key, conflict.candidate.endpoint, conflict.tls)
+        connect(conflict.candidate.endpoint.host, conflict.candidate.endpoint.port.toString())
+    }
+    fun cancelIdentityChange() { pendingIdentityApproval = null; mutable.update { it.copy(identityConflict = null) } }
+    private fun saveDocument(key: String, kind: String, json: String) = dao.saveItem(SavedItem().apply {
+        this.key = key; this.kind = kind; this.json = json; updatedAt = System.currentTimeMillis()
+    })
+    private fun appChanges() = dao.items("APP_CHANGE").mapNotNull { runCatching { AppChange.parse(it.json) }.getOrNull() }
+    private fun saveAppChange(change: AppChange) = saveDocument("app-change:${change.id}", "APP_CHANGE", change.json())
+    private fun requireAppChangeSource(change: AppChange, device: DeviceSnapshot) {
+        val task = dao.task(change.taskId)
+        require(task != null && task.sent && task.writeOperation && task.kind == "PACKAGE_ACTION" && task.deviceKey == device.key && task.androidUser == device.user && task.target == change.pkg) { "原任务缺少已发送的匹配记录，停止恢复" }
+    }
+    fun readApp(pkg: String) = execute("READ_APP", "核对应用身份与资格", summary = "应用归档、当前用户状态、关键角色和本机命令能力已核对  未修改电视",
+        work = { s, d, c -> ApplicationManager(app).read(s, d, pkg, c::checkActive) }, apply = { details ->
+            mutable.update { old -> old.copy(appDetails = details, apps = old.apps.map { listed ->
+                if (listed.packageName == pkg && details != null) listed.copy(label = details.archive?.label, enabled = details.state.enabled, bytes = details.archive?.bytes) else listed
+            }) }
+        })
+    fun changeApp(action: AppAction, restorationId: String? = null) {
+        val details = mutable.value.appDetails ?: return
+        execute("PACKAGE_ACTION", when (action) { AppAction.OPEN -> "打开应用"; AppAction.STOP -> "停止应用运行"; AppAction.DISABLE -> "停用当前用户应用"; AppAction.ENABLE -> "启用当前用户应用";
+            AppAction.UNINSTALL -> "卸载当前用户应用"; else -> "按记录恢复应用" }, write = true,
+            summary = when (action) { AppAction.UNINSTALL -> "当前用户卸载已读回  APK 副本单独保存  账号与私有数据不能凭副本恢复"; AppAction.STOP -> "应用停止状态已读回  未更改启用与开机配置";
+                AppAction.OPEN -> "打开请求与前台应用身份已核对"; else -> "当前用户的安装或启用状态已读回  原状态记录保留" },
+            work = { s, d, c ->
+                val restoration = restorationId?.let { dao.item("app-change:$it")?.json?.let(AppChange::parse) }
+                restoration?.let { requireAppChangeSource(it, d) }
+                ApplicationManager(app).perform(s, d, details, action, restoration, c, ::saveAppChange) to appChanges()
+            }, apply = { (after, changes) -> mutable.update { it.copy(appDetails = after, appChanges = changes, appsRead = false, installRead = false,
+                apps = it.apps.mapNotNull { listed -> if (listed.packageName != details.state.packageName) listed else after?.takeIf { a -> a.state.installed }?.let { a -> ListedApp(listed.packageName, a.state.system, a.archive?.label, a.state.enabled, a.archive?.bytes) } }) } })
+    }
+    fun prepareAppRecovery(id: String) {
+        if (mutable.value.busy) return
+        val change = mutable.value.appChanges.firstOrNull { it.id == id && it.deviceKey == mutable.value.device?.key && it.status == "APPLIED" } ?: return
+        if (change.action == "UNINSTALL" && change.backup != null) {
+            val artifact = change.backup.copy(origin = "RECOVERY:$id")
+            mutable.update { it.copy(artifact = artifact, installPlan = null) }; prepareInstall()
+        } else readApp(change.pkg)
+    }
+    fun reconcileAppChange(id: String) = execute("CHECK_APP_CHANGE", "重新核对应用变更", summary = "已读取当前应用状态并核对记录  未重发变更指令",
+        work = { s, d, c ->
+            val change = dao.item("app-change:$id")?.json?.let(AppChange::parse) ?: error("应用变更记录不存在")
+            require(change.deviceKey == d.key && change.user == d.user && change.status == "PLANNED") { "此记录不是当前设备与用户的待核对项" }
+            val actual = ApplicationManager(app).read(s, d, change.pkg, c::checkActive)
+            if (dao.task(change.taskId)?.sent != true) {
+                saveAppChange(change.copy(status = "NOT_SENT")); return@execute actual to appChanges()
+            }
+            requireAppChangeSource(change, d)
+            if (actual != null) require(actual.state.versionCode == change.version && actual.archive?.signers == change.signers) { "应用身份或版本已变化，继续保留待核对状态" }
+            val matches = if (!change.expectedInstalled) actual?.state?.installed != true else actual?.state?.let { it.installed && it.enabled == change.expectedEnabled } == true
+            require(matches) { "当前现场不符合记录的预期状态，保留待核对，不自动重发或恢复" }
+            saveAppChange(change.copy(status = "APPLIED")); actual to appChanges()
+        }, apply = { (details, changes) -> mutable.update { it.copy(appDetails = details, appChanges = changes) } })
+    fun exportApk(destination: Uri, pkg: String, expectedDeviceKey: String) {
+        if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新核对导出目标") }; return }
+        execute("EXPORT_APK", "导出单 APK 副本", summary = "APK 副本已保存  包名、签名与字节摘要已核对  不包含账号或私有数据",
+            work = { s, d, c ->
+                val details = ApplicationManager(app).read(s, d, pkg, c::checkActive) ?: error("应用信息无法读取")
+                val artifact = details.archive ?: error("当前只支持导出完整单 APK，不生成缺少分包的副本")
+                require(!artifact.splitRequired && AppAction.EXPORT in details.eligibility.allowed) { "分包应用不能作为完整单 APK 导出" }
+                val digest = MessageDigest.getInstance("SHA-256"); var bytes = 0L
+                requireNotNull(app.contentResolver.openOutputStream(destination)).use { out -> File(artifact.path).inputStream().use { input ->
+                    val buffer = ByteArray(65536); while (true) { c.checkActive(); val n = input.read(buffer); if (n == -1) break; out.write(buffer, 0, n); digest.update(buffer, 0, n); bytes += n }
+                } }
+                require(bytes == artifact.bytes && digest.digest().joinToString("") { "%02x".format(it) } == artifact.sha256) { "导出字节校验未通过，请重新保存" }
+                val readback = MessageDigest.getInstance("SHA-256"); var count = 0L
+                (app.contentResolver.openInputStream(destination) ?: throw IOException("手机未提供副本读回，文件结果待核对")).use { input ->
+                    val b = ByteArray(65536); while (true) { c.checkActive(); val n = input.read(b); if (n == -1) break
+                        count += n; require(count <= artifact.bytes) { "导出文件读回长度超限" }; readback.update(b, 0, n)
+                    }
+                }
+                require(count == artifact.bytes && readback.digest().joinToString("") { "%02x".format(it) } == artifact.sha256) { "手机 APK 副本读回摘要未匹配，结果待核对" }
+            })
+    }
+    fun prepareRemoteApk(file: RemoteFile, key: String) {
+        if (mutable.value.device?.key != key) { mutable.update { it.copy(error = "文件所属设备已变化") }; return }
+        mutable.update { it.copy(artifact = null, installPlan = null) }
+        execute("READ_REMOTE_APK", "核对电视目录安装包", summary = "电视目录 APK 已复制核验并生成安装计划  尚未安装",
+            work = { s, d, c ->
+                require(d.user == 0 && file.regular && file.bytes in 1..MAX_APK_BYTES && file.name.endsWith(".apk", true)) { "当前仅支持已核对用户0的 Download 单 APK" }
+                require(s.listDownload().firstOrNull { it.path == file.path } == file) { "文件状态已变化，请刷新目录" }
+                val directory = File(app.filesDir, "apk_artifacts"); check(directory.isDirectory || directory.mkdirs())
+                val target = File(directory, "tv-file-${UUID.randomUUID()}.apk")
+                val bytes = target.outputStream().use { s.pullDownload(file.path, it, file.bytes) { n -> c.checkActive(); mutable.update { old -> old.copy(phase = "正在读取安装包  $n / ${file.bytes} 字节") } } }
+                require(bytes == file.bytes && s.listDownload().firstOrNull { it.path == file.path } == file) { "读取期间文件发生变化，请重新核对" }
+                val artifact = ApkInspector(app).inspect(target, d.api, file.name).copy(origin = "TV_DOWNLOAD")
+                saveDocument("artifact:${artifact.id}", "ARTIFACT", artifact.json()); buildInstallPlan(s, d, artifact, c::checkActive)
+            }, apply = { plan -> mutable.update { it.copy(artifact = plan.artifact, installPlan = plan) } })
+    }
+    private suspend fun beginForeground(title: String): ForegroundTransfer {
+        val transfer = ForegroundTransfer(title) { disconnect("任务已停止，重新连接后先核对已发出的操作") }
+        app.foregroundTransfer = transfer
+        try {
+            app.startForegroundService(android.content.Intent(app, TransferService::class.java).putExtra("task", transfer.id))
+            withTimeout(5000) { transfer.ready.await() }
+            return transfer
+        } catch (e: Exception) { endForeground(transfer); throw e }
+    }
+    private fun endForeground(transfer: ForegroundTransfer?) {
+        if (transfer != null && app.foregroundTransfer === transfer) {
+            app.foregroundTransfer = null; app.stopService(android.content.Intent(app, TransferService::class.java))
+        }
+    }
+    private fun <T> phoneTask(kind: String, title: String, summary: String, work: (TaskExecution) -> T, apply: (T) -> Unit) {
+        if (mutable.value.busy || !mutable.value.ready) return
+        val epoch = ++phoneEpoch
+        mutable.update { it.copy(busy = true, error = null, feedback = null, phase = title, activeTask = kind) }
+        operation = viewModelScope.launch {
+            var taskId: Long? = null; var foreground: ForegroundTransfer? = null
+            try {
+                foreground = beginForeground(title)
+                val value = withContext(Dispatchers.IO) {
+                    taskId = dao.insertTask(TaskEntry().apply { this.kind = kind; this.title = title; androidUser = -1; createdAt = System.currentTimeMillis(); updatedAt = createdAt })
+                    dao.updateTask(taskId!!, "READING", "手机任务正在执行", false, "", System.currentTimeMillis())
+                    val controls = TaskExecution(coroutineContext, taskId!!) { _, _, _ -> error("此手机读取任务不能发送电视写入") }
+                    val result = work(controls); controls.checkActive()
+                    dao.updateTask(taskId!!, "COMPLETED", summary, false, "", System.currentTimeMillis()); result
+                }
+                ensureActive(); if (epoch == phoneEpoch) { apply(value); mutable.update { it.copy(busy = false, phase = summary, activeTask = null, progress = null) } }
+            } catch (e: Exception) {
+                val message = if (e is CancellationException) "手机任务已停止  不自动重试" else errorMessage(e).takeIf { it.any { c -> c.code > 127 } } ?: "手机任务未完成，请检查来源、网络与空间"
+                withContext(NonCancellable + Dispatchers.IO) { taskId?.let { dao.updateTask(it, if (e is CancellationException) "INTERRUPTED" else "FAILED", message, false, "", System.currentTimeMillis()) } }
+                if (epoch == phoneEpoch) mutable.update { it.copy(busy = false, error = if (e is CancellationException) null else message, activeTask = null, mobileUpdate = it.mobileUpdate.copy(status = if (e is CancellationException) "INTERRUPTED" else "ERROR", message = message)) }
+                if (e is CancellationException) throw e
+            } finally {
+                endForeground(foreground)
+                withContext(NonCancellable + Dispatchers.IO) { val records = dao.tasks(); mutable.update { it.copy(records = records) } }
+            }
+        }
+    }
+    fun checkMobileUpdate() {
+        val repository = MobileUpdates(app)
+        val trusted = runCatching { repository.trust }
+        if (trusted.isFailure) { mutable.update { it.copy(mobileUpdate = MobileUpdateState("ERROR", "助手发布配置无法核对，请使用经过确认的分发包。")) }; return }
+        if (trusted.getOrNull() == null) { mutable.update { it.copy(mobileUpdate = MobileUpdateState("UNCONFIGURED", "助手的独立签名发布渠道尚未配置，当前不能确认最新版本。")) }; return }
+        phoneTask("CHECK_MOBILE_UPDATE", "检查助手版本", "助手独立发布清单已验签并核对当前包身份",
+            work = { c ->
+                val minimum = dao.item("mobile-update:revision")?.json?.toLongOrNull() ?: 1L
+                repository.check(minimum, c::checkActive).also { saveDocument("mobile-update:revision", "MOBILE_UPDATE", it.revision.toString()) }
+            }, apply = { catalog -> mutable.update { it.copy(mobileUpdate = MobileUpdateState(if (catalog.release == null) "CURRENT" else "AVAILABLE", if (catalog.release == null) "此受信发布通道暂无更高的适配构建。" else "已发现适配版本", catalog.release)) } })
+    }
+    fun downloadMobileUpdate() {
+        val release = mutable.value.mobileUpdate.release ?: return
+        phoneTask("DOWNLOAD_MOBILE_UPDATE", "下载助手更新", "助手更新包的清单、长度、摘要与完整APK签名已核验",
+            work = { c -> MobileUpdates(app).download(release, c::checkActive) { n -> mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = "DOWNLOADING", received = n)) } } },
+            apply = { file -> mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = "READY", path = file.absolutePath, message = "安装包已核验，等待系统安装确认")) } })
+    }
+    fun installMobileUpdate(launch: (Intent) -> Unit) {
+        if (mutable.value.busy) return
+        val release = mutable.value.mobileUpdate.release ?: return
+        val path = mutable.value.mobileUpdate.path ?: return
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            try {
+                launch(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+                mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(message = "按系统提示允许此来源后，返回并再次点击安装新版。")) }
+            } catch (_: Exception) { mutable.update { it.copy(error = "手机系统未提供此来源安装授权页面，请在系统设置中核对") } }
+            return
+        }
+        val epoch = ++phoneEpoch
+        mutable.update { it.copy(busy = true, error = null) }
+        operation = viewModelScope.launch {
+            var id: Long? = null; var marked = false
+            try {
+                withContext(Dispatchers.IO) {
+                    val repository = MobileUpdates(app); repository.validateFile(File(path), release)
+                    id = dao.insertTask(TaskEntry().apply { kind = "INSTALL_MOBILE_UPDATE"; title = "更新手机助手"; writeOperation = true; androidUser = -1; createdAt = System.currentTimeMillis(); updatedAt = createdAt })
+                    val json = org.json.JSONObject().put("taskId", id).put("packageName", app.packageName).put("versionCode", release.code).put("signers", org.json.JSONArray(release.signers))
+                    saveDocument("mobile-update:pending", "MOBILE_UPDATE", json.toString())
+                    ensureActive()
+                    check(dao.prepareSend(id!!, app.packageName, "phoneUid=${android.os.Process.myUid()} versionCode=${repository.installedCode()}", "versionCode=${release.code}", -1, System.currentTimeMillis()) == 1)
+                    marked = true
+                }
+                ensureActive()
+                val uri = FileProvider.getUriForFile(app, app.packageName + ".apkfiles", File(path))
+                launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                withContext(Dispatchers.IO) { dao.awaitInstaller(id!!, System.currentTimeMillis()) }
+                mutable.update { it.copy(busy = false, mobileUpdate = it.mobileUpdate.copy(status = "INSTALLER_PENDING", message = "等待系统安装确认，取消会保留当前助手与记录。")) }
+            } catch (e: Exception) {
+                withContext(NonCancellable + Dispatchers.IO) { id?.let { dao.updateTask(it, if (marked) "UNKNOWN" else "FAILED", "系统安装交接未完成，请重新核对当前版本", marked, "", System.currentTimeMillis()) } }
+                if (e is CancellationException) throw e
+                if (epoch == phoneEpoch) mutable.update { it.copy(busy = false, error = "系统安装交接未完成，请检查安装来源权限或稍后重试") }
+            } finally { withContext(NonCancellable + Dispatchers.IO) { val records = dao.tasks(); mutable.update { it.copy(records = records) } } }
+        }
+    }
+    fun finishMobileUpdate(returnedFromInstaller: Boolean) { viewModelScope.launch {
+        try { withContext(Dispatchers.IO) {
+            val pending = dao.item("mobile-update:pending")?.json?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } ?: return@withContext
+            val task = dao.task(pending.getLong("taskId")) ?: return@withContext
+            require(task.kind == "INSTALL_MOBILE_UPDATE" && pending.getString("packageName") == app.packageName) { "更新来源记录无法核对" }
+            if (task.state == "COMPLETED" || task.state == "NOT_COMPLETED") return@withContext
+            val repository = MobileUpdates(app)
+            val expected = pending.getJSONArray("signers").let { a -> (0 until a.length()).map { a.getString(it) }.sorted() }
+            val done = task.sent && pending.getString("packageName") == app.packageName && repository.installedCode() == pending.getLong("versionCode") && repository.installedSigners() == expected
+            dao.updateTask(task.id, if (done) "COMPLETED" else if (returnedFromInstaller) "NOT_COMPLETED" else "UNKNOWN",
+                if (done) "手机实际包身份、签名与新版构建号已读回" else "尚未读到待安装版本  当前助手与记录保留  不自动安装", task.sent, "", System.currentTimeMillis())
+            mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = if (done) "INSTALLED" else "READY", message = if (done) "手机助手已更新，实际版本已核对" else "尚未读到新版，请核对系统安装结果")) }
+            val records = dao.tasks(); mutable.update { it.copy(records = records) }
+        } } catch (e: Exception) { if (e is CancellationException) throw e; mutable.update { it.copy(error = "助手更新结果暂时无法核对，原记录保留") } }
+    } }
+    fun chooseApk(uri: Uri, name: String) {
+        if (mutable.value.busy || !mutable.value.ready) return
+        mutable.update { it.copy(busy = true, error = null, installPlan = null, phase = "正在读取手机安装包") }
+        operation = viewModelScope.launch {
+            try {
+                val artifact = withContext(Dispatchers.IO) {
+                    val inspector = ApkInspector(app)
+                    val context = coroutineContext
+                    val file = inspector.copy(uri, { n -> mutable.update { it.copy(phase = "正在准备安装包  $n 字节") } }, context::ensureActive)
+                    inspector.inspect(file, displayName = name).also { saveDocument("artifact:${it.id}", "ARTIFACT", it.json()) }
+                }
+                mutable.update { it.copy(artifact = artifact, busy = false, phase = "安装包已读取", feedback = "完整签名已核验  连接后核对目标兼容性") }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutable.update { it.copy(busy = false, error = errorMessage(e), phase = "安装包读取未完成") } }
+        }
+    }
+    private fun installedArtifact(session: AdbClient, pkg: PackageState, api: Int, active: () -> Unit, identityOnly: Boolean = false): ApkArtifact {
+        val path = if (pkg.paths.size == 1) pkg.paths.single() else if (identityOnly) pkg.paths.singleOrNull { it.endsWith("/base.apk") } else null
+        require(path != null) { "此应用包含分包，当前只支持完整单 APK" }
+        val cache = File(app.cacheDir, "inspect-${UUID.randomUUID()}.apk")
+        cache.outputStream().use { out -> session.pullInstalledApk(path, out) { active() } }
+        active()
+        return ApkInspector(app).inspect(cache, api).also {
+            require(it.packageName == pkg.packageName && it.versionCode == pkg.versionCode) { "已安装包身份或版本与系统状态不一致" }
+        }
+    }
+    private fun buildInstallPlan(session: AdbClient, device: DeviceSnapshot, artifact: ApkArtifact, active: () -> Unit): InstallPlan {
+        active(); require(!artifact.splitRequired) { "此文件属于分包应用，需要完整分包集合，当前不执行" }
+        require(artifact.minimumSdk <= device.api) { "安装包最低需要 Android API ${artifact.minimumSdk}，此电视为 ${device.api}" }
+        val verified = ApkInspector(app).inspect(File(artifact.path), device.api, artifact.name)
+        require(verified.sha256 == artifact.sha256 && verified.packageName == artifact.packageName && verified.signers == artifact.signers) { "手机安装包已变化，请重新选择" }
+        val abis = session.supportedAbis()
+        require(artifact.abis.isEmpty() || artifact.abis.any(abis::contains)) { "安装包原生架构与电视实际系统不兼容" }
+        val existing = session.packageState(artifact.packageName, device.user)
+        if (artifact.origin.startsWith("RECOVERY:")) {
+            val change = dao.item("app-change:${artifact.origin.removePrefix("RECOVERY:")}")?.json?.let(AppChange::parse) ?: error("恢复来源记录不存在")
+            requireAppChangeSource(change, device)
+            require(change.deviceKey == device.key && change.user == device.user && change.pkg == artifact.packageName && change.status == "APPLIED" &&
+                change.backup?.sha256 == artifact.sha256 && existing?.installed != true) { "APK 恢复来源与当前设备、用户或应用状态不同" }
+        }
+        val signers = existing?.let { installedArtifact(session, it, device.api, active).signers }.orEmpty()
+        require(existing == null || !existing.system) { "目标包属于系统应用，需精确固件适配后才能替换" }
+        require(signers.isEmpty() || signers == artifact.signers) { "安装包签名与已安装应用不同，停止覆盖升级" }
+        require(existing == null || artifact.versionCode >= existing.versionCode) { "安装包构建号低于现有版本，停止降级" }
+        val free = session.installSpace()
+        require(free >= artifact.bytes * 3 + 64L * 1024 * 1024) { "可用空间不足，需预留传输、系统安装与解包空间" }
+        val home = session.defaultHome(device.user, device.api)
+        return InstallPlan(artifact, device.key, device.user, existing, signers, home, session.canSetHome(device.api), free, abis, System.currentTimeMillis())
+    }
+    fun prepareInstall() {
+        val artifact = mutable.value.artifact ?: return
+        execute("PREPARE_INSTALL", "核对安装条件", summary = "安装计划已核对  尚未向电视发送安装写入",
+            work = { s, d, c -> buildInstallPlan(s, d, artifact, c::checkActive) }, apply = { plan -> mutable.update { it.copy(installPlan = plan, homeSupported = plan.homeSupported) } })
+    }
+    fun prepareRecommended() = execute("DOWNLOAD_QUIETTV", "获取 QuietTV 适配安装包", summary = "官方签名清单、文件摘要和安装条件已核对  尚未安装",
+        work = { s, d, c ->
+            val revision = dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L
+            val repository = ReleaseRepository(app)
+            val catalog = repository.catalog(revision, c::checkActive)
+            saveDocument("catalog:revision", "CATALOG", catalog.revision.toString())
+            val known = listOfNotNull(s.packageState("home.quiet.tv", d.user), s.packageState("com.coocaa.quiettv", d.user)).filter { it.installed }
+            require(known.size <= 1) { "检测到两个 QuietTV 包，请从本地选包并明确升级目标" }
+            val existing = known.singleOrNull()
+            val signers = existing?.let { installedArtifact(s, it, d.api, c::checkActive).signers }.orEmpty()
+            val selected = catalog.choose(d.api, s.supportedAbis(), existing?.packageName, existing?.versionCode ?: 0, signers)
+                ?: throw IOException("没有符合当前系统、签名和升级条件的官方测试包，可继续配置现有版本")
+            val file = repository.download(selected, c::checkActive) { n, total -> mutable.update { it.copy(phase = "正在下载安装包  $n / $total 字节", progress = TransferProgress(n, total)) } }
+            val artifact = ApkInspector(app).inspect(file, d.api, "QuietTV ${selected.versionName}").copy(origin = "SIGNED_RELEASE", revision = selected.revision)
+            require(artifact.packageName == selected.packageName && artifact.versionCode == selected.code && artifact.versionName == selected.versionName &&
+                artifact.signers == selected.signers && artifact.minimumSdk == selected.minSdk && artifact.abis.sorted() == selected.abis.sorted() && artifact.sha256 == selected.sha256 && artifact.bytes == selected.bytes) { "安装包实际身份与签名清单不一致" }
+            saveDocument("artifact:${artifact.id}", "ARTIFACT", artifact.json())
+            buildInstallPlan(s, d, artifact, c::checkActive)
+        }, apply = { plan -> mutable.update { it.copy(artifact = plan.artifact, installPlan = plan, homeSupported = plan.homeSupported) } })
+    fun installPrepared() {
+        val plan = mutable.value.installPlan ?: return
+        if (plan.deviceKey != mutable.value.device?.key || plan.user != mutable.value.device?.user || System.currentTimeMillis() - plan.createdAt > 300000) {
+            mutable.update { it.copy(error = "安装计划已过期或目标已变化，请重新核对", installPlan = null) }; return
+        }
+        execute("INSTALL_APK", "安装并读回应用", write = true, summary = "系统安装成功  包名、版本与签名已读回  未清除旧版数据",
+            work = { s, d, c ->
+                val fresh = buildInstallPlan(s, d, plan.artifact, c::checkActive)
+                require(fresh.existing?.json() == plan.existing?.json() && fresh.existingSigners == plan.existingSigners && fresh.originalHome == plan.originalHome) { "安装前状态已变化，请重新确认计划" }
+                val artifact = plan.artifact
+                c("${artifact.packageName}  ${artifact.sha256}", plan.baseline + "  HOME=" + plan.originalHome.orEmpty(), "versionCode=${artifact.versionCode}  signer=" + artifact.signers.joinToString(","))
+                val path = File(artifact.path).inputStream().use { input -> s.stageApk(UUID.randomUUID().toString(), input, artifact.bytes) { n -> c.checkActive(); mutable.update { it.copy(phase = "正在传输安装包  $n / ${artifact.bytes} 字节", progress = TransferProgress(n, artifact.bytes)) } } }
+                c.checkActive(); mutable.update { it.copy(phase = "正在读回传输文件", progress = null) }
+                require(s.stagedApkHash(path, artifact.bytes) == artifact.sha256) { "电视安装包 SHA-256 读回不一致，停止安装" }
+                c.checkActive(); s.assertCurrentUser(d.user)
+                mutable.update { it.copy(phase = "正在等待系统安装结果") }; s.installStagedApk(path, d.api, d.user)
+                c.checkActive(); mutable.update { it.copy(phase = "正在读回应用身份与版本") }
+                val installed = s.packageState(artifact.packageName, d.user) ?: error("安装后无法读取应用")
+                val readback = installedArtifact(s, installed, d.api, c::checkActive)
+                require(installed.installed && readback.versionCode == artifact.versionCode && readback.signers == artifact.signers && readback.sha256 == artifact.sha256) { "系统安装返回后，应用身份或版本读回未匹配" }
+                if (artifact.origin.startsWith("RECOVERY:")) {
+                    val change = dao.item("app-change:${artifact.origin.removePrefix("RECOVERY:")}")?.json?.let(AppChange::parse) ?: error("恢复记录无法读回")
+                    saveAppChange(change.copy(status = "RESTORED"))
+                }
+                if (artifact.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv")) {
+                    val previous = dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
+                    val original = previous?.takeIf { it.packageName == artifact.packageName }?.originalHome ?: plan.originalHome?.takeUnless { it == artifact.homeComponents.singleOrNull() }
+                    val setup = DesktopSetup(d.key, artifact.packageName, artifact.versionCode, UUID.randomUUID().toString(), original, artifact.homeComponents.singleOrNull(), s.defaultHome(d.user, d.api), false)
+                    saveDocument("setup:${d.key}", "SETUP", setup.json()); setup
+                } else null
+            }, apply = { setup ->
+                if (setup != null) { settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null }
+                mutable.update { it.copy(setup = setup ?: it.setup, installRead = true, installPlan = null, appsRead = false,
+                    personalLink = if (setup != null) PersonalLink(message = "QuietTV 已更新，请重新核对设置服务") else it.personalLink) }
+            })
+    }
+    fun readInstallation() = execute("READ_SETUP", "核对安装与桌面状态", summary = "已读取当前用户的 QuietTV 安装与默认桌面  未修改电视",
+        work = { s, d, c ->
+            val packages = listOfNotNull(s.packageState("home.quiet.tv", d.user), s.packageState("com.coocaa.quiettv", d.user)).filter { it.installed }
+            require(packages.size <= 1) { "存在两个 QuietTV 包，请在应用中心分别核对" }
+            val pkg = packages.singleOrNull()
+            val home = s.defaultHome(d.user, d.api)
+            val setup = pkg?.let {
+                val artifact = installedArtifact(s, pkg, d.api, c::checkActive)
+                val previous = dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
+                if (previous?.packageName == pkg.packageName && previous.versionCode == pkg.versionCode && previous.desiredHome == artifact.homeComponents.singleOrNull())
+                    previous.copy(observedHome = home)
+                else DesktopSetup(d.key, pkg.packageName, pkg.versionCode, UUID.randomUUID().toString(), previous?.originalHome ?: home?.takeUnless { it == artifact.homeComponents.singleOrNull() }, artifact.homeComponents.singleOrNull(), home, false)
+            }
+            setup?.let { saveDocument("setup:${d.key}", "SETUP", it.json()) }
+            setup to s.canSetHome(d.api)
+        }, apply = { (setup, supported) -> mutable.update { it.copy(setup = setup, homeSupported = supported, installRead = true) } })
+    fun configureDesktop(setDefault: Boolean) {
+        val setup = mutable.value.setup ?: return
+        execute("CONFIGURE_HOME", "保存 QuietTV 桌面配置", write = setDefault || setup.desiredHome != null && setup.observedHome == setup.desiredHome, summary = "桌面配置与默认值已读回  实体操作效果仍需逐项验证",
+            work = { s, d, c ->
+                require(setup.deviceKey == d.key && s.packageState(setup.packageName, d.user)?.let { it.installed && it.versionCode == setup.versionCode } == true) { "QuietTV 安装状态已变化，请重新核对" }
+                val before = s.defaultHome(d.user, d.api)
+                var originalHome = setup.originalHome
+                var originalState = setup.originalHomeState
+                var originalSigners = setup.originalHomeSigners
+                if (!setDefault && before != null && before == setup.desiredHome) {
+                    val recorded = dao.item("home-recovery:${d.key}")?.json?.let(DesktopSetup::parse) ?: error("没有此手机已发出的默认桌面变更记录")
+                    requireHomeChangeSource(recorded, d)
+                    val original = verifyOriginalHome(s, d, recorded, c)
+                    require(s.canSetHome(d.api)) { "原桌面恢复路线尚未核对" }
+                    c(original, "HOME=$before", "HOME=$original")
+                    s.setHome(original, d.user); c.checkActive()
+                    require(s.defaultHome(d.user, d.api) == original) { "取消默认桌面后读回未匹配" }
+                }
+                if (setDefault) {
+                    require(s.canSetHome(d.api) && before != null && setup.desiredHome != null) { "此固件缺少已核对的默认桌面配置路线，保留当前桌面" }
+                    if (before != setup.desiredHome) {
+                        val originalPackage = s.packageState(before.substringBefore('/'), d.user) ?: error("原桌面应用身份无法核对")
+                        require(originalPackage.installed && originalPackage.enabled in 0..1) { "原默认桌面当前不可用" }
+                        val originalArchive = installedArtifact(s, originalPackage, d.api, c::checkActive, identityOnly = true)
+                        originalHome = before; originalState = originalPackage.json(); originalSigners = originalArchive.signers
+                        val baseline = setup.copy(originalHome = before, originalHomeState = originalState, originalHomeSigners = originalSigners, observedHome = before, recoveryTaskId = c.taskId)
+                        saveDocument("home-recovery:${d.key}", "HOME_RECOVERY", baseline.json())
+                        c(setup.desiredHome, "HOME=$before", "HOME=${setup.desiredHome}")
+                        s.setHome(setup.desiredHome, d.user); c.checkActive()
+                    }
+                    require(s.defaultHome(d.user, d.api) == setup.desiredHome) { "默认桌面读回未匹配，结果待核对" }
+                }
+                val home = s.defaultHome(d.user, d.api)
+                val changed = !setup.configured || setup.observedHome != home
+                val next = setup.copy(configured = true, originalHome = originalHome, originalHomeState = originalState, originalHomeSigners = originalSigners, observedHome = home, revision = if (changed) UUID.randomUUID().toString() else setup.revision, checks = if (changed) List(4) { UsageCheck() } else setup.checks,
+                    recoveryTaskId = if (setDefault && before != setup.desiredHome) c.taskId else setup.recoveryTaskId)
+                saveDocument("setup:${d.key}", "SETUP", next.json()); next
+            }, apply = { setup -> mutable.update { it.copy(setup = setup) } })
+    }
+    private fun requireHomeChangeSource(baseline: DesktopSetup, device: DeviceSnapshot) {
+        val task = dao.task(baseline.recoveryTaskId)
+        require(task != null && task.sent && task.writeOperation && task.kind == "CONFIGURE_HOME" && task.deviceKey == device.key && task.androidUser == device.user && task.target == baseline.desiredHome) { "缺少已发送的匹配桌面变更记录，停止恢复" }
+    }
+    private fun verifyOriginalHome(session: AdbClient, device: DeviceSnapshot, baseline: DesktopSetup, controls: TaskExecution): String {
+        val original = baseline.originalHome?.takeUnless { it == baseline.desiredHome } ?: error("没有改变前的其他桌面记录，停止恢复")
+        require(baseline.originalHomeState != null && baseline.originalHomeSigners.isNotEmpty()) { "原桌面包身份记录不足，请在电视系统设置中手动选择桌面" }
+        val pkg = session.packageState(original.substringBefore('/'), device.user) ?: error("原桌面应用已不存在")
+        require(pkg.installed && pkg.enabled in 0..1 && pkg.json() == baseline.originalHomeState) { "原桌面的版本或用户状态与记录不同，停止恢复" }
+        require(installedArtifact(session, pkg, device.api, controls::checkActive, identityOnly = true).signers == baseline.originalHomeSigners) { "原桌面签名与记录不同，停止恢复" }
+        return original
+    }
+    fun recordUsageCheck(index: Int, value: String) {
+        if (index !in 0..3 || value !in setOf("PENDING", "PASS", "FAIL") || mutable.value.busy) return
+        viewModelScope.launch { observationLock.withLock {
+            val setup = mutable.value.setup ?: return@withLock
+            if (!setup.configured || mutable.value.device?.key != setup.deviceKey || mutable.value.busy) return@withLock
+            val next = setup.copy(checks = setup.checks.toMutableList().apply { set(index, UsageCheck(value, System.currentTimeMillis())) })
+            try {
+                withContext(Dispatchers.IO) { saveDocument("setup:${next.deviceKey}", "SETUP", next.json()) }
+                if (mutable.value.setup?.revision == next.revision && mutable.value.device?.key == next.deviceKey) mutable.update { it.copy(setup = next) }
+            } catch (e: Exception) { if (e is CancellationException) throw e; mutable.update { it.copy(error = "观察结果未能保存，请重试") } }
+        } }
+    }
+    fun restoreDesktop() = execute("RESTORE_HOME", "恢复原桌面", write = true, summary = "原默认桌面已恢复并读回  QuietTV 与其他配置保留",
+        work = { s, d, c ->
+            val baseline = dao.item("home-recovery:${d.key}")?.json?.let(DesktopSetup::parse) ?: error("没有匹配此设备与固件的原桌面记录")
+            requireHomeChangeSource(baseline, d)
+            val original = verifyOriginalHome(s, d, baseline, c)
+            require(baseline.desiredHome != null && s.defaultHome(d.user, d.api) == baseline.desiredHome) { "现场默认桌面与本次变更结果不同，请重新核对" }
+            c(original, "HOME=${baseline.desiredHome}", "HOME=$original")
+            s.setHome(original, d.user); c.checkActive()
+            require(s.defaultHome(d.user, d.api) == original) { "恢复默认桌面后读回未匹配" }
+            val next = baseline.copy(configured = false, observedHome = original, revision = UUID.randomUUID().toString(), checks = List(4) { UsageCheck() })
+            saveDocument("setup:${d.key}", "SETUP", next.json()); next
+        }, apply = { setup -> mutable.update { it.copy(setup = setup) } })
+    fun readApps() = execute("LIST_APPS", "读取当前用户应用", summary = "当前用户的系统与用户应用列表已读取  未修改电视",
+        work = { session, device, _ ->
+            session.listPackages(device.user, system = false).map { ListedApp(it, false) } +
+                session.listPackages(device.user, system = true).map { ListedApp(it, true) }
+        }, apply = { apps -> mutable.update { it.copy(apps = apps.distinctBy(ListedApp::packageName).sortedBy(ListedApp::packageName), appsRead = true) } })
+    private fun <T> execute(kind: String, title: String, write: Boolean = false,
+        summary: String, work: (AdbClient, DeviceSnapshot, TaskExecution) -> T, apply: (T) -> Unit = {}) {
+        val device = mutable.value.device ?: return
+        val session = client ?: return
+        if (mutable.value.busy || !mutable.value.ready) return
+        if (write && !device.uniqueIdentity) { mutable.update { it.copy(error = "设备缺少唯一标识，保持只读") }; return }
+        mutable.update { it.copy(busy = true, error = null, feedback = null, phase = title, activeTask = kind, progress = null) }
+        operation = viewModelScope.launch {
+            var id: Long? = null
+            var sent = false
+            var finished = false
+            var foreground: ForegroundTransfer? = null
+            try {
+                if (kind in setOf("PUSH_FILE", "PULL_FILE", "INSTALL_APK", "DOWNLOAD_QUIETTV", "SCREENSHOT", "READ_SETUP", "PREPARE_INSTALL", "EXPORT_APK", "READ_APP", "PACKAGE_ACTION", "READ_REMOTE_APK", "BIND_REMOTE", "REVOKE_REMOTE", "CHECK_REMOTE", "BIND_SETTINGS", "READ_SETTINGS_SERVICE", "LOAD_PERSONAL_PREVIEW", "APPLY_PERSONAL")) foreground = beginForeground(title)
+                val value = withContext(Dispatchers.IO) {
+                    id = dao.insertTask(TaskEntry().apply {
+                        this.kind = kind; this.title = title; deviceKey = device.key; writeOperation = write; androidUser = device.user
+                        createdAt = System.currentTimeMillis(); updatedAt = createdAt
+                    })
+                    session.assertCurrentUser(device.user)
+                    dao.updateTask(id!!, "READING", "已核对当前用户，正在执行请求", false, device.key, System.currentTimeMillis())
+                    val controls = TaskExecution(coroutineContext, id!!) { target, baseline, expected ->
+                        check(write) { "只读任务不能发送写入" }
+                        check(dao.prepareSend(id!!, target, baseline, expected, device.user, System.currentTimeMillis()) == 1) { "任务计划未能保存，停止发送" }
+                        sent = true
+                    }
+                    val result = work(session, device, controls)
+                    dao.updateTask(id!!, "COMPLETED", summary, sent, device.key, System.currentTimeMillis())
+                    finished = true
+                    result
+                }
+                ensureActive()
+                apply(value)
+                mutable.update { it.copy(busy = false, feedback = summary, phase = if(it.remoteConnected) "远程已连接" else "局域网已连接", activeTask = null, progress = null) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (e: Exception) {
+                var message = errorMessage(e)
+                val confirmedNoChange = e is SettingsConflict || e is SettingsRejected
+                withContext(NonCancellable + Dispatchers.IO) { id?.let {
+                    val target = dao.task(it)?.target.orEmpty()
+                    val media = if (target.startsWith("settings-request:")) dao.item("settings-request:${target.removePrefix("settings-request:")}")?.json?.let { raw -> JSONObject(raw).optInt("mediaCommitted", 0) } ?: 0 else 0
+                    if (media > 0) message = "已确认 $media 个素材加入电视资料库  $message"
+                    dao.updateTask(it, if (sent && !confirmedNoChange) "UNKNOWN" else if (media > 0 && confirmedNoChange) "PARTIAL" else "FAILED", message, sent, device.key, System.currentTimeMillis())
+                }; finished = true }
+                if (kind == "LIST_FILES" && e is DirectoryAccessException) {
+                    if (client === session) mutable.update { it.copy(busy = false, error = message, phase = if (it.remoteConnected) "远程已连接" else "局域网已连接", activeTask = null, progress = null) }
+                } else if (confirmedNoChange) {
+                    if (client === session) mutable.update { it.copy(busy = false, error = message, phase = if(it.remoteConnected) "远程已连接" else "局域网已连接", activeTask = null, progress = null,
+                        personalLink = it.personalLink.copy(status = if (e is SettingsConflict) "CONFLICT" else "REJECTED", loaded = false, snapshot = (e as? SettingsConflict)?.snapshot ?: it.personalLink.snapshot, message = message)) }
+                } else {
+                    session.close()
+                    if (client === session) { settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); client = null; mutable.update { it.copy(busy = false, device = null, remoteConnected = false, remoteCheckedAt = 0, error = message, phase = "连接需重新核对", capture = null, activeTask = null, progress = null,
+                        personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接中断，设置结果需重新核对")) } }
+                }
+            } finally {
+                endForeground(foreground)
+                withContext(NonCancellable + Dispatchers.IO) {
+                    if (!finished) id?.let { dao.updateTask(it, if (sent) "UNKNOWN" else "INTERRUPTED", if (sent) "操作已发出  结果待核对  不自动重发" else "任务已中断  未发送写入", sent, device.key, System.currentTimeMillis()) }
+                    val records = dao.tasks(); val changes = appChanges(); mutable.update { it.copy(records = records, appChanges = changes) }
+                }
+            }
+        }
+    }
+    fun readFiles(path: String = mutable.value.fileDirectory) {
+        runCatching { RemotePaths.directory(path) }.onFailure { mutable.update { s -> s.copy(error = "电视目录路径无效") }; return }
+        execute("LIST_FILES", "读取电视目录", summary = "已读取电视目录 $path  未修改文件",
+            work = { session, device, _ -> require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }; session.listDirectory(path) },
+            apply = { result -> mutable.update { it.copy(files = result, filesRead = true, fileDirectory = path) } })
+    }
+    fun checkConnection() = execute("CHECK_CONNECTION", "检查管理连接", summary = "握手后的设备身份与当前用户已重新读回  未修改电视",
+        work = { session, device, _ -> session.inspect(device.endpoint).also { require(it.key == device.key) { "当前会话的设备身份已变化，请重新连接核对" } } },
+        apply = { device -> mutable.update { it.copy(device = device) } })
+    fun sendKey(key: RemoteKey) = execute("REMOTE_KEY", "发送遥控按键", write = true,
+        summary = "按键指令已发送  画面效果请在电视上观察", work = { session, _, sent -> sent("keyevent:${key.code}", "当前用户已核对", "退出码 0  画面效果待观察"); session.key(key) })
+    fun sendText(value: String) {
+        if (value.length !in 1..200 || value.any { it.code !in 32..126 } || value.contains("%s")) {
+            mutable.update { it.copy(error = "当前输入通道仅支持 1 至 200 个英文、数字与常规符号，中文需电视输入接口") }; return
+        }
+        execute("REMOTE_TEXT", "发送输入文字", write = true, summary = "文字指令已发送  输入结果请在电视上观察",
+            work = { session, _, sent -> sent("focused-input", "当前用户已核对  不记录输入文字", "退出码 0  输入效果待观察"); session.text(value) })
+    }
+    fun screenshot() = execute("SCREENSHOT", "读取电视画面", summary = "已读取当前电视截图  未修改电视",
+        work = { session, device, _ ->
+            val bytes = session.screenshot()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= 16777216) { "截图尺寸无法核对或超限" }
+            val file = File(app.cacheDir, "capture-${UUID.randomUUID()}.png")
+            file.outputStream().use { it.write(bytes) }
+            Capture(file.absolutePath, device.key, System.currentTimeMillis())
+        }, apply = { capture -> mutable.update { it.copy(capture = capture) } })
+    fun pullFile(file: RemoteFile, destination: Uri, expectedDeviceKey: String) {
+        if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新选择文件") }; return }
+        require(file.regular && !file.directory)
+        execute("PULL_FILE", "保存电视文件", summary = "文件字节与目录大小已核对  已保存到所选手机位置",
+            work = { session, device, _ ->
+                require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }
+                val fresh = session.listDownload().firstOrNull { it.path == file.path }
+                require(fresh == file && fresh.regular) { "文件状态已变化，请刷新目录后重新选择" }
+                require(file.bytes <= 512L * 1024 * 1024) { "单文件传输上限为 512 MB" }
+                requireNotNull(app.contentResolver.openOutputStream(destination)).use { target ->
+                    val size = session.pullDownload(file.path, target, file.bytes) { n -> mutable.update { it.copy(phase = "正在接收文件  $n / ${file.bytes} 字节") } }
+                    require(size == file.bytes) { "接收长度与目录记录不一致，请重新核对" }
+                }
+            })
+    }
+    fun pushFile(uri: Uri, name: String, expectedDeviceKey: String) {
+        if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新选择发送目标") }; return }
+        runCatching { RemotePaths.name(name) }.onFailure { mutable.update { s -> s.copy(error = "文件名包含不支持的路径字符，请重新选择") }; return }
+        execute("PUSH_FILE", "发送文件到电视", write = true, summary = "新文件已发送  长度与 SHA-256 读回一致  未执行 APK 安装",
+            work = { session, device, sent ->
+                require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }
+                val cached = File(app.cacheDir, "upload-${UUID.randomUUID()}.bin")
+                val digest = MessageDigest.getInstance("SHA-256")
+                var length = 0L
+                try { (app.contentResolver.openInputStream(uri) ?: throw IOException("无法读取所选手机文件，请重新选择")).use { source -> cached.outputStream().use { target ->
+                    val buffer = ByteArray(65536)
+                    while (true) { val n = source.read(buffer); if (n == -1) break
+                        sent.checkActive()
+                        length += n; require(length <= 512L * 1024 * 1024) { "单文件传输上限为 512 MB" }
+                        digest.update(buffer, 0, n); target.write(buffer, 0, n)
+                    }
+                } } } catch (e: SecurityException) { throw IOException("手机文件读取授权已失效，请重新选择", e) }
+                  catch (e: IOException) { throw IOException("手机文件准备未完成，请检查来源权限和可用空间", e) }
+                val expected = digest.digest()
+                val newName = "quiet-upload-${UUID.randomUUID()}-${name.take(45)}"
+                require(session.listDownload().none { it.name == newName }) { "目标文件名已存在，请重新选择发送" }
+                sent("/sdcard/Download/$newName", "目标文件不存在", "bytes=$length sha256=" + expected.joinToString("") { "%02x".format(it) })
+                val path = cached.inputStream().use { source -> session.pushNewDownload(newName, source, length) { n -> mutable.update { it.copy(phase = "正在发送文件  $n / $length 字节") } } }
+                mutable.update { it.copy(phase = "正在读回文件校验") }
+                val actual = MessageDigest.getInstance("SHA-256")
+                val sink = object : OutputStream() { override fun write(value: Int) { actual.update(value.toByte()) }
+                    override fun write(bytes: ByteArray, start: Int, size: Int) { actual.update(bytes, start, size) } }
+                val count = session.pullDownload(path, sink, length) {}
+                require(count == length && MessageDigest.isEqual(expected, actual.digest())) { "电视文件校验未通过，保留为结果待核对" }
+                session.listDownload()
+            }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true, fileDirectory = RemotePaths.DOWNLOAD) } })
+    }
+    fun deleteFile(file: RemoteFile, expectedDeviceKey: String) {
+        if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新核对删除目标") }; return }
+        execute("DELETE_FILE", "删除单个电视文件", write = true, summary = "所选单个文件已删除  已读回核对  未处理其他文件或目录",
+            work = { session, device, sent ->
+                require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }
+                val current = session.listDownload().firstOrNull { it.path == file.path }
+                require(file.regular && current == file) { "文件状态已变化，请刷新后重新核对" }
+                sent(file.path, "mode=${file.mode} bytes=${file.bytes} mtime=${file.modified}", "目标单文件不存在  无数据恢复"); session.deleteDownload(file); session.listDownload()
+            }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true, fileDirectory = RemotePaths.DOWNLOAD) } })
+    }
+    fun disconnect(reason: String = "已断开手机连接") {
+        phoneEpoch++
+        personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
+        pendingIdentityApproval = null
+        stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
+        mutable.update { it.copy(device = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
+            mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
+            personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
+    }
+    override fun onCleared() { aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
+    private fun errorMessage(failure: Exception): String = when (failure) {
+        is SocketTimeoutException -> "连接或授权超时，请核对电视地址、调试端口和授权提示"
+        is SecurityException -> "局域网访问被系统拒绝，请在手机设置中检查权限"
+        is IOException -> failure.message?.takeIf { it.any { c -> c.code > 127 } } ?: "连接不可用，请检查网络、端口及电视授权"
+        is IllegalArgumentException, is IllegalStateException -> failure.message ?: "设备响应无法核对"
+        else -> "本次检查未完成，请重新连接核对；现有记录保留"
+    }
+}

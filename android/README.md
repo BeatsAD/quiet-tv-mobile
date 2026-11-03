@@ -1,0 +1,80 @@
+# QuietTV 助手 Android 工程
+
+本目录为独立原生安卓应用，使用自身 Gradle Wrapper。不得调用父级电视工程构建或签名。
+
+## 环境与首次配置
+
+- JDK 17及以上，本轮使用JDK21。
+- Gradle9.3.1、AGP9.1.1、内置Kotlin2.2.10；Wrapper固定发行SHA-256。
+- SDK Platform37.0、Build Tools36.0.0，最低运行Android8/API26。
+- Compose BOM2025.08.01、Room2.7.2、DataStore1.1.7；具体版本见[版本目录](gradle/libs.versions.toml)。
+
+`local.properties`填写本机`sdk.dir`，或通过`ANDROID_HOME`指定SDK；该配置不提交。设置`JAVA_HOME`后，在手机仓库根目录生成独立调试签名：
+
+```sh
+python3 scripts/prepare_android_debug.py
+cd android
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+```
+
+调试签名及随机密码只保存到仓库忽略的`private/`，不复用电视或全局Android调试签名。脚本沿用已有材料，发现缺失不会覆盖或批量清理。将来release交付须另外指定持久交付签名，当前release未配置签名。
+
+## 运行与检查
+
+debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号以当前Gradle配置为准。产物在`app/build/outputs/apk/debug/`。构建22修复个性化未连接状态，已在API28手机模拟器检查，并完成Motorola手机保留数据覆盖安装与主要未连接检查；其后同机由并行任务升级为23，见[修复记录](../docs/PERSONAL_OFFLINE_STATE.zh-CN.md)。当前为分阶段实现的原生开发包，尚未通过完整电视使用验收。开发包在前台保持亮屏便于真机验证，release没有该调试行为。构建19的手机范围见[文案清理记录](../docs/UI_COPY_CLEANUP.zh-CN.md)，核心功能基线见[手机与模拟器验收](../docs/PHONE_EMULATOR_QA.zh-CN.md)。
+
+构建23已包含本轮 ADB 指引和样式修改，已在 Motorola XT2201-2 保留数据覆盖安装22→23，完成深浅色与指引相关实机检查；来源、归档、摘要和验收范围见[ADB页面手机验收](../docs/ADB_PAGE_PHONE_QA.zh-CN.md)。
+
+实体手机当前为构建24，包含已合并的文件模块和工具页图标更新。本轮复用工具图标任务的已验证归档原字节，重新保留数据覆盖安装并核对文件入口、历史及返回，没有从本工作区构建23配置重新生成同号不同内容的包。后续新包构建号需高于24。详见[文件模块手机记录](../docs/FILE_MODULE_PHONE_QA.zh-CN.md)。
+
+先用ADB设备清单确认手机唯一目标，再以明确序列号安装，不对清单中的其他设备执行：
+
+```sh
+adb devices -l
+adb -s <手机序列号> install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s <手机序列号> shell am start -n home.quiet.mobile.debug/home.quiet.mobile.MainActivity
+```
+
+真机仪器测试先指定唯一手机：
+
+```sh
+ANDROID_SERIAL=<手机序列号> ./gradlew :app:connectedDebugAndroidTest
+```
+
+该命令只用于授权的手机；测试安装仅涉及手机助手及其测试包，不包含电视APK。测试结果和截图保留在本仓库忽略的`output/`及本工程`build/`。
+
+## 已实现的职责
+
+- Compose五入口、深浅色、真实系统Insets、返回、文件选择器和明确的不可用状态。
+- 独立传统TCP ADB认证，手机RSA身份由Keystore密钥加密保护；无Root或电脑ADB私钥依赖。
+- ADB协议帧长度、校验、流标识和输出上限；类型化查询/Sync/按键/英文文字/截图与受限单文件操作，不提供任意命令输入。
+- 广播服务发现和IP连接；连接后读取设备、固件身份、实际ABI与当前安卓用户。无唯一标识时不保存设备绑定，同地址身份变化不自动沿用。
+- Room v3保存设备/任务、目标/原状态/预期/当前用户，发送前原子保存，发送后中断不重放；v1→v2→v3保留历史。DataStore保存主题与个性化草稿，系统备份关闭。
+- 原型同源组件及个性化五页、手机素材/头像、真实视频预览、两屏独立效果与草稿放弃；同步仍需电视接口。
+- 电视实际可读目录的多级浏览、返回上一级及路径层级导航，包含可读共享存储和U盘路径；其他目录当前仅浏览与查看文件信息。单文件收发、APK安装和删除仍限Download直接普通文件，上传新文件并读回SHA-256；遥控与当前截图支持真实ADB通道，尚未做电视功能验收。
+
+APK安装/升级、桌面配置、应用单项处理与恢复、认证设置与素材客户端、内置远程及可选模型客户端已按阶段接入。电视配套与真实使用验收仍有条件，以下各阶段记录分别说明。搜索不到广播可用IP连接；未读取状态不会显示虚构的索尼数据或安装结论。传统ADB使用兼容校验帧与串行服务流；受限Shell指令使用本次随机结束标识核对退出码，回执缺失保持结果待核对。
+
+原型`0.1.0 → 0.1.1`的更新场景不进入此工程。当前版本仅登记本次实际开发包，未建立公开更新渠道。
+
+首页电视外观素材独立复制自本仓库原型的`tv-coast.png`及`tv-coast-light.png`，用于连接场景示意，不是电视当前截图。启动图标已替换为用户确认的白色半透明磨砂玻璃成稿，带自适应彩色和单色主题层，素材及导出验证见[图标说明](artwork/README.md)。构建21已保留数据覆盖安装到授权Motorola XT2201-2手机，包信息与已安装APK摘要已读回核对；上文构建19的功能检查保留为历史验收，本轮仅做更新与字节核对。
+
+技术依据：[AGP9.1.1兼容表](https://developer.android.com/build/releases/agp-9-1-0-release-notes)、[ADB官方文档](https://developer.android.com/tools/adb)。后续范围和待验收项见[实施状态](../docs/IMPLEMENTATION_STATUS.zh-CN.md)。
+
+传统流处理另对照[AOSP协议](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/protocol.md)：收到CLSE后不再回复，已关闭流的在途消息不能污染下一条串行查询。历史只读路径曾通过索尼实测；当前暂停电视验证，新功能只做本机协议与手机检查；TLS与配对现在使用独立手机适配及固定原生依赖，见[连接实现与验证](../docs/TLS_CONNECTION.zh-CN.md)。
+
+Sync实现对照[AOSP文件协议](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/docs/dev/sync.md)。当前目录映射限定用户0；非零用户尚未适配时停止文件操作。手机文件选择后的设备身份再次核对，不能跨目标沿用。
+
+安装来源、完整APK验签、绑定目标的安装计划、默认HOME与原桌面恢复、逐项观察记录、前台传输及当前边界见[安装实施记录](../docs/INSTALLATION_PIPELINE.zh-CN.md)。
+
+应用资格、单项操作、APK副本、当前用户恢复与边界见[应用实施记录](../docs/APPLICATION_MANAGEMENT.zh-CN.md)。
+
+助手独立更新客户端、当前缺少的信任材料与系统安装边界见[手机更新协议](../docs/MOBILE_UPDATE_PROTOCOL.zh-CN.md)。
+
+个性化手机认证客户端、设置修订/冲突、完整素材提交、按设备加密草稿与原请求核对已接入；构建11手机6项通过。电视配套与真实同步未验收，见[设置候选协议](../docs/PERSONAL_SERVICE_PROTOCOL.zh-CN.md)。
+
+内置Tailscale用户态核心、独立远程绑定/受限TLS桥接、暂停及异地检查客户端已接入。构建12手机9项通过，未真实入网/连接电视，见[远程手机实施](../docs/REMOTE_CLIENT.zh-CN.md)。
+
+可选模型SSE、请求内容预览、按服务地址密钥隔离及同一任务入口见[模型客户端](../docs/AI_CLIENT.zh-CN.md)。
+
+内置远程构建另需Go1.27.3及NDK30.0.16248370；将Go加入PATH，SDK可通过`ANDROID_SDK_ROOT`指定。Gradle自动调用本仓库`scripts/build-remote-core.sh`生成四ABI库，不运行父工程。固定模块版本和校验见`remote-core/go.mod/go.sum`。

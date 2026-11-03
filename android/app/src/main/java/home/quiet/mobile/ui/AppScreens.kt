@@ -1,0 +1,111 @@
+package home.quiet.mobile.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import home.quiet.mobile.apps.*
+import home.quiet.mobile.rules.AppAction
+import home.quiet.mobile.task.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit) {
+    val c = LocalPrototypeColors.current
+    val detail = state.appDetails?.takeIf { it.state.packageName == pkg && it.deviceKey == state.device?.key }
+    val changes = state.appChanges.filter { it.deviceKey == state.device?.key && it.user == state.device?.user && it.pkg == pkg }
+    val last = changes.firstOrNull { it.status == "APPLIED" }
+    val removed = detail?.state?.installed == false || detail == null && changes.firstOrNull()?.let { !it.expectedInstalled && it.status == "APPLIED" } == true
+    var confirm by rememberSaveable(pkg) { mutableStateOf<AppAction?>(null) }
+    var exportKey by rememberSaveable { mutableStateOf("") }
+    var exportPkg by rememberSaveable { mutableStateOf("") }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri -> if (uri != null) model.exportApk(uri, exportPkg, exportKey) }
+    val archive = detail?.archive ?: changes.firstOrNull()?.backup
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        ArchiveIcon(archive?.path, 62.dp); Spacer(Modifier.height(15.dp))
+        Text(archive?.label ?: pkg, color = c.ink, fontSize = 25.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+        Text(pkg, color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+    changes.firstOrNull { it.status == "PLANNED" }?.let { pending ->
+        QtNotice("上次指令可能已经发出，需重新读取现场。核对不会重发停用或卸载。", true)
+        QtButton("核对待确认变更", enabled = !state.busy && state.device != null) { model.reconcileAppChange(pending.id) }
+    }
+    if (detail == null && !removed) {
+        QtNotice(if (state.busy) state.phase else "应用身份、签名、当前用户与操作资格尚未核对。")
+        QtButton("读取应用详情", enabled = state.device != null && !state.busy) { model.readApp(pkg) }
+    }
+    if (detail != null) QtGroup {
+        QtRow("应用来源", value = if (detail.state.system) "系统标记应用" else "用户应用")
+        QtRow("应用版本", value = "${detail.state.versionName}  构建 ${detail.state.versionCode}")
+        QtRow("当前用户", value = detail.user.toString())
+        QtRow("当前状态", value = if (!detail.state.installed) "当前用户已移除" else when (detail.state.enabled) { 0 -> "默认启用状态"; 1 -> "显式启用"; 2, 3, 4 -> "已停用"; else -> "待核对" })
+        QtRow("APK 大小", value = archive?.bytes?.let(::formatSize) ?: "分包或未读取")
+        QtRow("包签名", value = if (archive != null) "完整签名已核验" else "未核验", last = true)
+    }
+    val enabled = !state.busy && state.device?.uniqueIdentity == true
+    if (detail != null) {
+        val actions = detail.eligibility.allowed
+        if (detail.eligibility.reasons.isNotEmpty()) QtNotice(detail.eligibility.reasons.joinToString("\n"), true)
+        if (AppAction.OPEN in actions && archive?.launchers?.isNotEmpty() == true) QtButton("打开应用", enabled = enabled) { confirm = AppAction.OPEN }
+        if (AppAction.STOP in actions) QtButton("结束运行", secondary = true, enabled = enabled) { confirm = AppAction.STOP }
+        if (AppAction.DISABLE in actions) QtButton("停用此应用", secondary = true, enabled = enabled) { confirm = AppAction.DISABLE }
+        if (AppAction.ENABLE in actions) QtButton("启用此应用", secondary = true, enabled = enabled) { confirm = AppAction.ENABLE }
+        if (last?.action in listOf("DISABLE", "ENABLE") && AppAction.RESTORE_ENABLED in actions) QtButton("恢复原启用状态", secondary = true, enabled = enabled) { confirm = AppAction.RESTORE_ENABLED }
+        if (AppAction.UNINSTALL in actions) QtButton("卸载当前用户应用", secondary = true, danger = true, enabled = enabled) { confirm = AppAction.UNINSTALL }
+        if (!detail.state.installed && last != null && AppAction.RESTORE_INSTALLED in actions) QtButton("恢复当前用户安装", enabled = enabled) { confirm = AppAction.RESTORE_INSTALLED }
+        if (AppAction.EXPORT in actions) QtButton("导出 APK 副本", secondary = true, enabled = !state.busy) {
+            exportKey = detail.deviceKey; exportPkg = pkg; export.launch("${pkg}_${detail.state.versionCode}.apk")
+        }
+        QtTextButton("重新读取状态", enabled = !state.busy) { model.readApp(pkg) }
+    }
+    if (removed && last?.backup != null) {
+        QtNotice("APK 副本可重装应用，不能恢复账号、设置和进度。", true)
+        QtButton("从 APK 副本重新安装", enabled = enabled) { model.prepareAppRecovery(last.id); install() }
+    }
+    QtRow("询问这个应用", "AI 解释用途、影响与恢复条件", icon = Glyph.Ai, last = true, onClick = ask)
+    confirm?.let { action -> QtSheet(actionLabel(action), actionExplanation(action), { confirm = null }) {
+        QtGroup { QtRow("目标应用", detail = pkg); QtRow("目标设备", value = state.device?.model ?: "未连接"); QtRow("安卓用户", value = state.device?.user?.toString() ?: "待核对", last = true) }
+        QtButton("确认${actionLabel(action)}", enabled = enabled, danger = action == AppAction.UNINSTALL) { confirm = null; model.changeApp(action, if (action in setOf(AppAction.RESTORE_ENABLED, AppAction.RESTORE_INSTALLED)) last?.id else null) }
+        QtTextButton("取消") { confirm = null }
+    } }
+}
+@Composable fun ArchiveIcon(path: String?, size: Dp = 29.dp) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(null, path) {
+        value = withContext(Dispatchers.IO) { runCatching {
+            @Suppress("DEPRECATION") val info = path?.let { context.packageManager.getPackageArchiveInfo(it, 0) } ?: return@runCatching null
+            val app = info.applicationInfo ?: return@runCatching null
+            app.sourceDir = path; app.publicSourceDir = path
+            val drawable = app.loadIcon(context.packageManager)
+            Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also { drawable.setBounds(0, 0, 128, 128); drawable.draw(Canvas(it)) }
+        }.getOrNull() }
+    }
+    if (bitmap != null) Image(bitmap!!.asImageBitmap(), null, Modifier.size(size).clip(RoundedCornerShape(if (size > 40.dp) 17.dp else 6.dp)))
+    else QtIconBox(Glyph.Apps, size = size)
+}
+private fun actionLabel(action: AppAction) = when (action) { AppAction.OPEN -> "打开应用"; AppAction.STOP -> "结束运行"; AppAction.DISABLE -> "停用应用"; AppAction.ENABLE -> "启用应用"; AppAction.UNINSTALL -> "卸载应用"; else -> "按记录恢复" }
+private fun actionExplanation(action: AppAction) = when (action) {
+    AppAction.OPEN -> "在电视当前用户中打开已核对的应用入口。"
+    AppAction.STOP -> "结束此应用运行，不更改启用状态、自启动策略或其他应用。"
+    AppAction.DISABLE -> "保存原启用状态后，对当前用户停用此应用。需要时可按记录恢复。"
+    AppAction.ENABLE -> "将此应用设为显式启用，与恢复原默认状态分别记录。"
+    AppAction.UNINSTALL -> "仅卸载当前安卓用户的这一应用。普通单包应用先保存可验证的 APK 副本；副本不包含账号与私有数据。"
+    else -> "核对原记录的设备、用户、签名、版本及现场状态，精确恢复原状态。"
+}

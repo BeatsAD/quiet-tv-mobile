@@ -1,0 +1,101 @@
+# Mobile Prototype Agent Guide
+
+## QuietTV 视觉与交互约定
+
+- 文件页保持浏览电视目录，在“文件”标题下明确显示“当前电视目录”；支持进入其他可读目录、多级文件夹、返回上一级和路径层级导航，不限定Download。根目录没有向上入口；无权限或未挂载不显示为空目录，读取失败保留原列表。其他目录只读浏览/文件信息，发送与已有文件操作仍沿用Download边界。“传输记录”收至标题右侧，点击进入独立页面，返回保留当前目录。保留手机系统文件选择器及“发到电视”流程，不改为手机目录首页。
+- 「如何开启电视 ADB」按品牌 Tab 整理 GitHub 开源项目中的开启方法；每个品牌保留适用机型、具体路径、按键顺序与固件差异。按用户最新要求，页面不显示「参考来源」入口及来源说明，资料依据只保留在内部记录。通用连接、无线配对与手机授权按需展开，不能将 USB 调试或 5555 概括为所有品牌可直连。
+- ADB 开启页的步骤、提示、「连接与授权」及主按钮之间统一采用紧凑的 16px 间距，步骤标题与说明为 6px，不用固定行高撑出大块空白。品牌 Tab 选中使用蓝底白字圆角填充，不使用沿底部弯折的描边；保持至少 48px 触控高度，Android 对应 16dp / 6dp / 48dp。
+
+- 最新用户要求：首页以安装 QuietTV 为主，去掉搜索框以及重复的远程、恢复、记录列表。保留设备名称/连接状态、电视预览、“下一步”安装主动作与可选 AI 配置入口，参考 `design/references/install-home-request.png`；主动作根据连接、安装、配置和验证状态变化。深色夕景与浅色晴日分别显示。
+- 首页深色配色必须与其他页面一致。首页安装、配置与验证使用当前页内的确认/配置/验收弹层，不切换页面；电视内屏显示安装阶段、百分比及后续状态。安装中限制切换设备或进入其他写入流程。隐藏页面和弹层的可见滚动条，保留滑动浏览。
+- 默认进入局域网未连接首页：顶部显示“尚未连接电视”，保留电视硬件预览，内屏显示等待连接；不展示当前Android版本或QuietTV安装结论。主动作是连接电视，次入口为ADB开启指引。从首页连接授权后返回首页继续安装；已连接时可通过电视名称菜单断开并回到未连接状态，保留安装和恢复资料。
+- 局域网连接页默认“自动搜索”，与“IP 连接”并列；搜索展示设备列表，点击设备后仍需授权，移除一级“配对码”标签。手动地址中按电视实际需要展开无线调试配对。Tailscale 远程使用内置节点与扫码绑定，不复用局域网搜索或手输组网地址流程。原型搜索为索尼场景数据，不代表固件已广播服务。
+- 安装场景使用前景手机与后景电视：手机竖直固定，不倾斜、不浮动，屏幕显示与当前阶段对应的滚动执行日志和进度；手机与电视间以双向数据流表示交换，完成或中断后停止动画并保留记录。保留当前页安装、配置和验证；支持减少动态效果偏好，装饰性终端不代替实际任务状态。
+- 安装配置成功后隐藏前景手机、执行日志与数据流，仅保留居中的电视；内屏展示电视桌面画面，不覆盖任务进度或完成文案。点击电视进入已有截图大图页。原型使用 `sony-home.png` 既有电视历史截图，深浅色均保留同一画面；真实应用须读取当前目标电视的新截图，读取失败或断连不能把旧图当作当前画面。
+- 其他页面的列表与按钮沿用 iPhone“设置”页风格，包括分组圆角列表、缩进细分隔线、彩色小图标、右侧箭头和开关。苹果官方样式参考为 `design/references/iphone-settings-apple.png`。按最新标注移除应用页搜索框及搜索筛选逻辑，保留“全部、用户应用、预装应用、已处理”分类和列表；分类空状态可返回全部应用。
+- 底部顺序为“电视、个性化、应用、文件、工具”，“个性化”位于“应用”左侧。AI 不增加独立底部入口。既有模拟流程和深浅色切换继续保留；不得把样式调整扩展成真实设备接入。
+- 个性化与电视当前字段保持一致：壁纸/屏保共享素材且独立选用，桌面显示包含经典/艺术画廊、首页信息、应用显隐、两屏分别的模糊度/亮度/淡入时间、快捷按钮与按键音。调整联动结构化预览；未连接时仅本机预览，已连接且QuietTV能力可用时才发送，回执与预览分开。壁纸候选与问候语编辑保留显式应用/保存，断连后不自动重发草稿。真实同步需配套电视设置协议，不直接改电视私有文件，不把预览当成实际电视画面。
+- 首页“AI 帮我安装配置”文字与箭头整体居中，不显示“可选”；首页顶部只保留标志，不显示帮助、主题按钮或数据标签。
+- 所有页面移除顶部“演示数据”标签；工具页不显示底部“交互原型／所有操作均为演示数据”说明。设备名称和连接状态仅保留在首页，其他页面不显示顶部设备状态行，也不预留该行高度。页面自身的设备详情、表单与必要操作提示保留。
+- 所有页面统一移除顶部太阳/月亮与帮助按钮，保留必要的返回、标题和首页标志。深浅色统一通过“工具 → 界面外观”切换，只持久保存主题偏好。
+- 工具页提供独立 ADB 入口，区分首次电视端开启、连接检查、断开手机会话与有条件关闭网络 ADB。真实实现关闭能力默认未核实；当前索尼样例提供关闭请求交互，不作为真实固件适配结论。请求后断连显示待确认，现场确认单独记录。关闭后重新开启需要电视端或独立预授权通道，不以组网或安装配置中的“ADB 保持”冒充调试总开关。
+- 远程访问按两端内置方案呈现：开启远程访问、扫码绑定电视、完成管理授权、检查远程连接。手机登录、电视入网、应用绑定与手机 ADB 授权分别确认；默认不展示安装独立客户端、系统 VPN 确认、手输组网地址、服务商、自建地址、拓扑选择或电源控件。暂停保留绑定与授权；解除绑定撤销本手机的应用层远程访问，保留电视入网、已有 ADB 授权、局域网连接与恢复记录。移动网络检查由用户明确确认条件，不能把入网或绑定直接当作 ADB 可用或电视亮屏。此流程仅为浏览器场景交互，不调用真实登录、相机、网络或设备。
+- 最新用户澄清：需要接近真实产品的样例内容，允许合理编制数据，以其 Sony KD-65X9000H 为基线，无需本轮接入真机。界面、弹层、按钮、记录、文件名和浏览器标题不出现“演示／模拟／示例／原型”字样，移除调试场景选择器。
+- 设备事实采用 BRAVIA VH1、Android 12/API 31、armeabi-v7a、4K 面板及 1080p 应用界面；应用名称与包名参考既有清单，容量、初始安装状态、文件和交互结果为设计场景数据。截图素材使用本项目内的 sony-home.png 历史截图。
+- 不请求真实电视、ADB、模型或组网服务；内部文档明确原型状态与数据出处，不以样例界面或点击结果声称真机可用。恢复与验证分别记录。
+- 保留模板运行时，只在应用文件与应用素材中实现界面；不得修改父级电视工程。
+- 工具页最底部放“关于、版本更新、帮助反馈”三个独立页面入口，位于界面外观之后。助手计划通过 GitHub 分发，不依赖应用商店；助手自身更新与电视 QuietTV 更新分开。原型的版本、下载和安装进度为场景交互，不发真实发布请求、不启动系统安装器；反馈先预览、保存文本，不冒称已提交。
+- 关于页只保留助手标志、名称、简介、版本、发布渠道与运行平台；移除页内重复的更新/帮助反馈分组及其反馈说明。更新与帮助反馈统一从工具页底部独立进入。
+- 完成区采用无外框的纵向居中布局：独立实心绿色对勾、单一“设置已完成”标题、“QuietTV 已设为默认桌面”说明及紧凑的验证结果按钮，全部沿同一中轴对齐。验证按钮使用低强调底色与小箭头，不再叠加“QuietTV 已准备就绪”大标题、横向描边状态卡或安装配置 AI 主入口。配置默认选中“设为默认桌面”，保存后才应用；未设默认桌面或四项验证未全通过时，保留下一步而不显示全部完成。完成后的验证弹层明确显示“设置已完成”，不再提示有未完成项目。
+- 安装与配置统一使用首页当前任务及弹层，设备和 AI 入口返回同一阶段，不再维护独立安装/配置/验证页面。AI 按连接、安装、配置和中断状态提供下一步；四项验证逐项记录，最后“完成”关闭，保留待验证结果。
+- ADB 工具集中连接与通道管理，连接诊断按需展开，不另设重复的工具入口；未连接时不显示断开手机连接。设备信息默认显示基础字段，高级信息折叠；文件页只保留“发到电视”一个发送入口。工具页直接进入 AI 助手，模型配置为其内部入口，操作记录统一从工具页访问。
+
+## Prototype Instructions
+
+In ChatGPT Work Mode, run `sites-preview start "$PWD"`, open `http://terminal.local:4173/` in the cloud browser, and verify the rendered app and its primary interactions. Keep that preview open and tell the user to inspect it in the cloud browser; do not present the local URL as a user-facing chat link. In Codex Desktop, run the local server yourself, open the preview in the in-app browser, and provide the clickable local URL. Do not deploy to Sites unless the user explicitly asks to share, publish, or deploy. Do not give the user server-start instructions when you can run it.
+
+Before planning or implementing any mobile-app change, read this `AGENTS.md` in full. It is the source of truth for the template's runtime and component guidance.
+
+Before making substantial visual changes, use the Product Design plugin's `get-context` skill when the visual source is unclear or no longer matches the current goal. When the user gives durable prototype-specific design feedback, preferences, or decisions, record them in `AGENTS.md`.
+
+When implementing from a selected generated mock, treat that image as the source of truth for layout, component anatomy, density, spacing, color, typography, visible content, and hierarchy.
+
+## Editing Boundary
+
+- Build app-specific UI in `src/Prototype.tsx` and `src/prototype.css`.
+- Treat `src/App.tsx`, `src/main.tsx`, `src/styles.css`, `src/mobile/`, `public/assets/iphone/`, `public/assets/android/`, `public/assets/status/`, `vite.config.ts`, `worker/index.js`, and `scripts/prepare-sites-build.mjs` as protected runtime files. Do not edit, replace, remove, or recreate them unless the user explicitly asks to change the mobile runtime itself. For an explicit runtime change, update the affected lock hashes only after verifying the new runtime behavior.
+- Run `npm run check:runtime` before preview or handoff. If it fails, restore the protected runtime instead of weakening or bypassing the check.
+- `npm run build` preserves the mobile runtime and prepares the static Cloudflare Worker output required by Sites. Before a Sites handoff, confirm `dist/client/index.html`, `dist/server/index.js`, `dist/.openai/hosting.json`, and source `.openai/hosting.json` exist, then run `npm run test:sites`. Do not replace this project with a Vinext starter.
+
+## Runtime Contract
+
+- Preserve the mobile device runtime unless the user's task explicitly asks otherwise. Do not replace it with a standalone page. Visual fidelity applies to app-owned content inside the device screen, not to template-owned device chrome.
+- Keep `App` composed around `PhoneFrame` -> `KeyboardProvider`, with `StatusBar`, app content, `HomeIndicator`, and `KeyboardDock` mounted inside the phone frame. `StatusBar` and the iOS home indicator are overlaid device chrome. When the Android keyboard is closed, the app viewport reserves the protected navigation-bar region instead of painting behind it. When the Android keyboard is open, preserve the current full-screen keyboard layout: its asset includes the IME navigation strip and the separate black navigation bar is hidden. iOS screens continue to paint behind the home-indicator area and own their safe-area content padding.
+- Preserve the `iPhone` / `Pixel 10` device picker and both calibrated device presets. The Pixel screen is `427 x 952`; its `32 x 32` camera circle and `public/assets/android/navigation-bar.svg` bottom navigation bar are protected device chrome, not app content.
+- Preserve the device picker's intentionally lightweight Codex styling in the top-right corner: its trigger wrapper is borderless and transparent, its trigger sizes to content, and its right-aligned menu uses the compact 3px inset plus the specified hairline and elevation shadow layers. Keep the prototype root and default app screen white.
+- Preserve `StatusBar` as live device chrome, including its platform-specific typography, source status-icon assets, and spacing. Pixel 10 uses Roboto, Android indicators, and 32px top, left, and right padding. iPhone uses its iOS indicators, system typography, and calibrated spacing. Do not hardcode screenshot times like `9:41` into the status bar, replace its real-time clock, or move status bar content into app markup unless the user explicitly asks for a fixed/mock device time.
+- `PhoneFrame` owns the calibrated device frame, screen portal, device picker, camera cutout, and custom cursor. Keep device assets in `public/assets/iphone/` and `public/assets/android/`; if an asset fails to load, repair the asset path or restore the asset instead of removing the frame, keyboard, or image render.
+- Use `MobileScroll` directly for simple single-screen prototypes. Use `FlowStack` for conventional multi-screen flows whose routes can own their fixed header and footer; when using it, define each route as a `FlowScreen`: `{ id, header?, headerHeight?, footer?, footerHeight?, render }`, and use `flow.push(screen)`, `flow.pop()`, and `flow.replace(screen)` from `FlowStack` render callbacks or `useFlow()` instead of introducing another router.
+- Use `Carousel` for a carousel, horizontal rail, swipeable cards, image or media strip, horizontally scrollable cards, chip rail, or other horizontal collection.
+- For a layered app shell—such as a persistent composer, independently presented sheet, pushed/peek sidebar, or app-wide transition—compose directly in `Prototype.tsx` rather than forcing it through `FlowStack`. Keep app-owned fixed chrome as sibling layers outside `MobileScroll`.
+- When using `FlowScreen`, put route-owned fixed headers or footers in `FlowScreen.header` or `FlowScreen.footer`. Set `headerHeight` to the visible app-toolbar height; `FlowStack` adds the device's top safe-area/status-bar inset automatically. Do not include `StatusBar` or its height in the header. Set `footerHeight` to the full app-footer height. `FlowScreen.footer` is an overlay, not reserved layout space; screens using it must add their own bottom content padding such as `padding-bottom: calc(var(--flow-footer-height) + var(--mobile-safe-area-height) + 24px)` so final content can scroll above the footer while still painting behind it.
+- Render only scrollable content inside `MobileScroll`; it is for content that should move with scroll and rubber-band overscroll. Keep app-owned headers, nav bars, tabs, composers, and overlays outside it. This keeps scroll physics, safe areas, keyboard insets, scrollbars, and drag click suppression active without letting content paint under fixed chrome.
+- Buttons, links, cards, and images inside `MobileScroll` should still allow drag scrolling when the pointer moves beyond tap slop. Use `data-scroll-drag="ignore"` only for rare controls that must own the drag gesture themselves.
+- Do not add `var(--keyboard-height)` to ordinary screen/content padding inside `MobileScroll`; the scroll viewport already shrinks above the simulated keyboard. For custom fixed composers, search bars, or toast chrome, use `useKeyboardInsets().bottomInset`. It is relative to the app viewport: Android returns `0` while the closed-keyboard viewport already reserves navigation, then returns the keyboard height while open; iOS continues to clear the home indicator while closed and ride directly above the keyboard while open. Do not pin custom bottom chrome to `bottom: 0` or only `keyboardHeight`.
+- Use `KeyboardInput`, `KeyboardTextarea`, or `MobileTextField` for every text-entry control. A raw `input` or `textarea` disconnects focus, keyboard animation, safe-area insets, and attached surfaces.
+- Use `BottomSheet` for phone-scoped sheets. Its props are `open`, `onOpenChange`, `title`, optional `description`, optional `snap`, and `children`; it renders through the phone screen portal and dismisses the keyboard before opening.
+
+## Horizontal Carousels
+
+- Use `Carousel` for horizontally draggable cards, images, media, chips, or other horizontal collections. Do not recreate these with `overflow-x`, custom pointer handlers, or a generic div.
+- `Carousel` can be nested directly inside `MobileScroll`. It owns horizontal gestures and automatically yields vertical gestures to the parent.
+- Never put `data-scroll-drag="ignore"` on or around a `Carousel`; doing so prevents vertical parent scrolling when a gesture begins inside it.
+- Do not add CSS scroll snapping to `Carousel`; its runtime owns momentum and release motion.
+- Use `data-scroll-drag="ignore"` only when a control must prevent parent scrolling in every drag direction.
+
+See `src/mobile/COMPONENTS.md` for the full component and gesture contract.
+
+## Keyboard Rule
+
+The simulated keyboard is a separate top-layer component. Before presenting anything that behaves like iOS navigation or modal UI, dismiss it first.
+
+Call `keyboard.hide()` before:
+
+- pushing, popping, or replacing FlowStack routes
+- opening bottom sheets, action sheets, dialogs, menus, or navigation sheets
+- starting transitions where the destination should not inherit text-input focus
+
+`FlowStack` already hides the keyboard for `push`, `pop`, and `replace`. `BottomSheet` already hides it before opening. If you add new modal/sheet/navigation primitives, follow the same rule.
+
+When a composer, search surface, or other keyboard-attached component closes, call `keyboard.hide()` in the same event before changing that component's open state. Position attached surfaces from `useKeyboardInsets()` rather than a separate timer or visibility flag so both dismiss together.
+
+When any text-entry control loses focus, dismiss the simulated keyboard. If the control is custom or does not use the runtime's keyboard-aware fields, handle its blur event and call `keyboard.hide()` explicitly. Keep the keyboard open only when focus is moving directly to another text-entry control that should share the same keyboard session.
+
+## Interaction Rules
+
+- Do not trigger buttons or inputs after a pointer has become a drag. Preserve the drag suppression behavior in `MobileScroll`.
+- Do not allow native browser image/file dragging inside the phone frame. Preserve the phone-level `dragstart` suppression and non-draggable image styles so scroll drags that begin on images still scroll the prototype.
+- Use `KeyboardInput`, `KeyboardTextarea`, or `MobileTextField` for text entry so the simulated keyboard and safe-area insets stay connected.
+- Fixed phone chrome should not animate with pushed screens. Screen content can animate; the status bar, camera cutout, and preview chrome should stay put.
+- Keep the keyboard below the home indicator/safe area layer in z-index, and above ordinary app UI while visible.
+- Keep the home indicator as the topmost safe-area layer in the z-index above everything else in the prototype.

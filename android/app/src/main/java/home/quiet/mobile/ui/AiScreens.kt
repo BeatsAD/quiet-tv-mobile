@@ -1,0 +1,85 @@
+package home.quiet.mobile.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import home.quiet.mobile.task.*
+
+@Composable fun AiScreens(route:String,state:AssistantState,model:AssistantViewModel,go:(String)->Unit,onFloat:()->Unit) {
+    val ai=state.ai;val c=LocalPrototypeColors.current
+    var question by rememberSaveable { mutableStateOf(ai.question) }
+    var includeApp by rememberSaveable { mutableStateOf(false) }
+    var context by remember { mutableStateOf<String?>(null) }
+    var requestKey by remember { mutableStateOf<String?>(null) }
+    var prompt by remember { mutableStateOf("") }
+    var remove by remember { mutableStateOf(false) }
+    if(route=="ai-settings") {
+        var endpoint by rememberSaveable(ai.config?.endpoint) { mutableStateOf(ai.config?.endpoint.orEmpty()) }
+        var name by rememberSaveable(ai.config?.model) { mutableStateOf(ai.config?.model.orEmpty()) }
+        // Intentionally not saveable: never put an API credential in instance state.
+        var key by remember { mutableStateOf("") }
+        QtField("服务地址",endpoint,{endpoint=it},"请输入 HTTPS 服务地址")
+        QtField("模型名称",name,{name=it},"请输入模型名称")
+        val addressChanged = ai.config != null && endpoint.trim() != ai.config.endpoint
+        val savedKey = ai.hasKey && !addressChanged
+        QtField("API Key（模型密钥）",key,{key=it},if(savedKey) "留空保留已保存的密钥" else "请输入 API Key",transformation=PasswordVisualTransformation())
+        Text(if(key.isNotEmpty()) "待保存" else if(savedKey) "已保存" else "未设置",color=c.muted,fontSize=13.sp)
+        if(addressChanged) QtNotice("服务地址已更改，请填写对应的模型密钥。")
+        QtNotice("支持流式 Chat Completions，可填 API 根地址或完整接口地址。")
+        QtButton("保存配置",enabled=!ai.busy && !ai.saving) { model.saveAi(endpoint,name,key);key="" }
+        if(ai.hasKey) QtTextButton("移除此手机的模型凭据",enabled=!ai.busy && !ai.saving) {remove=true}
+        if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize=13.sp,modifier=Modifier.padding(top=12.dp))
+    } else {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp),modifier=Modifier.padding(top=8.dp,bottom=20.dp)) {
+            QtIconBox(Glyph.Ai)
+            Column { Text("一起把电视设置好",color=c.ink,fontSize=23.sp,fontWeight=FontWeight.Bold);ai.config?.model?.let { Text(it,color=c.muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp)) } }
+        }
+        QtNotice("AI 仅提供建议，操作请在对应页面完成。")
+        Row(Modifier.padding(vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(11.dp)) {
+            QtIcon(Glyph.Ai);Column { Text(if(ai.answer.isEmpty()) "你想先做什么？" else "这是模型的建议",color=c.ink,fontWeight=FontWeight.SemiBold,fontSize=16.sp)
+                if(ai.answer.isNotEmpty()) Text(ai.answer,color=c.muted,fontSize=14.sp,lineHeight=22.sp,modifier=Modifier.padding(top=8.dp))
+            }
+        }
+        val homePrompt=if(state.setup?.complete==true) "查看设置结果" else if(state.setup?.configured==true) "继续验证 QuietTV" else if(state.setup!=null) "继续配置 QuietTV" else "帮我安装 QuietTV"
+        Column(Modifier.padding(vertical=14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            listOf(homePrompt,"这个应用可以停用吗？","分析连接失败").forEach { value->
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(9.dp)).background(c.surface).border(1.dp,c.line,RoundedCornerShape(9.dp)).clickable {question=value}.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text(value,Modifier.weight(1f),color=c.ink,fontSize=13.sp);QtIcon(Glyph.Right,color=c.ink,size=17.dp)
+                }
+            }
+        }
+        QtField("你的问题",question,{question=it.take(2000)},"例如：帮我配置电视桌面")
+        if(state.appDetails!=null) QtRow("附上当前应用状态","仅含所选包、版本与启用状态",last=true) {QtSwitch(includeApp,"附上当前应用状态"){includeApp=it}}
+        QtButton(if(ai.busy) "正在生成建议" else "生成建议",enabled=question.isNotBlank() && !ai.busy && !ai.saving) {
+            if(ai.config==null || !ai.hasKey) go("ai-settings") else {context=model.aiContext(includeApp);requestKey=state.device?.key;prompt=question}
+        }
+        if(ai.busy) QtTextButton("停止本次请求",onClick=model::stopAi)
+        if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize=13.sp,modifier=Modifier.padding(vertical=10.dp))
+        if(ai.usage.isNotEmpty()) Text(ai.usage,color=c.muted,fontSize=12.sp)
+        if(ai.answer.isNotEmpty()) {
+            val matches=ai.targetKey==state.device?.key
+            QtButton("返回当前安装配置任务",secondary=true,enabled=matches && !state.busy) {go("home")}
+            QtButton("查看应用资格",secondary=true,enabled=matches && !state.busy) {go("apps")}
+            QtTextButton("打开连接诊断",enabled=matches && !state.busy) {go("adb")}
+            if(!matches) QtNotice("设备已变化，请重新读取现场并生成建议。旧建议不能沿用到另一台电视。")
+        }
+        QtGroup {QtRow("模型设置",value=if(ai.config==null || !ai.hasKey) "未配置" else null,icon=Glyph.Settings,last=true,onClick={go("ai-settings")})}
+        QtTextButton("收为应用内小浮窗",onClick=onFloat)
+    }
+    if(context!=null) QtSheet("预览本次模型请求","发送到 ${ai.config?.destination.orEmpty()}  模型 ${ai.config?.model.orEmpty()}。由该服务处理，可能产生费用。",{context=null}) {
+        Text("$prompt\n\n${context.orEmpty()}",color=c.ink,fontSize=14.sp,lineHeight=22.sp)
+        QtNotice("未附加截图、文件、完整应用列表或设备地址。请勿在问题中输入访问凭据。")
+        QtButton("发送本次请求") {val data=context.orEmpty();context=null;model.askAi(prompt,data,requestKey)}
+    }
+    if(remove) QtSheet("移除此手机的模型凭据？","仅移除本机加密凭据。服务商账号及密钥撤销请在其官方页面管理。",{remove=false}) {QtButton("移除本机凭据"){model.clearAiKey();remove=false}}
+}
