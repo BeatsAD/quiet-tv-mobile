@@ -500,6 +500,7 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-row small, .qt-notice, .qt-ai-prompts button { line-height: 20px; }
 .qt-page-body > * { flex-shrink: 0; }
 .qt-page-body > * + * { margin-top: var(--qt-space-content); }
+.qt-page-body > .qt-title-line + .qt-breadcrumbs { margin-top: var(--qt-space-text); }
 .qt-page-body > :is(.qt-notice, .qt-button + .qt-button, .qt-button + .qt-group, .qt-button + .qt-row, .qt-text-button, .qt-text-button + *, .qt-personal-choices, .qt-segment + .qt-group) { margin-top: var(--qt-space-related); }
 .qt-page-body > .qt-notice + .qt-button { margin-top: var(--qt-space-content); }
 .qt-page-body > .qt-section-title { margin-top: var(--qt-space-section); }

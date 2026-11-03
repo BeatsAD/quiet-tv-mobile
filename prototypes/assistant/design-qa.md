@@ -424,3 +424,15 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - Pixel深浅色检查：工具首分组16px、字段组16px、AI按钮到模型卡片12px、反馈分组到标签8px、字段错误8px；检查页没有横向溢出。填写本地反馈文字并打开预览，没有保存/发送文件或请求电视。
 - 应用内iPhone预览补查弹层：清除模板header的4px gap与14px底padding叠加；设备缩放约0.5134，几何归一后标题到描述7.996px、描述到首内容15.998px，符合8/16目标。深色弹层沿用已批准surface背景与细边框。
 - 仅为本地浏览器交互，不表示真实ADB、远程、模型或电视能力。原生35项JVM、8+2项手机模拟器UI及关于页回归、Motorola安装分别见统一间距实施记录。
+
+
+## 2026-11-03 文件目录说明与路径间距
+
+按浏览器标注收紧“当前电视目录”说明与路径导航的距离。两者按同组标签与控件处理，使用统一间距规范的8px/dp，由页面给一次外距；原型从通用16px覆盖为8px，原生将该处`QtGap()`改用`QtSpacing.Text`。路径按钮仍保留48px/dp最小触控高度，标题、传输记录、列表与目录行为沿用现状。
+
+- Pixel 10深色：调整前标题区底部到路径框顶部实测约16px，调整后约8px（缩放换算7.996px），三段按钮均48px；内容clientWidth/scrollWidth均395px。
+- Pixel 10浅色：多级路径`/sdcard/Pictures/旅行相册`保持8px间距，四段按钮均48px，内容clientWidth/scrollWidth均395px。已目视检查深浅色页面。
+- 通过路径按钮返回sdcard，再进入Pictures/旅行相册；进入独立传输记录再返回，目录保留，路径间距仍为8px。最终预览恢复深色Download目录。
+- 证据在忽略目录`evidence/file-path-spacing/`：`before-dark-pixel.png`、`after-dark-pixel.png`、`after-light-pixel.png`。
+
+`npm run check:runtime`及`npm run build`通过，28个受保护运行时文件完整，既有主JS体积提示保留。Android `:app:compileDebugKotlin -x :app:buildRemoteCore`通过。本轮只调整局部布局、规则及检查记录，没有新增测试、生成或安装交付APK、操作手机或连接电视；其他任务修改保留。

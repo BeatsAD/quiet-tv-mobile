@@ -59,7 +59,7 @@ import java.io.File
     val parent = RemotePaths.parent(state.fileDirectory)
     BackHandler(canBrowse && parent != null) { parent?.let { model.readFiles(it) } }
     val parts = state.fileDirectory.split('/').filter { it.isNotEmpty() }
-    QtGap()
+    QtGap(QtSpacing.Text)
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         (listOf("电视根目录" to "/") + parts.mapIndexed { i, part -> part to "/${parts.take(i + 1).joinToString("/")}" }).forEachIndexed { i, (label, path) ->
             if (i > 0) Text("/", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically))
