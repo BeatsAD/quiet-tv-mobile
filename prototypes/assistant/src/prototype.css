@@ -144,8 +144,8 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-filter[aria-pressed="true"] { color: var(--qt-accent); background: var(--qt-surface); font-weight: 600; }
 .qt-adb-brand-carousel { margin: 0; }
 .qt-adb-brand-tabs { display: flex; gap: 8px; width: max-content; }
-.qt-adb-brand-tabs .qt-filter { min-height: 48px; border-radius: 10px; color: var(--qt-ink); }
-.qt-adb-brand-tabs .qt-filter[aria-selected="true"] { color: #fff; background: #0071e3; font-weight: 600; box-shadow: none; }
+.qt-adb-brand-tabs .qt-filter { min-height: 48px; border: 1px solid var(--qt-line); border-radius: 10px; background: var(--qt-surface-soft, #e3e3e8); color: var(--qt-ink, #1c1c1e); font-weight: 500; }
+.qt-adb-brand-tabs .qt-filter[aria-selected="true"] { color: #fff; border-color: #0071e3; background: #0071e3; font-weight: 600; box-shadow: none; }
 .qt-adb-brand-tabs .qt-filter:focus-visible { outline: 2px solid var(--qt-accent); outline-offset: -2px; }
 .qt-adb-guide .qt-adb-scope { font-size: 17px; font-weight: 600; line-height: 24px; margin: 0; }
 .qt-adb-guide .qt-step-list { gap: 16px; padding: 0; margin: 0; }
@@ -240,6 +240,8 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-connection-compact .qt-field input { background: var(--qt-surface-soft, #e3e3e8); border: 1px solid var(--qt-line, #d1d1d6); color: var(--qt-ink, #1c1c1e); }
 .qt-connection-compact .qt-field input:focus { border-color: var(--qt-accent, #007aff); }
 .device-screen:has(.qt-app) .bottom-sheet:has(.qt-home-flow[data-step="home-connect"]) { height: 480px; }
+.device-screen:has(.qt-app) .bottom-sheet:has(.qt-home-flow[data-step="home-guide"]) { height: 92%; }
+.device-screen[data-device="pixel-10"]:has(.qt-app) .bottom-sheet:has(.qt-home-flow[data-step="home-guide"]) { height: calc(100% - var(--device-safe-area-bottom, 48px) - 76px); }
 .device-screen:has(.qt-app) .sheet-content:has(> .qt-home-flow[data-step="home-connect"]) { flex: 1; min-height: 0; }
 .qt-home-flow[data-step="home-connect"], .qt-home-flow[data-step="home-connect"] > .qt-connection-compact { display: flex; flex: 1; flex-direction: column; }
 .qt-home-flow[data-step="home-connect"] > .qt-connection-compact { gap: 16px; }

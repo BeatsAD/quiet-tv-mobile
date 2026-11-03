@@ -133,11 +133,12 @@ private val adbConnectionSteps = listOf(
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         adbBrandGuides.forEach { item ->
             val selected = item.id == brand
-            Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(if (selected) Color(0xFF0071E3) else c.surface)
+            Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(if (selected) Color(0xFF0071E3) else c.soft)
+                .border(1.dp, if (selected) Color(0xFF0071E3) else c.line, RoundedCornerShape(10.dp))
                 .selectable(selected, role = Role.Tab, onClick = { brand = item.id })
                 .padding(horizontal = 12.dp, vertical = 12.dp)) {
                 Text(item.brand, color = if (selected) Color.White else c.ink, fontSize = 14.sp, lineHeight = 22.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
             }
         }
     }

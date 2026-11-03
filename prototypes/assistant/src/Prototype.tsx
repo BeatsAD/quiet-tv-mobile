@@ -1097,7 +1097,7 @@ export default function Prototype() {
 
     <BottomSheet open={sheet?.startsWith("home-") ?? false} onOpenChange={open => { if (!open) { if (["home-connect", "home-authorize", "home-guide"].includes(sheet ?? "")) closeHomeConnection(); else { setSheet(null); setChecking(null); } } }}
       title={sheet === "home-guide" ? "开启电视 ADB" : sheet === "home-plan" || sheet === "home-progress" ? "安装 QuietTV" : sheet === "home-configure" ? "配置 QuietTV" : sheet === "home-verify" ? checking !== null ? checkNames[checking] : setupComplete ? "设置已完成" : "验证使用效果" : "连接电视"}
-      snap={keyboard.visible ? 0.58 : sheet === "home-guide" ? 0.84 : sheet === "home-connect" || sheet === "home-verify" ? 0.7 : 0.58}>
+      snap={keyboard.visible ? 0.58 : sheet === "home-guide" ? 0.92 : sheet === "home-connect" || sheet === "home-verify" ? 0.7 : 0.58}>
       <div className="qt-home-flow" data-step={sheet}>
         {sheet === "home-connect" && connectionContent()}
         {sheet === "home-authorize" && authorizationContent()}

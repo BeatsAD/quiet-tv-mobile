@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -304,7 +305,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
         if (state.identityConflict == null && sheet in setOf("home-connect", "home-authorize", "home-guide")) {
             QtSheet(if (sheet == "home-guide") "开启电视 ADB" else "连接电视", "", ::closeConnection,
-                height = if (sheet == "home-connect") 480.dp else null) {
+                height = when (sheet) { "home-guide" -> LocalConfiguration.current.screenHeightDp.dp * 0.92f; "home-connect" -> 480.dp; else -> null }) {
                 when (sheet) {
                     "home-connect" -> connectionContent()
                     "home-authorize" -> authorizationContent()

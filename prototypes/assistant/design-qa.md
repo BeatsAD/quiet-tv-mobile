@@ -1,3 +1,21 @@
+## 2026-11-03 ADB指引浮窗高度与品牌Tab
+
+final result: passed
+
+按用户浏览器标注，仅调整ADB指引：浮窗加高，品牌未选中项增加按钮底色及细边框，选中保持蓝底白字。原型和原生源码同步，未生成或安装新APK。
+
+- 视觉与尺寸：iPhone屏幕实读393 × 852 CSS px，浮窗从约644px增到784px，顶部距屏幕上沿约68px。Pixel屏幕427 × 952，浮窗828px，顶部76px、底部48px，避免覆盖状态栏及系统导航。
+- 字体/内容：品牌14px，未选500、选中600，触控高度保持48px；标题、步骤、品牌文案及横向切换不变。原生对应14sp、Medium/SemiBold及48dp。
+- 颜色：未选中深色`#2C2C2E`底/`#38383A`边，浅色`#E3E3E8`底/`#D1D1D6`边；选中两种主题均为`#0071E3`蓝底白字。浅色浮窗为portal提供局部颜色回退，未调整其他浮窗主题。
+- 图像/对照：未改动任何图片或模板资产。最终完整截图为忽略目录`../../output/adb-guide-tabs-20261103/after-dark-screen-native.png`和`after-light-screen-native.png`，均393 × 852px，已查看组合`guide-theme-preview-final.png`。CSS屏幕变换为1；截图接口的clip按DPR约1.32换算后取得正确尺寸，早期裁切截图不作为最终证据。
+- 交互：实际选择索尼及海信/Vidda，选中状态与步骤同时更新；海信展开“连接与授权”后浮窗高度保持784px，内部scrollHeight1162/clientHeight737，可滚动到主按钮。点击“已在电视开启，去连接”回到`home-connect`，高度仍480px、`data-page=home`；无横向溢出。关闭与重新打开正常，最终恢复iPhone深色。
+- 验证：最终`npm run check:runtime`及`npm run build`通过，28个受保护文件完整；保留既有主JS体积提示。Android `compileDebugKotlin -x :app:buildRemoteCore -Pkotlin.incremental=false`通过；仅编译界面，未以此声称完整APK构建或手机显示验收。浏览器error/warn日志为空，Git差异空白检查通过。
+- 原生高度：仅`home-guide`使用可用屏幕高度约92%，沿用公共QtSheet的系统Insets与滚动，其他流程高度不变。实际手机效果尚未验收，未操作手机或电视。
+
+独立工作区`/Users/changwenbin/.codex/worktrees/quiet-tv-mobile-adb-guide-tabs`，分支`codex/adb-guide-sheet-tabs`，从本地main建立后沿用已提交界面基线`651aa7e`。独立预览`http://127.0.0.1:5188/`保留运行，不切换或覆盖正在进行多电视任务的主工作区。工作区因预览暂留，后续合入并停止预览后列入人工退役处理。
+
+---
+
 ## 2026-11-03 第一方案搜索雷达
 
 final result: passed
