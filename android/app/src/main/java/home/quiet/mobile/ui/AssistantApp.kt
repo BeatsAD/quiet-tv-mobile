@@ -59,6 +59,9 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     val bodyScroll = rememberSaveable(route, saver = ScrollState.Saver) { ScrollState(0) }
     val history = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf<String>() }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    var connectionSource by rememberSaveable { mutableStateOf<String?>(null) }
+    var connectionDirectory by rememberSaveable { mutableStateOf(home.quiet.mobile.adb.RemotePaths.DOWNLOAD) }
+    var connectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var floatingAi by rememberSaveable { mutableStateOf(false) }
     var host by rememberSaveable { mutableStateOf("") }
@@ -78,9 +81,14 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var selectedRecord by rememberSaveable { mutableStateOf<Long?>(null) }
     fun navigate(next: String) {
         focus.clearFocus(); model.stopSearch()
-        if (route == "home" && next in setOf("connect", "authorize", "adb-guide")) {
+        if (next in setOf("connect", "authorize") || next == "adb-guide" && (route == "home" || sheet in setOf("home-connect", "home-authorize"))) {
             if (next != "authorize") pairCode = ""
-            if (next == "connect") state.selectedDevice?.let { host = it.host; port = it.port.toString(); auto = false; pairing = false }
+            if (next == "connect" && (connectionSource == null || sheet !in setOf("home-connect", "home-authorize", "home-guide"))) {
+                connectionSource = route; connectionDirectory = state.fileDirectory
+                connectionTarget = state.selectedDevice?.identityKey ?: state.device?.key
+                host = state.selectedDevice?.host.orEmpty(); port = state.selectedDevice?.port?.toString() ?: "5555"
+                auto = state.selectedDevice == null; pairing = false
+            }
             sheet = when (next) { "connect" -> "home-connect"; "authorize" -> "home-authorize"; else -> "home-guide" }
             return
         }
@@ -88,7 +96,12 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         if (next in rootRoutes) { history.clear(); selected = next } else if (next != route) history.add(route)
         route = next
     }
-    fun go(next: String) { if (next != route) editorExit.leave(confirmation) { navigate(next) } }
+    fun go(next: String) {
+        if (next != route) {
+            if (next in setOf("connect", "authorize") || next == "adb-guide" && sheet in setOf("home-connect", "home-authorize")) navigate(next)
+            else editorExit.leave(confirmation) { navigate(next) }
+        }
+    }
     fun back() { editorExit.leave(confirmation) { focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected } }
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -151,13 +164,24 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
     }
     LaunchedEffect(connecting, auto) { if (connecting && auto) networkAction("search") }
-    LaunchedEffect(state.busy) { if (state.busy && route == "connect") go("authorize") else if (state.busy && sheet == "home-connect") sheet = "home-authorize" }
+    LaunchedEffect(state.connectionStatus) {
+        if (state.connectionStatus.inProgress) {
+            if (sheet == "home-connect") sheet = "home-authorize"
+        }
+    }
     LaunchedEffect(state.device?.key) {
-        if (state.device != null && (route in setOf("connect", "authorize") || sheet in setOf("home-connect", "home-authorize"))) {
-            val fromHome = route == "home"
-            if (route != "home") go("home")
-            if (fromHome) sheet = "home-plan"
-            model.readInstallation()
+        if (state.device != null && connectionSource != null) {
+            val source = connectionSource
+            connectionSource = null
+            val flowVisible = sheet in setOf("home-connect", "home-authorize", "home-guide")
+            if (flowVisible) sheet = if (route == "home" && source == "home") "home-plan" else null
+            if (route != source) return@LaunchedEffect
+            when {
+                route == "apps" -> model.readApps()
+                route == "files" -> model.readFiles(if (connectionTarget == state.device?.key) connectionDirectory else home.quiet.mobile.adb.RemotePaths.DOWNLOAD)
+                route == "home" || route.startsWith("personal") -> model.readInstallation()
+                route == "device" -> model.readDeviceInfo()
+            }
         }
     }
     LaunchedEffect(state.busy, state.setup) {
@@ -185,9 +209,12 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         val c = LocalPrototypeColors.current
         fun closeConnection() {
             focus.clearFocus(); model.stopSearch(); pairCode = ""
+            if (!state.connectionStatus.inProgress) connectionSource = null
             sheet = null
         }
         val connectionContent: @Composable ColumnScope.() -> Unit = {
+            Text("目标电视  ${state.targetName.takeUnless { it == "尚未连接电视" } ?: "新电视"}", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
+            QtGap(QtSpacing.Related)
             if (state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)) QtNotice(state.connectionStatus.hint, true)
             CompositionLocalProvider(LocalPrototypeColors provides c.copy(muted = if (c.ink == Color.Black) Color(0xFF63636B) else c.muted)) {
                 ProvideTextStyle(LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold)) {
@@ -197,8 +224,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             if (auto) {
                 if (state.searching && state.discoveries.isEmpty()) SearchRadar()
                 else if (state.discoveries.isEmpty()) {
-                    if (route == "home") Text(state.searchMessage.ifBlank { "未发现设备，可使用 IP 连接。" }, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 16.dp))
-                    else { QtGap(QtSpacing.Section); QtEmpty("未发现广播服务", state.searchMessage, illustration = EmptyIllustration.Search) }
+                    Text(state.searchMessage.ifBlank { "未发现设备，可使用 IP 连接。" }, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 16.dp))
                 }
                 if (state.discoveries.isNotEmpty()) { QtGap(); QtGroup { state.discoveries.forEachIndexed { i, d ->
                     QtRow(d.name, "${d.host}:${d.port}", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
@@ -209,7 +235,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 } } }
                 if (!state.searching) {
                     QtGap()
-                    if (route == "home") Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f))
                     QtButton("重新搜索") { networkAction("search") }
                 }
             } else {
@@ -228,7 +254,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                     Text("配对端口与连接端口分别填写，以电视显示为准。", fontSize = 12.sp, lineHeight = 18.sp, color = c.muted)
                 }
                 QtGap()
-                if (route == "home") Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
                 QtButton(if (pairing) "配对并连接" else "连接电视", enabled = state.ready && !state.busy) { networkAction("connect") }
                 if (state.cached != null) QtTextButton("使用上次连接地址") { state.cached?.let { host = it.host; port = it.port.toString() } }
             }
@@ -238,16 +264,14 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             }
         }
         val authorizationContent: @Composable () -> Unit = {
-            if (route != "home" && state.connectionStatus == ConnectionStatus.AwaitingAuthorization) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { EmptyStateArtwork(EmptyIllustration.Authorization) }
-            }
             ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(vertical = 16.dp), showMethod = false)
             Text(state.connectionStatus.hint, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
+            QtRow("目标电视", value = state.targetName, last = true)
             QtRow("目标地址", value = "$host:$port", last = true)
             state.error?.let { QtNotice(it, true) }
             if (state.connectionStatus == ConnectionStatus.Failed || state.error != null) QtTextButton("如何开启电视 ADB") { go("adb-guide") }
             if (!state.busy) { QtGap(); QtButton(if (pairing) "返回核对配对信息" else "重新连接") { if (pairing) go("connect") else networkAction("connect") } }
-            QtTextButton("取消连接") { confirmation.disconnect(state, model) { pairCode = ""; if (route == "home") sheet = "home-connect" else back() } }
+            QtTextButton("取消连接") { confirmation.disconnect(state, model) { connectionSource = null; closeConnection() } }
         }
         Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = c.background, contentWindowInsets = WindowInsets.safeDrawing,
@@ -264,13 +288,16 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         Text(pageTitle(route), color = c.ink, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center))
                     }
                 }
-                if (route.startsWith("personal")) PersonalScreen(route, state, model, ::go, ::back)
+                if (route.startsWith("personal")) key(state.selectedDevice?.identityKey ?: state.device?.key) {
+                    PersonalScreen(route, state, model, ::go, ::back, { editorExit.leave(confirmation) { sheet = "devices" } })
+                }
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
+                    if (route in setOf("apps", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
                         "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) })
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
-                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { sheet = "package" }, { go("connect") })
+                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { if (state.device == null) go("connect") else sheet = "package" }, { go("connect") })
                         "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" })
                         "files" -> FilesScreen(state, model, { go("file-transfers") }, { go("connect") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
                         "file-transfers" -> FileTransfersScreen(state)
@@ -324,12 +351,18 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it })
         if (sheet == "devices") QtSheet("你的电视", "选择电视进行管理，左滑移除设备。", { sheet = null }) {
             fun choose(key: String?) {
+                val previousDirectory = state.fileDirectory
+                val previousTarget = state.selectedDevice?.identityKey ?: state.device?.key
                 val next = {
                     model.selectDevice(key) {
                         val target = model.state.value.selectedDevice
                         host = target?.host.orEmpty(); port = target?.port?.toString() ?: "5555"
                         auto = target == null; pairing = false; pairCode = ""
-                        sheet = if (model.state.value.device?.key == key && key != null) null else "home-connect"
+                        val alreadyConnected = model.state.value.device?.key == key && key != null
+                        connectionSource = if (alreadyConnected) null else route
+                        connectionTarget = key
+                        connectionDirectory = if (key != null && key == previousTarget) previousDirectory else home.quiet.mobile.adb.RemotePaths.DOWNLOAD
+                        sheet = if (alreadyConnected) null else "home-connect"
                     }
                 }
                 if (state.device != null && state.device?.key != key) confirmation.ask(ConfirmationContent("切换电视？",

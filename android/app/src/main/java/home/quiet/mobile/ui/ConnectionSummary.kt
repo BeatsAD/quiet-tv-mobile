@@ -1,6 +1,7 @@
 package home.quiet.mobile.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -9,11 +10,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.ConnectionMethod
 import home.quiet.mobile.task.ConnectionStatus
 import home.quiet.mobile.task.ConnectionTone
+import home.quiet.mobile.task.AssistantState
+
+@Composable fun CurrentTelevision(state: AssistantState, manage: () -> Unit) {
+    val c = LocalPrototypeColors.current
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .clickable(enabled = !state.busy && !state.deviceListBusy, role = Role.Button, onClick = manage)
+        .semantics(mergeDescendants = true) { contentDescription = "当前电视，${state.targetName}，${state.connectionStatus.label}，选择电视" },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        QtIcon(Glyph.Tv, color = c.muted, size = 18.dp)
+        Text(if (state.selectedDevice == null && state.device == null) "选择电视" else state.targetName,
+            modifier = Modifier.weight(1f), color = c.ink, fontSize = 14.sp, lineHeight = 22.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(state.connectionStatus.label, color = connectionColor(state.connectionStatus), fontSize = 12.sp, lineHeight = 18.sp)
+        QtIcon(Glyph.Chevron, color = c.muted, size = 16.dp)
+    }
+}
 
 @Composable internal fun connectionColor(status: ConnectionStatus, darkSurface: Boolean = false): Color {
     val light = !darkSurface && LocalPrototypeColors.current.ink == Color.Black

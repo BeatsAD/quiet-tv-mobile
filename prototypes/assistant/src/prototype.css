@@ -64,6 +64,18 @@
 .qt-scroll-region.keyboard-open, .mobile-app-viewport[data-platform="android"] .qt-scroll-region.keyboard-open { bottom: 0; }
 .qt-scroll { background: var(--qt-bg); }
 .qt-screen-content { min-height: 100%; padding: 0 16px 24px; }
+.qt-target-context { padding-top: 12px; margin-bottom: 4px; }
+.qt-current-television { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0; border: 0; background: transparent; color: var(--qt-ink); text-align: left; }
+.qt-current-television > svg { width: 18px; height: 18px; flex-shrink: 0; color: var(--qt-muted); }
+.qt-current-television > span { flex: 1; min-width: 0; font-size: 14px; line-height: 22px; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.qt-current-television > small { flex-shrink: 0; color: var(--qt-connection-neutral); font-size: 12px; line-height: 18px; }
+.qt-current-television > small[data-tone="progress"] { color: var(--qt-connection-progress); }
+.qt-current-television > small[data-tone="success"] { color: var(--qt-connection-success); }
+.qt-current-television > small[data-tone="warning"] { color: var(--qt-connection-warning); }
+.qt-current-television > small[data-tone="failure"] { color: var(--qt-connection-failure); }
+.qt-current-television > svg:last-child { width: 16px; height: 16px; }
+.qt-target-caption { color: var(--qt-muted); font-size: 14px; line-height: 22px; }
+.qt-empty-connection { display: block; width: 200px; height: 140px; object-fit: contain; margin: 0 auto 8px; opacity: .5; }
 .qt-home { padding-top: 12px; }
 .qt-button { display: flex; gap: 8px; justify-content: center; align-items: center; width: 100%; min-height: 49px; border: 1px solid transparent; border-radius: 10px; padding: 12px 16px; background: #0071e3; color: #fff !important; font-size: 16px; font-weight: 600; line-height: 1.5; text-align: center; margin: 0; }
 .qt-button:hover:not(:disabled) { filter: brightness(1.07); }

@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalFoundationApi::class)
-@Composable fun PersonalScreen(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit, back: () -> Unit) {
+@Composable fun PersonalScreen(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit, back: () -> Unit, manage: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
     val confirmation = LocalConfirmation.current
     val editorExit = LocalEditorExit.current
@@ -146,6 +146,7 @@ import kotlinx.coroutines.withContext
             else p.copy(wallpaper = m.id, staticWallpaper = m.id, rotation = p.staticRotation))
     }
     LazyColumn(Modifier.fillMaxSize(), state = pageScroll, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp)) {
+        item { CurrentTelevision(state, manage); QtGap() }
         if (route == "personal") item { QtHeading("个性化", "调整壁纸、屏保与桌面显示。"); QtGap(if (hasPreview) QtSpacing.Content else QtSpacing.Section) }
         if (hasPreview) stickyHeader {
             PersonalPreview(if (route == "personal-greeting") draft else p,
