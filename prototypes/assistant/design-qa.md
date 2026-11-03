@@ -285,3 +285,13 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 ### 同日后续：去掉参考来源
 
 按用户要求，原型和 Android 页面均移除「参考来源」入口、展开说明及外链；内部资料记录保留。浏览器确认该入口数量为 0，品牌 Tab 仍为 12 个，连接与授权可正常展开 / 收起。更新截图在忽略目录 `output/adb-brand-guide/without-sources.png`。原型运行时与构建、Android 源码编译以及 Git 空白检查通过；未安装手机包或操作电视。
+
+### 同日后续：统一紧凑间距与 Tab 选中态
+
+依据用户标注截图，移除 ADB 开启页步骤 85px 的最小高度及列表、提示区叠加的纵向留白。适用范围到步骤、步骤之间、末项到提示、提示到连接折叠栏及主按钮均为 16px；标题到说明为 6px。样式只作用于开启页，其他页面及关闭指引保留既有排版。品牌选中改为 `#0071e3` 蓝底、白字、10px 圆角，移除底部阴影线，触控高度保持 48px。Android 使用对应 dp / sp 和内容自适应行。
+
+- Pixel 10 深色通用页实测六组纵向间距均约 16px（转换缩放后约 15.998px），正文 clientWidth / scrollWidth 均为 395px。
+- 海信四项长步骤和展开后的四项连接说明，步骤间距均约 16px；仅一个 Tab 选中，「参考来源」数量仍为 0。
+- 已查看深浅色最终页面；选中 Tab 计算样式为 `rgb(0, 113, 227)` 背景、白字、无 box-shadow，实读高度 48px。
+- `npm run check:runtime`、`npm run build`、Android `:app:compileDebugKotlin` 及 Git 空白检查通过。28 个受保护文件完整，既有 JS 体积提示保留。
+- 证据位于忽略目录 `output/adb-brand-guide/spacing-tabs-dark.png`、`spacing-tabs-light.png`。未构建交付 APK、安装手机或操作电视。

@@ -714,7 +714,7 @@ export default function Prototype() {
         <Primary secondary onClick={() => openAdbGuide("disable")}>{!connected && adbCloseResult === "pending" ? "在电视上核对关闭结果" : "在电视上手动关闭"}</Primary>
         {!connected && adbCloseResult === "pending" && <Notice>请求已发送，连接已中断。结果保持待确认，不自动重试或显示成功。</Notice>}
       </div>;
-      case "adb-guide": return <div className="qt-page-body">
+      case "adb-guide": return <div className={`qt-page-body${adbGuideMode === "enable" ? " qt-adb-guide" : ""}`}>
         <div className="qt-heading"><h1>{adbGuideMode === "enable" ? "在电视上开启 ADB" : "在电视上关闭与核对"}</h1><p>{adbGuideMode === "enable" ? "选择电视品牌，使用实体遥控器操作。入口以型号和固件为准。" : "使用实体遥控器操作，入口以型号和固件为准。"}</p></div>
         {adbGuideMode === "enable" ? <>
           <Carousel className="qt-adb-brand-carousel" ariaLabel="电视品牌">
