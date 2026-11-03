@@ -140,7 +140,7 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
                 if (!detail.isNullOrBlank()) Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 20.sp)
             }
             trailing?.invoke()
-            if (!value.isNullOrBlank()) Text(value, color = c.muted, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.widthIn(max = 155.dp))
+            if (!value.isNullOrBlank()) Text(value, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.widthIn(max = 155.dp))
             if (onClick != null) QtIcon(Glyph.Chevron, color = c.muted, size = 16.dp)
         }
         if (!last) Box(Modifier.fillMaxWidth().padding(start = if (icon == null) 16.dp else 57.dp).height(.5.dp).background(c.line))
@@ -221,7 +221,7 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
         options.forEach { item -> Box(Modifier.heightIn(min = 48.dp).alpha(if (enabled(item)) 1f else .42f).clip(RoundedCornerShape(9.dp))
             .background(c.surface).border(1.dp, if (item == selected) c.accent else c.line, RoundedCornerShape(9.dp))
-            .selectable(item == selected, enabled = enabled(item), role = Role.RadioButton, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = { onSelect(item) }).padding(horizontal = 13.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            .selectable(item == selected, enabled = enabled(item), role = Role.RadioButton, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = { onSelect(item) }).padding(horizontal = QtSpacing.Related, vertical = QtSpacing.Text), contentAlignment = Alignment.Center) {
             Text(item, fontSize = 13.sp, lineHeight = 20.sp, color = if (selected == item) c.accent else c.ink)
         } }
     }

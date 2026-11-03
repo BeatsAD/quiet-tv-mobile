@@ -65,6 +65,7 @@ import home.quiet.mobile.task.*
         Text(d?.model ?: "尚未连接电视", color = c.ink, fontSize = 25.sp, lineHeight = 32.sp)
         Text(d?.manufacturer ?: "连接后读取设备信息", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
     }
+    ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 16.dp))
     QtRow("Android 版本", value = d?.let { "${it.release}  API ${it.api}" } ?: "未读取")
     QtRow("连接地址", value = d?.let { "${it.endpoint.host}:${it.endpoint.port}" } ?: "未连接")
     QtRow("当前用户", value = d?.user?.toString() ?: "未读取")
@@ -85,7 +86,7 @@ import home.quiet.mobile.task.*
         "adb" -> {
             QtHeading(detail = "管理手机连接与电视调试通道。")
             QtGap()
-            QtRow("管理连接", value = if (state.device == null) "未连接" else "已连接")
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 16.dp))
             QtRow(if (state.device == null) "上次连接地址" else "连接地址", value = state.device?.let { "${it.endpoint.host}:${it.endpoint.port}" } ?: state.cached?.let { "${it.host}:${it.port}" } ?: "无记录")
             QtRow("网络 ADB 状态", value = if (state.device != null) "当前通道可用" else "未核实", last = true)
             Spacer(Modifier.height(24.dp))
@@ -113,7 +114,7 @@ import home.quiet.mobile.task.*
         "adb-close" -> {
             QtHeading(detail = "关闭后，手机将失去这条管理通道。")
             QtGap()
-            QtRow("当前连接", value = if (state.device == null) "未连接" else "已授权")
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 16.dp))
             QtRow("远程关闭能力", value = "尚未核实", last = true)
             QtGap(QtSpacing.Related)
             QtNotice("当前没有可用的远程关闭适配，请使用电视端的网络调试或无线调试开关。", true)

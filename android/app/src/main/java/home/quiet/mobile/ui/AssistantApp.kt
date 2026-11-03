@@ -91,7 +91,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         if (granted) { if (pendingPermission == "search") model.search() else {
             model.connect(host, port, if (pairing) pairPort else null, if (pairing) pairCode else null); pairCode = ""
         } }
-        else notice = "局域网访问尚未获准，可在手机设置中允许后重试。"
+        else model.connectionRejected("局域网访问尚未获准，可在手机设置中允许后重试。")
     }
     fun networkAction(action: String) {
         focus.clearFocus()
@@ -148,6 +148,8 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "connect" -> {
                             QtHeading("先连接你的电视", "手机与电视需要在同一可互通的局域网。")
                             QtGap()
+                            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier)
+                            QtGap()
                             QtRow("在电视上开启 ADB 调试", "查看地址、端口和授权方法", icon = Glyph.Info, last = true, onClick = { go("adb-guide") })
                             QtGap(QtSpacing.Related)
                             QtSegments(listOf("自动搜索", "IP 连接"), if (auto) "自动搜索" else "IP 连接") { auto = it == "自动搜索"; pairing = false; if (!auto) model.stopSearch() }
@@ -188,13 +190,15 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                             }
                         }
                         "authorize" -> {
-                            QtHeading("请看一下电视", "首次连接时，请在电视上允许此手机的调试请求。")
+                            QtHeading(if (state.connectionStatus == ConnectionStatus.AwaitingAuthorization) "请在电视上授权" else state.connectionStatus.label, state.connectionStatus.hint)
                             QtGap()
-                            QtGroup { QtRow("连接地址", value = "$host:$port"); QtRow("当前阶段", value = state.phase); QtRow("连接方式", value = if (pairing) "无线配对" else "局域网 ADB", last = true) }
+                            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier)
+                            QtGap()
+                            QtGroup { QtRow("连接地址", value = "$host:$port"); QtRow("当前阶段", value = state.phase, last = true) }
                             QtGap(QtSpacing.Related)
                             QtNotice("请核对授权提示。设备响应通过后，助手会自动继续。")
                             QtGap()
-                            QtButton(if (state.busy) "等待授权与设备核对" else if (pairing) "返回核对配对信息" else "重新连接", enabled = !state.busy) { if (pairing) go("connect") else networkAction("connect") }
+                            QtButton(if (state.busy) state.connectionStatus.label else if (pairing) "返回核对配对信息" else "重新连接", enabled = !state.busy) { if (pairing) go("connect") else networkAction("connect") }
                             QtGap(QtSpacing.Related)
                             QtTextButton("取消连接") { model.disconnect(); pairCode = ""; back() }
                         }
@@ -223,7 +227,8 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "remote-control" -> RemoteControlScreen(state, model)
                         "screenshot" -> ScreenshotScreen(state, model)
                     }
-                    state.error?.let { Text(it, color = c.danger, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
+                    state.error?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
+                        fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
                 }
             }
         }
@@ -237,9 +242,11 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         }
         InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null })
         if (sheet == "devices") QtSheet("你的电视", "连接后重新核对设备身份与当前安卓用户。", { sheet = null }) {
-            state.device?.let { QtRow(it.model, "Android ${it.release}  当前用户 ${it.user}", value = "已连接", icon = Glyph.Tv, last = true) }
-            state.cached?.let { if (state.device == null) QtRow(it.model, "上次读取 ${recordTime(it.readAt)}", value = "未连接", icon = Glyph.Tv, last = true) }
-            if (state.device != null || state.cached != null) QtGap()
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier)
+            QtGap(QtSpacing.Related)
+            state.device?.let { QtRow(it.model, "Android ${it.release}  当前用户 ${it.user}", icon = Glyph.Tv, last = true) }
+            state.cached?.let { if (state.device == null) QtRow(it.model, "上次读取 ${recordTime(it.readAt)}", icon = Glyph.Tv, last = true) }
+            QtGap()
             QtButton("连接电视") { sheet = null; go("connect") }
             if (state.device != null || state.busy) { QtGap(QtSpacing.Related); QtTextButton("断开手机连接") { model.disconnect(); sheet = null } }
         }
@@ -296,7 +303,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     QtGap(QtSpacing.Section); QtSection("维护与恢复"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("恢复中心", "原桌面、应用状态和恢复条件", icon = Glyph.Restore, color = Color(0xFF34C759), onClick = { go("recovery") })
-        QtRow("Tailscale 组网", "两端内置加密连接，扫码绑定电视", value = if (state.remoteConnected) "远程已连接" else if(state.remoteBinding!=null) "已绑定" else "未开启", icon = Glyph.Tailscale, color = Color(0xFF34C759), onClick = { go("remote") })
+        QtRow("Tailscale 组网", "两端内置加密连接，扫码绑定电视", value = if(state.remoteBinding!=null) "已绑定" else "未开启", icon = Glyph.Tailscale, color = Color(0xFF34C759), onClick = { go("remote") })
         QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.ActivityLog, color = Color(0xFFFF9500), last = true, onClick = { go("records") })
     }
     QtGap(QtSpacing.Section); QtSection("偏好与 AI"); QtGap(QtSpacing.Text)
@@ -312,7 +319,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         QtRow("帮助反馈", icon = Glyph.ChatBubble, color = Color(0xFF007AFF), last = true, onClick = { go("help") })
     }
 }
-internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "authorize" to "等待电视授权", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
+internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "authorize" to "连接进度", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
     "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "首页问候语", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
     "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
