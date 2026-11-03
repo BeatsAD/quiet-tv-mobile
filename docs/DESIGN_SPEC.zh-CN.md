@@ -4,6 +4,8 @@
 
 日期：2026-11-02  状态：Android实现的视觉、交互与验收基线。
 
+2026-11-03文案修订：原生构建19采用用户批准的28组[说明文案清理](UI_COPY_CLEANUP.zh-CN.md)，常驻说明收拢为当前状态与必要下一步，完整过程进入记录详情。视觉样式、导航、深色开关和个性化图标继续沿用既有基线。
+
 对应[功能设计](FUNCTIONAL_DESIGN.zh-CN.md)、[开发方案](DEVELOPMENT_PLAN.zh-CN.md)和原型`5dba64a`。基于[应用页面](../prototypes/assistant/src/Prototype.tsx)、[应用样式](../prototypes/assistant/src/prototype.css)及[最终视觉记录](../prototypes/assistant/design-qa.md)整理；早期四入口、横排完成卡片、完成后仍显示手机的方案不再作为实现依据。
 
 ## 1. 设计方向与原生适配

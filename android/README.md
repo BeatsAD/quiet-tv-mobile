@@ -21,7 +21,7 @@ cd android
 
 ## 运行与检查
 
-当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号17。产物在`app/build/outputs/apk/debug/`。当前为分阶段实现的原生开发包，尚未通过完整电视使用验收。开发包在前台保持亮屏便于真机验证，release没有该调试行为。手机与模拟器本轮范围见[功能验收](../docs/PHONE_EMULATOR_QA.zh-CN.md)。
+当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号19。产物在`app/build/outputs/apk/debug/`。当前为分阶段实现的原生开发包，尚未通过完整电视使用验收。开发包在前台保持亮屏便于真机验证，release没有该调试行为。构建19的手机范围见[文案清理记录](../docs/UI_COPY_CLEANUP.zh-CN.md)，核心功能基线见[手机与模拟器验收](../docs/PHONE_EMULATOR_QA.zh-CN.md)。
 
 先用ADB设备清单确认手机唯一目标，再以明确序列号安装，不对清单中的其他设备执行：
 

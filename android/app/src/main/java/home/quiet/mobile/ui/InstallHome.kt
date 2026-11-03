@@ -61,7 +61,7 @@ import home.quiet.mobile.task.*
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (scene) 5.dp else 7.dp)) {
                     QtIcon(if (!connected) Glyph.Link else if (installing) Glyph.Refresh else Glyph.Success, color = Color(0xFF64B4FF), size = 23.dp)
                     Text(if (!connected) "等待连接电视" else if (complete) "设置完成" else title, color = Color(0xFFF5F7FA), fontSize = if (scene) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text(when { !connected -> "连接后即可安装与管理 QuietTV"; complete -> "尚未读取当前电视画面"; installing -> state.phase.substringBefore("  "); setup?.configured == true -> "验证通过 ${setup.checks.count { it.value == "PASS" }}/4 项"; else -> "下一步配置桌面与权限" }, color = Color(0xFFBDC6D5), fontSize = if (scene) 10.sp else 11.sp)
+                    if (connected) Text(when { complete -> "尚未读取当前电视画面"; installing -> state.phase.substringBefore("  "); setup?.configured == true -> "验证通过 ${setup.checks.count { it.value == "PASS" }}/4 项"; else -> "下一步配置桌面与权限" }, color = Color(0xFFBDC6D5), fontSize = if (scene) 10.sp else 11.sp)
                     state.progress?.takeIf { installing }?.let { progress ->
                         Text("${(progress.fraction * 100).toInt()}%", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         ByteProgress(progress.fraction, Modifier.width(pictureWidth * .62f).height(4.dp))
@@ -106,7 +106,7 @@ import home.quiet.mobile.task.*
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) { Text(button, color = c.ink, fontSize = 14.sp); QtIcon(Glyph.Chevron, color = c.muted, size = 15.dp) }
         }
     } else {
-        Text(if (connected) "下一步" else "开始使用", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
+        if (connected) Text("下一步", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
         Text(title, color = c.ink, fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.SemiBold)
         Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 23.sp, modifier = Modifier.padding(top = 8.dp))
         QtButton(button, enabled = state.ready && !state.busy, home = true, onClick = action)

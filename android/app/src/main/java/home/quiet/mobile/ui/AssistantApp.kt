@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import home.quiet.mobile.BuildConfig
 import home.quiet.mobile.R
 import home.quiet.mobile.task.*
+import home.quiet.mobile.data.TaskEntry
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -188,9 +189,9 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "device" -> DeviceScreen(state) { go(if (state.device == null) "connect" else "home") }
                         "adb", "adb-close", "adb-guide" -> AdbScreens(route, state, model, ::go)
                         "records" -> {
-                            QtHeading("操作记录", "连接、变更与恢复，保留每一步结果。")
+                            QtHeading("操作记录")
                             if (state.records.isEmpty()) QtEmpty("还没有操作记录", "连接与管理后，可在这里查看结果。", Glyph.Record)
-                            state.records.forEach { r -> QtGroup { QtRow(r.title, "${recordTime(r.updatedAt)}\n${r.detail}", value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; Spacer(Modifier.height(8.dp)) }
+                            state.records.forEach { r -> QtGroup { QtRow(r.title, listOfNotNull(recordObject(r), recordTime(r.updatedAt)).joinToString("\n"), value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; Spacer(Modifier.height(8.dp)) }
                             QtButton("保存记录文本", secondary = true, onClick = ::saveRecords)
                         }
                         "recovery", "restore" -> RecoveryScreen(route, state, ::go, model::restoreDesktop) { pkg -> appPackage = pkg; if (!state.busy) model.readApp(pkg); go("app-detail") }
@@ -259,7 +260,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
 }
 
 @Composable private fun ToolsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
-    QtHeading("工具", "日常控制与维护，按需使用。")
+    QtHeading("工具")
     QtSection("电视控制", true)
     QtGroup {
         QtRow("ADB 工具", "开启指引、连接检查与有条件关闭", icon = Glyph.Lock, onClick = { go("adb") })
@@ -290,5 +291,15 @@ internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "auth
     "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "首页问候语", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
     "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
+internal fun recordObject(record: TaskEntry): String? {
+    val target = record.target.substringBefore('\n').trim()
+    if (target.isBlank()) return null
+    return when (record.kind) {
+        "PUSH_FILE", "PULL_FILE", "DELETE_FILE", "READ_REMOTE_APK" -> target.substringAfterLast('/').replaceFirst(Regex("^quiet-upload-[a-f0-9-]{36}-"), "")
+        "PACKAGE_ACTION" -> target.substringBefore('/')
+        "INSTALL_APK", "CONFIGURE_HOME", "RESTORE_HOME" -> target.substringBefore("  ")
+        else -> null
+    }
+}
 internal fun recordTime(value: Long) = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(value))
 internal fun recordStatus(value: String) = when (value) { "COMPLETED" -> "已完成"; "FAILED", "NOT_COMPLETED" -> "未完成"; "PARTIAL" -> "部分完成"; "WAITING_USER" -> "待系统确认"; "UNKNOWN" -> "结果待核对"; "INTERRUPTED" -> "已中断"; "AUTHORIZING" -> "等待授权"; "READING" -> "正在读回"; else -> "进行中" }

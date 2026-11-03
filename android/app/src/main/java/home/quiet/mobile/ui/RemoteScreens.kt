@@ -42,8 +42,8 @@ import kotlinx.coroutines.withContext
     } }
     when(route) {
         "remote" -> {
-            QtHeading("Tailscale 组网", "手机与电视内置连接，在外也能管理家里的电视。")
-            QtGroup { Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=17.dp),verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(home.quiet.mobile.R.drawable.qt_tailscale),null,Modifier.size(34.dp),colorFilter=ColorFilter.tint(LocalPrototypeColors.current.ink)); Spacer(Modifier.width(14.dp)); Column(Modifier.weight(1f)) { Text("两端内置，无需另装",color=LocalPrototypeColors.current.ink,fontSize=16.sp,fontWeight=FontWeight(550)); Text("在助手与电视 QuietTV 中开启，扫码完成绑定。",color=LocalPrototypeColors.current.muted,fontSize=13.sp,modifier=Modifier.padding(top=4.dp)) } } }
+            QtHeading("Tailscale 组网")
+            QtGroup { Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=17.dp),verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(home.quiet.mobile.R.drawable.qt_tailscale),null,Modifier.size(34.dp),colorFilter=ColorFilter.tint(LocalPrototypeColors.current.ink)); Spacer(Modifier.width(14.dp)); Column(Modifier.weight(1f)) { Text("两端内置，无需另装",color=LocalPrototypeColors.current.ink,fontSize=16.sp,fontWeight=FontWeight(550)); Text("首次配置请在电视旁完成，并在电视上安装支持远程访问的 QuietTV。",color=LocalPrototypeColors.current.muted,fontSize=13.sp,modifier=Modifier.padding(top=4.dp)) } } }
             QtSection("设置远程访问")
             QtGroup {
                 QtRow("开启远程访问","登录你的 Tailscale 私有网络",value=node.label,icon=Glyph.Lock,onClick={go("remote-login")})
@@ -52,7 +52,6 @@ import kotlinx.coroutines.withContext
                 QtRow("检查远程连接","切换移动网络后核对连接",value=if(state.remoteCheckedAt>0) "已检查" else "待检查",icon=Glyph.Success,last=true,onClick={go("remote-check")})
             }
             QtButton(if(!node.running) "开启远程访问" else if(binding==null) "扫码绑定电视" else "查看远程状态") { go(if(!node.running) "remote-login" else if(binding==null) "remote-bind" else "remote-status") }
-            QtNotice("首次设置请在电视旁完成。电视需要先安装支持远程访问的 QuietTV。")
         }
         "remote-login" -> {
             Box(Modifier.padding(top=10.dp,bottom=25.dp).size(72.dp).clip(RoundedCornerShape(20.dp)).background(LocalPrototypeColors.current.surface),contentAlignment=Alignment.Center) {QtIcon(Glyph.Lock,size=38.dp)}

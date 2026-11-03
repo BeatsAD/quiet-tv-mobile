@@ -76,7 +76,7 @@ import kotlinx.coroutines.withContext
         QtTextButton("重新读取状态", enabled = !state.busy) { model.readApp(pkg) }
     }
     if (removed && last?.backup != null) {
-        QtNotice("当前用户已卸载此应用。记录中的 APK 副本可以重新安装，已删除的账号、进度和私有数据不能凭副本恢复。", true)
+        QtNotice("APK 副本可重装应用，不能恢复账号、设置和进度。", true)
         QtButton("从 APK 副本重新安装", enabled = enabled) { model.prepareAppRecovery(last.id); install() }
     }
     QtRow("询问这个应用", "AI 解释用途、影响与恢复条件", icon = Glyph.Ai, last = true, onClick = ask)

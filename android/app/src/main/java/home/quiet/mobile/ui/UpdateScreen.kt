@@ -10,7 +10,7 @@ import home.quiet.mobile.task.*
     val update = state.mobileUpdate
     val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.finishMobileUpdate(true) }
     LaunchedEffect(Unit) { if (state.preferences.autoUpdate && update.status == "IDLE") model.checkMobileUpdate() }
-    QtHeading("版本更新", "保持手机助手为最新版本。")
+    QtHeading("版本更新")
     QtGroup {
         QtRow("当前版本", value = "${BuildConfig.VERSION_NAME}  构建 ${BuildConfig.VERSION_CODE}")
         QtRow("自动检查更新", last = true, trailing = { QtSwitch(state.preferences.autoUpdate, "自动检查更新", onChange = model::setAutoUpdate) })

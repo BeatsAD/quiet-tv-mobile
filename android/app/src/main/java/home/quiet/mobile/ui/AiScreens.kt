@@ -28,24 +28,26 @@ import home.quiet.mobile.task.*
         var name by rememberSaveable(ai.config?.model) { mutableStateOf(ai.config?.model.orEmpty()) }
         // Intentionally not saveable: never put an API credential in instance state.
         var key by remember { mutableStateOf("") }
-        QtHeading("你的模型，你来选择","基础功能无需 AI，可按需添加模型服务。")
         QtField("服务地址",endpoint,{endpoint=it},"请输入 HTTPS 服务地址")
         QtField("模型名称",name,{name=it},"请输入模型名称")
-        QtRow("API Key","用于连接模型服务的访问凭据",value=if(ai.hasKey) "已设置" else "未设置",last=true)
-        QtField("模型访问凭据",key,{key=it},if(ai.hasKey) "留空保留此地址已有凭据" else "请输入 API Key",transformation=PasswordVisualTransformation())
-        QtNotice("支持 Chat Completions 的 SSE 文本接口。填写完整 /chat/completions 地址或 API 根路径；更换服务地址需重新填写密钥。请求发送前可预览目标与资料。")
+        val addressChanged = ai.config != null && endpoint.trim() != ai.config.endpoint
+        val savedKey = ai.hasKey && !addressChanged
+        QtField("API Key（模型密钥）",key,{key=it},if(savedKey) "留空保留已保存的密钥" else "请输入 API Key",transformation=PasswordVisualTransformation())
+        Text(if(key.isNotEmpty()) "待保存" else if(savedKey) "已保存" else "未设置",color=c.muted,fontSize=13.sp)
+        if(addressChanged) QtNotice("服务地址已更改，请填写对应的模型密钥。")
+        QtNotice("支持流式 Chat Completions，可填 API 根地址或完整接口地址。")
         QtButton("保存配置",enabled=!ai.busy && !ai.saving) { model.saveAi(endpoint,name,key);key="" }
         if(ai.hasKey) QtTextButton("移除此手机的模型凭据",enabled=!ai.busy && !ai.saving) {remove=true}
-        Text(ai.message,color=c.muted,fontSize=13.sp,modifier=Modifier.padding(top=12.dp))
+        if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize=13.sp,modifier=Modifier.padding(top=12.dp))
     } else {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp),modifier=Modifier.padding(top=8.dp,bottom=20.dp)) {
             QtIconBox(Glyph.Ai)
-            Column { Text("一起把电视设置好",color=c.ink,fontSize=23.sp,fontWeight=FontWeight.Bold);Text(ai.config?.model ?: "AI 助手",color=c.muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp)) }
+            Column { Text("一起把电视设置好",color=c.ink,fontSize=23.sp,fontWeight=FontWeight.Bold);ai.config?.model?.let { Text(it,color=c.muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp)) } }
         }
-        QtNotice("AI 仅解释并生成计划。执行仍使用同一设备、权限与确认流程。")
+        QtNotice("AI 仅提供建议，操作请在对应页面完成。")
         Row(Modifier.padding(vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(11.dp)) {
             QtIcon(Glyph.Ai);Column { Text(if(ai.answer.isEmpty()) "你想先做什么？" else "这是模型的建议",color=c.ink,fontWeight=FontWeight.SemiBold,fontSize=16.sp)
-                Text(ai.answer.ifEmpty { "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。" },color=c.muted,fontSize=14.sp,lineHeight=22.sp,modifier=Modifier.padding(top=8.dp))
+                if(ai.answer.isNotEmpty()) Text(ai.answer,color=c.muted,fontSize=14.sp,lineHeight=22.sp,modifier=Modifier.padding(top=8.dp))
             }
         }
         val homePrompt=if(state.setup?.complete==true) "查看设置结果" else if(state.setup?.configured==true) "继续验证 QuietTV" else if(state.setup!=null) "继续配置 QuietTV" else "帮我安装 QuietTV"
@@ -62,7 +64,7 @@ import home.quiet.mobile.task.*
             if(ai.config==null || !ai.hasKey) go("ai-settings") else {context=model.aiContext(includeApp);requestKey=state.device?.key;prompt=question}
         }
         if(ai.busy) QtTextButton("停止本次请求",onClick=model::stopAi)
-        Text(ai.message,color=c.muted,fontSize=13.sp,modifier=Modifier.padding(vertical=10.dp))
+        if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize=13.sp,modifier=Modifier.padding(vertical=10.dp))
         if(ai.usage.isNotEmpty()) Text(ai.usage,color=c.muted,fontSize=12.sp)
         if(ai.answer.isNotEmpty()) {
             val matches=ai.targetKey==state.device?.key
@@ -71,7 +73,7 @@ import home.quiet.mobile.task.*
             QtTextButton("打开连接诊断",enabled=matches && !state.busy) {go("adb")}
             if(!matches) QtNotice("设备已变化，请重新读取现场并生成建议。旧建议不能沿用到另一台电视。")
         }
-        QtGroup {QtRow("模型设置",icon=Glyph.Settings,last=true,onClick={go("ai-settings")})}
+        QtGroup {QtRow("模型设置",value=if(ai.config==null || !ai.hasKey) "未配置" else null,icon=Glyph.Settings,last=true,onClick={go("ai-settings")})}
         QtTextButton("收为应用内小浮窗",onClick=onFloat)
     }
     if(context!=null) QtSheet("预览本次模型请求","发送到 ${ai.config?.destination.orEmpty()}  模型 ${ai.config?.model.orEmpty()}。由该服务处理，可能产生费用。",{context=null}) {

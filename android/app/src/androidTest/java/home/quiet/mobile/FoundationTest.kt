@@ -89,6 +89,11 @@ class FoundationTest {
         val reopened = Room.databaseBuilder(application, AssistantDatabase::class.java, "assistant.db").addMigrations(AssistantDatabase.MIGRATION_1_2).build()
         try { assertEquals("FAILED", reopened.assistantDao().tasks().first().state) }
         finally { reopened.close() }
+        ui.onNodeWithText("工具").performClick()
+        ui.onNodeWithText("操作记录").performScrollTo().performClick()
+        ui.onAllNodesWithText(failed.title).onFirst().performScrollTo().performClick()
+        ui.onNodeWithText("执行结果").onParent().onChildren().filterToOne(hasText(failed.detail)).assertExists()
+        ui.onNodeWithText("操作目标").assertExists()
     }
     @Test fun pairingCodeIsNotRestoredAndInvalidCodeDoesNotCreateANetworkTask() {
         lateinit var model: AssistantViewModel

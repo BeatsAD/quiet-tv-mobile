@@ -47,9 +47,9 @@ import java.io.File
             preparing = false
         }
     }
-    QtHeading("文件", "电视共享存储")
+    QtHeading("文件")
     Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { QtIcon(Glyph.Home, color = c.muted, size = 16.dp); Text("共享存储 / Download", color = c.muted, fontSize = 12.sp) }
-    if (state.device == null) QtEmpty("连接电视后查看文件", "没有目录结果时，不判断目录为空。")
+    if (state.device == null) QtEmpty("连接电视后查看文件")
     else {
         QtButton(if (state.busy) state.phase else "读取电视目录", secondary = true, enabled = !state.busy, onClick = model::readFiles)
         Spacer(Modifier.height(12.dp))
@@ -63,8 +63,10 @@ import java.io.File
     QtSection("传输记录")
     val records = state.records.filter { it.kind in listOf("PUSH_FILE", "PULL_FILE", "DELETE_FILE") }
     if (records.isEmpty()) Text("还没有传输任务", color = c.muted, fontSize = 12.sp)
-    else records.forEach { QtRow(it.title, recordTime(it.updatedAt), value = recordStatus(it.state), icon = Glyph.Record, last = true) }
-    QtNotice("文件传输完成与 APK 安装完成分别显示。同名文件使用新名称，传输中断后先核对结果。")
+    else records.forEach { QtRow(it.title, listOfNotNull(recordObject(it), recordTime(it.updatedAt)).joinToString("\n"), value = recordStatus(it.state), icon = Glyph.Record, last = true) }
+    if (records.any { it.state == "UNKNOWN" && (state.device == null || it.deviceKey == state.device.key) }) {
+        QtNotice(if (state.device == null) "连接原设备后核对传输结果。" else "请刷新目录，核对上次传输结果。", true)
+    }
     if (state.device?.uniqueIdentity == false) QtNotice("缺少稳定设备标识，当前保持只读。")
     error?.let { Text(it, color = c.danger, fontSize = 14.sp) }
  }
@@ -82,9 +84,12 @@ import java.io.File
     Text(formatSize(file.bytes), color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 9.dp, bottom = 22.dp))
     QtRow("位置", detail = file.path, last = true)
     QtButton(if (state.busy) state.phase else "保存到手机", enabled = enabled) { save.launch(file.name) }
-    if (file.name.endsWith(".apk", true)) QtButton("安装此 APK", enabled = enabled && file.regular) { model.prepareRemoteApk(file, deviceKey); install() }
+    if (file.name.endsWith(".apk", true)) {
+        QtButton("安装此 APK", enabled = enabled && file.regular) { model.prepareRemoteApk(file, deviceKey); install() }
+        QtNotice("APK 传输后仍需单独安装。")
+    }
     QtButton("删除此文件", secondary = true, danger = true, enabled = canDelete) { confirmDelete = true }
-    if (confirmDelete) QtSheet("删除这一个文件？", "只删除所选文件，无法从此操作恢复。请核对目标设备与完整路径。", { confirmDelete = false }) {
+    if (confirmDelete) QtSheet("删除这一个文件？", "删除后无法恢复。", { confirmDelete = false }) {
         QtRow("设备", value = state.device?.model ?: "未连接"); QtRow("位置", detail = file.path, last = true)
         QtButton("删除文件", danger = true, enabled = canDelete) { model.deleteFile(file, deviceKey); confirmDelete = false; back() }
         QtTextButton("取消删除") { confirmDelete = false }
@@ -117,7 +122,7 @@ import java.io.File
     }
     QtField("输入文字", text, { text = it.take(200) }, "在电视已选中的输入框中发送")
     QtButton("发送文字", enabled = enabled && text.isNotBlank()) { model.sendText(text) }
-    QtNotice("当前通道支持英文、数字与常规符号；中文需电视输入接口，不会自动更换输入法。")
+    QtNotice("支持英文、数字与符号，暂不支持中文。")
     if (state.device?.uniqueIdentity == false) QtNotice("缺少稳定设备标识，当前保持只读。")
 }
 @Composable private fun RemoteButton(label: String, icon: Glyph, enabled: Boolean, action: () -> Unit) {
@@ -140,14 +145,12 @@ import java.io.File
             result = if (okay) "截图已保存到所选手机位置" else "截图保存未完成，请重新选择位置"
         }
     }
-    QtHeading(detail = "查看并保存电视当前画面。")
     if (bitmap != null) {
         Image(bitmap!!.asImageBitmap(), "已读取的电视截图", Modifier.fillMaxWidth().aspectRatio(bitmap!!.width.toFloat() / bitmap!!.height), contentScale = ContentScale.Fit)
         Text("读取时间  ${recordTime(capture!!.createdAt)}", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-    } else QtEmpty("暂无当前画面", "不会用预览图代替电视截图。", Glyph.Image)
+    } else QtEmpty("暂无当前画面", if (state.device == null) "连接电视后获取截图" else "点击刷新电视画面获取截图", Glyph.Image)
     QtButton(if (state.busy) "正在读取画面" else "刷新电视画面", enabled = state.device != null && !state.busy, onClick = model::screenshot)
     QtButton("保存到手机", secondary = true, enabled = capture != null && bitmap != null && !state.busy) { pending = capture?.path; save.launch("QuietTV_截图_${capture?.createdAt}.png") }
     result?.let { QtNotice(it) }
-    QtNotice("受保护内容可能无法截图。画面只代表上方读取时间，不是实时镜像。")
 }
 internal fun formatSize(value: Long) = when { value < 1024 -> "$value 字节"; value < 1024 * 1024 -> String.format(java.util.Locale.CHINA, "%.1f KB", value / 1024.0); else -> String.format(java.util.Locale.CHINA, "%.1f MB", value / 1048576.0) }

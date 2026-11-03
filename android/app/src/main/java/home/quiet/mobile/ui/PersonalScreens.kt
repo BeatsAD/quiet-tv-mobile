@@ -225,7 +225,7 @@ import kotlinx.coroutines.withContext
                     QtTextButton("取消编辑", onClick = back)
                 }
             }
-            if (route != "personal-greeting") QtNotice(if (state.device == null) "连接电视后可同步调整。当前仅在手机中预览。" else if (state.busy && state.activeTask == "APPLY_PERSONAL") state.phase else state.personalLink.message)
+            if (route != "personal-greeting" && state.device != null) QtNotice(if (state.busy && state.activeTask == "APPLY_PERSONAL") state.phase else state.personalLink.message)
             if (media.firstOrNull { it.id == candidate }?.let { it.kind == "video" && it.previewKind == "thumbnail" } == true) QtNotice("此电视视频当前显示已核验的静态缩略图，手机未下载完整视频。")
             if (route != "personal-greeting" && state.preferences.personalDirty) {
                 QtButton("应用当前预览", enabled = state.device?.uniqueIdentity == true && state.personalLink.loaded && state.personalLink.status != "CONFLICT" && !state.busy, onClick = model::applyPersonal)

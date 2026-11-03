@@ -22,7 +22,7 @@ data class AiConfig(val endpoint: String, val model: String) {
     companion object { fun parse(raw:String):AiConfig { val j=JSONObject(raw);require(j.getInt("schema")==1);return AiConfig(j.getString("endpoint"),j.getString("model")) } }
 }
 data class AiAnswer(val text:String,val complete:Boolean,val outcome:String,val usage:String="")
-data class AiState(val config:AiConfig?=null,val hasKey:Boolean=false,val busy:Boolean=false,val question:String="",val answer:String="",val message:String="配置模型后，可生成解释与计划。",val usage:String="",val targetKey:String?=null,val sourceContext:String="",val saved:Boolean=false,val saving:Boolean=false)
+data class AiState(val config:AiConfig?=null,val hasKey:Boolean=false,val busy:Boolean=false,val question:String="",val answer:String="",val message:String="",val usage:String="",val targetKey:String?=null,val sourceContext:String="",val saved:Boolean=false,val saving:Boolean=false)
 
 /** Text-only Chat Completions SSE adapter. Model output never enters a device executor. */
 class AiClient(private val config:AiConfig,private val vault:SecretStore,private val tlsFactory:SSLSocketFactory?=null):Closeable {

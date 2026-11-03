@@ -39,7 +39,7 @@ import home.quiet.mobile.task.*
     val apps = if (filter == "已处理") changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
         ?: ListedApp(change.pkg, false, change.backup?.label) }
         else state.apps.filter { when (filter) { "用户应用" -> !it.system; "预装应用" -> it.system; else -> true } }
-    if (state.device == null) QtEmpty("连接电视后查看应用", "应用来源与可处理资格会分别核对。", Glyph.Apps)
+    if (state.device == null) QtEmpty("连接电视后查看应用", icon = Glyph.Apps)
     else {
         QtButton(if (state.busy) "正在读取" else "读取应用列表", enabled = !state.busy, secondary = true, onClick = refresh)
         Spacer(Modifier.height(12.dp))
@@ -53,7 +53,6 @@ import home.quiet.mobile.task.*
                 icon = Glyph.Apps, minHeight = 68.dp, last = index == apps.lastIndex, enabled = !state.busy, onClick = { open(app.packageName) })
         } }
     }
-    QtNotice("预装来源与可处理资格分别判断，未知系统包保持只读。")
 }
 @Composable fun DeviceScreen(state: AssistantState, action: () -> Unit) {
     val c = LocalPrototypeColors.current
@@ -142,7 +141,7 @@ import home.quiet.mobile.task.*
     } else {
         QtHeading("回到熟悉的桌面", state.device?.let { "${it.model}  当前用户 ${it.user}" } ?: "连接后核对当前设备")
         QtRow("恢复目标", detail = state.setup?.originalHome ?: "尚无可恢复记录"); QtRow("原状态记录", value = if (state.setup?.originalHome != null) "现场匹配后可恢复" else "尚无记录"); QtRow("QuietTV 安装", value = "保留", last = true)
-        QtNotice("不会卸载 QuietTV、清空应用数据或恢复出厂。无记录时不猜测原值。", true)
+        QtNotice("仅恢复原默认桌面，保留应用和数据。", true)
         QtButton("恢复原桌面", enabled = state.device?.uniqueIdentity == true && !state.busy && state.setup?.let { it.originalHome != null && it.originalHome != it.desiredHome && it.observedHome == it.desiredHome } == true) { confirm = true }
     }
     if (confirm) QtSheet("恢复原默认桌面？", "只恢复此设备与当前用户有记录的默认桌面，其他应用与数据保留。", { confirm = false }) {
@@ -166,8 +165,8 @@ import home.quiet.mobile.task.*
     var feedback by rememberSaveable { mutableStateOf("") }
     var include by rememberSaveable { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
-    QtHeading("遇到问题，先看这里", "说明发生了什么，我们一起找到原因。")
-    val faq = listOf("手机找不到电视？" to "请检查手机与电视在同一可互通网络，电视已经开启实际支持的 ADB 服务。未广播的设备可通过 IP 连接。", "为什么需要电视授权？" to "手机需要自己的 ADB 授权。电脑已授权或组网节点在线，都不能代替此授权。", "能恢复卸载前的数据吗？" to "APK 副本仅保存安装包。卸载后的账号、进度和私有数据无法凭 APK 恢复。")
+    QtHeading("遇到问题，先看这里")
+    val faq = listOf("手机找不到电视？" to "请检查手机与电视在同一可互通网络，电视已经开启实际支持的 ADB 服务。未广播的设备可通过 IP 连接。", "为什么需要电视授权？" to "手机需要自己的 ADB 授权。电脑已授权或组网节点在线，都不能代替此授权。", "能恢复卸载前的数据吗？" to "APK 副本仅保存安装包。卸载后的账号、进度和私有数据无法凭 APK 恢复。", "为什么有些画面无法截图？" to "部分受保护内容不支持截图。其他截图失败请根据当前连接和错误信息排查。")
     QtGroup { faq.forEachIndexed { i, item -> QtRow(item.first, detail = if (answer == i) item.second else null, last = i == faq.lastIndex, onClick = { answer = if (answer == i) -1 else i }) } }
     QtSection("问题反馈")
     QtField("描述问题与发生步骤", feedback, { feedback = it.take(1200); error = false }, "例如：在哪一步发生，电视出现什么提示", multiline = true)

@@ -35,10 +35,9 @@ import home.quiet.mobile.task.*
                 QtRow("可用空间", value = formatSize(plan.freeBytes))
                 QtRow("原默认桌面", detail = plan.originalHome ?: "此固件尚不能明确读取", last = true)
             }
-            QtNotice("保存当前状态后传输安装，再读回包名、版本和签名。重新安装不会恢复已经删除的账号和应用数据。")
+            if (artifact?.origin?.startsWith("RECOVERY:") == true) QtNotice("APK 副本可重装应用，不能恢复账号、设置和进度。")
             QtButton("确认计划并开始", enabled = !state.busy && device?.uniqueIdentity == true) { model.installPrepared(); close() }
         } else {
-            QtNotice("先核对安装包和原桌面状态，再生成绑定此电视与当前用户的计划。")
             if (artifact != null) QtButton("核对安装条件", enabled = !state.busy && device != null && !artifact.splitRequired, onClick = model::prepareInstall)
             if (sheet == "home-plan") QtButton("获取官方适配包", enabled = !state.busy && device != null, onClick = model::prepareRecommended)
         }
@@ -65,7 +64,7 @@ import home.quiet.mobile.task.*
                 icon = if (check?.value == "PASS") Glyph.Success else Glyph.Tv, last = index == 3,
                 enabled = state.setup?.configured == true && !state.busy, onClick = { checking = index })
         } }
-        QtNotice("结果逐项记录，未完成的项目可稍后继续。此处只保存你的观察，不会自动重启、待机或操作电视电源。")
+        QtNotice("请手动完成测试，此处仅记录结果，可稍后继续。")
         QtButton(if (state.setup?.complete == true) "完成" else "返回首页", onClick = close)
     }
     checking?.let { index -> QtSheet(checkNames[index], "请根据此次配置后的实际观察记录结果。", { checking = null }) {
