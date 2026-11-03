@@ -202,12 +202,12 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         }
         val admins = try { checked("dumpsys device_policy") } catch (_: CommandRejectedException) { complete = false; "" }
         if (!admins.contains("Device Policy Manager") && !admins.contains("Can't find service: device_policy")) complete = false
-        if (Regex("(?<![A-Za-z0-9_.])" + Regex.escape(pkg) + "(?![A-Za-z0-9_.])").containsMatchIn(admins)) reasons.add("设备管理服务中存在此应用")
+        if (devicePolicyProtectsPackage(admins, pkg)) reasons.add("设备管理服务中存在此应用")
         return complete to reasons.distinct()
     }
     @Synchronized fun startApplication(component: String, user: Int, api: Int) {
         PackageState.component(component); require(user >= 0 && (api >= 17 || user == 0))
-        val out = checked("am start " + (if (api >= 17) "--user $user " else "") + "-n " + RemotePaths.quote(component) + " -a android.intent.action.MAIN")
+        val out = checked("am start -W " + (if (api >= 17) "--user $user " else "") + "-n " + RemotePaths.quote(component) + " -a android.intent.action.MAIN")
         require(!out.contains("Error:") && !out.contains("Exception")) { "系统未接受打开应用的请求" }
         val foreground = readShell("dumpsys activity activities")
         require(Regex("(?m)^.*(?:mResumedActivity|mFocusedActivity):[^\\r\\n]*\\bu$user\\b[^\\r\\n]*" + Regex.escape(component.substringBefore('/') + "/")).containsMatchIn(foreground)) { "打开请求已发送，前台应用尚不能核对" }
