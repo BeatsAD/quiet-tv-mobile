@@ -80,10 +80,10 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
             require(out.size() + n <= limit) { "ADB 响应大小超限" }; out.write(buffer, 0, n)
         }; out.toByteArray()
     }
-    private fun readShell(command: String) = serviceBytes("shell:$command", 1024 * 1024).toString(Charsets.UTF_8).trim()
-    private fun checked(command: String): String {
+    private fun readShell(command: String, limit: Int = 1024 * 1024) = serviceBytes("shell:$command", limit).toString(Charsets.UTF_8).trim()
+    private fun checked(command: String, limit: Int = 1024 * 1024): String {
         val marker = "QT" + UUID.randomUUID().toString().replace("-", "")
-        val raw = readShell("( $command ); __qt_rc=$?; echo; echo \"$marker:" + "$" + "__qt_rc\"")
+        val raw = readShell("( $command ); __qt_rc=$?; echo; echo \"$marker:" + "$" + "__qt_rc\"", limit)
         val result = Regex("(?:^|\\r?\\n)" + marker + ":([0-9]{1,3})$").find(raw)
             ?: throw IOException("电视没有返回可核对的退出状态，结果待核对")
         val code = result.groupValues[1].toInt()
@@ -123,7 +123,8 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     }
     @Synchronized fun screenshot(): ByteArray {
         val bytes = serviceBytes("exec:screencap -p", 32 * 1024 * 1024)
-        require(bytes.size >= 24 && bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(-119,80,78,71,13,10,26,10))) { "电视没有返回有效 PNG 截图" }
+        if (bytes.size < 24 || !bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(-119,80,78,71,13,10,26,10)))
+            throw CaptureUnavailableException()
         return bytes
     }
     @Synchronized fun key(key: RemoteKey) { checked("input keyevent ${key.code}") }
@@ -151,6 +152,42 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     @Synchronized fun pullInstalledApk(path: String, output: OutputStream, progress: (Long) -> Unit = {}): Long {
         PackageState.apkPath(path)
         return openService("sync:").use { SyncProtocol(it.input, it.output).receive(path, output, 512L * 1024 * 1024, progress) }
+    }
+    @Synchronized fun installedApkHash(path: String): String? {
+        PackageState.apkPath(path)
+        val result = try { checked("sha256sum " + RemotePaths.quote(path)) } catch (_: CommandRejectedException) { return null }
+        return Regex("^([0-9a-fA-F]{64})\\s+\\*?" + Regex.escape(path) + "$").matchEntire(result)?.groupValues?.get(1)?.lowercase()
+    }
+    @Synchronized fun packageMetadata(helper: ByteArray, user: Int, beforeStage: (String, String, String) -> Unit): List<PackageMetadata> {
+        require(user >= 0 && helper.size in 1..131072)
+        val hash = MessageDigest.getInstance("SHA-256").digest(helper).joinToString("") { "%02x".format(it) }
+        val path = "/data/local/tmp/quiet-mobile-query-$hash.jar"
+        val quoted = RemotePaths.quote(path)
+        try {
+            val present = checked("if test -e $quoted; then echo PRESENT; else echo MISSING; fi")
+            require(present in setOf("PRESENT", "MISSING"))
+            if (present == "MISSING") {
+                beforeStage(path, "临时只读查询工具不存在", "bytes=${helper.size} sha256=$hash  不安装应用或更改包状态")
+                openService("sync:").use { SyncProtocol(it.input, it.output).send(path, helper.inputStream(), helper.size.toLong()) {} }
+            }
+            val readback = ByteArrayOutputStream()
+            openService("sync:").use { SyncProtocol(it.input, it.output).receive(path, readback, helper.size.toLong()) {} }
+            require(readback.toByteArray().contentEquals(helper)) { "电视查询工具内容不匹配，停止执行" }
+            assertCurrentUser(user)
+            val raw = checked("CLASSPATH=$quoted app_process / home.quiet.mobile.query.PackageQuery $user", 4 * 1024 * 1024)
+            val result = parsePackageMetadata(raw, user)
+            assertCurrentUser(user)
+            return result
+        } catch (_: CommandRejectedException) { throw MetadataUnavailableException() }
+    }
+    @Synchronized fun storageSpace(): StorageSpace? {
+        val result = try { checked("df -k /data") } catch (_: CommandRejectedException) { return null }
+        val row = result.lineSequence().map { it.trim().split(Regex("\\s+")) }.lastOrNull {
+            it.size >= 4 && it[1].toLongOrNull() != null && it[2].toLongOrNull() != null && it[3].toLongOrNull() != null
+        } ?: return null
+        val total = row[1].toLong(); val free = row[3].toLong()
+        if (total !in 1..Long.MAX_VALUE / 1024 || free !in 0..total) return null
+        return StorageSpace(total * 1024, free * 1024)
     }
     @Synchronized fun supportedAbis(): List<String> {
         val list = readShell("getprop ro.product.cpu.abilist").trim().ifEmpty { readShell("getprop ro.product.cpu.abi").trim() }
@@ -309,3 +346,4 @@ data class DeviceSnapshot(
 )
 
 class CommandRejectedException(val exitCode: Int) : IOException("电视拒绝本次操作  退出码 $exitCode")
+class CaptureUnavailableException : IOException("电视当前未提供可用截图，请检查电视显示状态或当前内容")

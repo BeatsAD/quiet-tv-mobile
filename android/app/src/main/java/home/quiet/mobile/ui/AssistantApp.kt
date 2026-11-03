@@ -40,6 +40,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 
 internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
 @Composable fun AssistantApp(model: AssistantViewModel) {
@@ -123,6 +124,13 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     }
     BackHandler(history.isNotEmpty()) { back() }
     val connecting = route == "connect" || sheet == "home-connect"
+    LaunchedEffect(route, state.device?.key) {
+        val key = state.device?.key
+        if (route == "device" && key != null) {
+            model.state.first { !it.busy || it.device?.key != key }
+            if (model.state.value.device?.key == key) model.readDeviceInfo()
+        }
+    }
     LaunchedEffect(connecting, auto) { if (connecting && auto) networkAction("search") }
     LaunchedEffect(state.busy) { if (state.busy && route == "connect") go("authorize") else if (state.busy && sheet == "home-connect") sheet = "home-authorize" }
     LaunchedEffect(state.device?.key) {

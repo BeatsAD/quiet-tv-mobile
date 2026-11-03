@@ -126,18 +126,20 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
 }
 @Composable fun QtRow(title: String, detail: String? = null, value: String? = null, icon: Glyph? = null,
     color: Color? = null, last: Boolean = false, minHeight: Dp = 52.dp, danger: Boolean = false,
-    enabled: Boolean = true, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+    enabled: Boolean = true, onClick: (() -> Unit)? = null, metadata: String? = null,
+    leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val c = LocalPrototypeColors.current
     Column {
         val click = if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button,
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
         Row(Modifier.fillMaxWidth().heightIn(min = minHeight).then(click).padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (icon != null) QtIconBox(icon, color = if (danger) Color(0xFFFF3B30) else color)
+            if (leading != null) leading() else if (icon != null) QtIconBox(icon, color = if (danger) Color(0xFFFF3B30) else color)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
                 Text(title, color = if (danger) c.danger else if (enabled) c.ink else c.muted, fontSize = 17.sp,
                     fontWeight = FontWeight.Normal, lineHeight = 24.sp)
                 if (!detail.isNullOrBlank()) Text(detail, color = c.muted, fontSize = 13.sp, lineHeight = 20.sp)
+                if (!metadata.isNullOrBlank()) Text(metadata, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp)
             }
             trailing?.invoke()
             if (!value.isNullOrBlank()) Text(value, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.widthIn(max = 155.dp))

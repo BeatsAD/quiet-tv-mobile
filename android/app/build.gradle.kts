@@ -11,7 +11,7 @@ android {
         applicationId = "home.quiet.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 31
+        versionCode = 33
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
         resValue("string", "app_name", "QuietTV 助手")
@@ -41,6 +41,7 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true; resValues = true }
     sourceSets.getByName("main").assets.srcDir("../licenses")
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("packageQuery/assets").get().asFile)
     sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("remoteJni").get().asFile)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -54,6 +55,13 @@ val buildRemoteCore by tasks.registering(Exec::class) {
     outputs.dir(layout.buildDirectory.dir("remoteJni/arm64-v8a"))
 }
 tasks.named("preBuild").configure { dependsOn(buildRemoteCore) }
+val buildPackageQuery by tasks.registering(Exec::class) {
+    workingDir = rootProject.projectDir.parentFile
+    commandLine("python3", "scripts/build-package-query.py")
+    inputs.files(rootProject.file("package-query/PackageQuery.java"), rootProject.file("../scripts/build-package-query.py"))
+    outputs.file(layout.buildDirectory.file("packageQuery/assets/package-query.jar"))
+}
+tasks.named("preBuild").configure { dependsOn(buildPackageQuery) }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
     implementation(platform(libs.compose.bom))

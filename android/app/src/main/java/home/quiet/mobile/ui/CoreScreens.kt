@@ -20,6 +20,11 @@ import androidx.compose.ui.unit.sp
 import home.quiet.mobile.BuildConfig
 import home.quiet.mobile.R
 import home.quiet.mobile.task.*
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit) {
     val c = LocalPrototypeColors.current
@@ -49,6 +54,7 @@ import home.quiet.mobile.task.*
     else {
         QtGap()
         QtButton(if (state.busy) "正在读取" else "读取应用列表", enabled = !state.busy, secondary = true, onClick = refresh)
+        state.appsMessage?.let { QtGap(QtSpacing.Text); QtNotice(it) }
         Spacer(Modifier.height(12.dp))
         if (state.appsRead && apps.isEmpty()) {
             QtGap(QtSpacing.Related)
@@ -57,13 +63,28 @@ import home.quiet.mobile.task.*
         }
         QtGroup { apps.forEachIndexed { index, app ->
             val change = changes.firstOrNull { it.pkg == app.packageName }
-            QtRow(app.label ?: app.packageName, if (filter == "已处理") "操作记录  ${change?.action.orEmpty()}" else
-                (if (app.system) "系统标记应用" else "用户应用") + "  " + (app.bytes?.let(::formatSize) ?: "详情待读取"),
+            QtRow(app.label ?: app.packageName, detail = app.packageName.takeIf { app.label != null && app.label != app.packageName },
+                metadata = listOfNotNull(if (filter == "已处理") "操作记录  ${change?.action.orEmpty()}" else null, app.versionName?.takeIf { it.isNotBlank() }?.let { "版本  $it" } ?: app.versionCode?.let { "构建  $it" },
+                    if (app.system) "系统标记应用" else "用户应用", app.bytes?.let(::formatSize)).joinToString("  "),
                 value = if (filter == "已处理") when (change?.status) { "APPLIED" -> if (change.expectedInstalled) "已处理" else "已卸载"; "RESTORED" -> "已恢复"; else -> "待核对" }
                 else when (app.enabled) { 0, 1 -> "已启用"; 2, 3, 4 -> "已停用"; else -> "待核对" },
-                icon = Glyph.Apps, minHeight = 68.dp, last = index == apps.lastIndex, enabled = !state.busy, onClick = { open(app.packageName) })
+                icon = Glyph.Apps, leading = { ListedAppIcon(app.icon) }, minHeight = 68.dp, last = index == apps.lastIndex, enabled = !state.busy, onClick = { open(app.packageName) })
         } }
     }
+}
+@Composable private fun ListedAppIcon(encoded: String?) {
+    val bitmap by produceState<android.graphics.Bitmap?>(null, encoded) {
+        value = withContext(Dispatchers.IO) { runCatching {
+            encoded?.let { Base64.decode(it, Base64.NO_WRAP) }?.let { bytes ->
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth in 1..36 && bounds.outHeight in 1..36) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+            }
+        }.getOrNull() }
+    }
+    val image = bitmap
+    if (image == null) QtIconBox(Glyph.Apps)
+    else Image(image.asImageBitmap(), null, Modifier.size(29.dp).clip(RoundedCornerShape(7.dp)))
 }
 @Composable fun DeviceScreen(state: AssistantState, action: () -> Unit) {
     val c = LocalPrototypeColors.current
@@ -78,8 +99,15 @@ import home.quiet.mobile.task.*
     QtRow("Android 版本", value = d?.let { "${it.release}  API ${it.api}" } ?: "未读取")
     QtRow("连接地址", value = d?.let { "${it.endpoint.host}:${it.endpoint.port}" } ?: "未连接")
     QtRow("当前用户", value = d?.user?.toString() ?: "未读取")
-    QtRow("存储空间", value = "未读取")
-    QtRow("QuietTV 状态", value = "未核对", last = true)
+    val info = state.deviceInfo
+    QtRow("存储空间", value = info?.storage?.let { "剩余  ${capacity(it.free)} / ${capacity(it.total)}" }
+        ?: if (info != null) "系统未提供" else if (state.activeTask == "READ_DEVICE_INFO") "正在读取" else "未读取")
+    val quiet = info?.quietPackages
+    QtRow("QuietTV 状态", value = when {
+        quiet != null -> if (quiet.isEmpty()) "未安装" else quiet.joinToString("\n") { "已安装  ${it.versionName}（${it.versionCode}）" }
+        state.installRead -> state.setup?.let { "已安装  构建 ${it.versionCode}" } ?: "未安装"
+        else -> "未核对"
+    }, last = true)
     QtGap()
     QtDisclosure("更多设备信息", details, { details = !details }) {
         QtRow("系统 ABI", value = d?.abi ?: "未读取")
@@ -89,6 +117,7 @@ import home.quiet.mobile.task.*
     QtGap()
     QtButton(if (d == null) "连接电视" else "查看安装与配置", onClick = action)
 }
+private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java.util.Locale.CHINA, "%.1f GB", bytes / 1073741824.0) else formatSize(bytes)
 @Composable fun AdbScreens(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     var diagnostics by rememberSaveable { mutableStateOf(false) }
     when (route) {
