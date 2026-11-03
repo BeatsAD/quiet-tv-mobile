@@ -47,7 +47,7 @@ import home.quiet.mobile.R
             animationSpec = infiniteRepeatable(tween(2000, easing = LinearEasing)), label = "扫描扇面")
     } else rememberUpdatedState(45f)
     val tint = ColorFilter.tint(c.accent)
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 24.dp)
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
             Image(painterResource(R.drawable.qt_radar_grid), null, Modifier.requiredSize(108.dp), colorFilter = ColorFilter.tint(if (c.ink == Color.Black) c.accent else Color(0xFF78B8EC)))
