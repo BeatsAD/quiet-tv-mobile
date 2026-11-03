@@ -53,7 +53,7 @@ APK安装/升级、桌面配置、应用单项处理与恢复、认证设置与�
 
 原型`0.1.0 → 0.1.1`的更新场景不进入此工程。当前版本仅登记本次实际开发包，未建立公开更新渠道。
 
-首页电视外观素材独立复制自本仓库原型的`tv-coast.png`及`tv-coast-light.png`，用于连接场景示意，不是电视当前截图。启动图标已替换为用户确认的白色半透明磨砂玻璃成稿，带自适应彩色和单色主题层，素材及导出验证见[图标说明](artwork/README.md)。构建21尚未安装到手机；上文构建19的手机记录保留为历史验收。
+首页电视外观素材独立复制自本仓库原型的`tv-coast.png`及`tv-coast-light.png`，用于连接场景示意，不是电视当前截图。启动图标已替换为用户确认的白色半透明磨砂玻璃成稿，带自适应彩色和单色主题层，素材及导出验证见[图标说明](artwork/README.md)。构建21已保留数据覆盖安装到授权Motorola XT2201-2手机，包信息与已安装APK摘要已读回核对；上文构建19的功能检查保留为历史验收，本轮仅做更新与字节核对。
 
 技术依据：[AGP9.1.1兼容表](https://developer.android.com/build/releases/agp-9-1-0-release-notes)、[ADB官方文档](https://developer.android.com/tools/adb)。后续范围和待验收项见[实施状态](../docs/IMPLEMENTATION_STATUS.zh-CN.md)。
 
