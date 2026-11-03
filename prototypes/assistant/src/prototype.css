@@ -10,6 +10,11 @@
   --qt-good: #6ed5b3;
   --qt-warn: #ffd18a;
   --qt-danger: #ff9a9f;
+  --qt-connection-neutral: #98989e;
+  --qt-connection-progress: #0a84ff;
+  --qt-connection-warning: #ffd18a;
+  --qt-connection-success: #6ed5b3;
+  --qt-connection-failure: #ff9a9f;
   --qt-top: calc(var(--device-safe-area-top, 54px) + 44px);
   position: absolute;
   inset: 0;
@@ -33,6 +38,11 @@
   --qt-good: #25845f;
   --qt-warn: #986224;
   --qt-danger: #c3414d;
+  --qt-connection-neutral: #63636b;
+  --qt-connection-progress: #005ac1;
+  --qt-connection-warning: #986224;
+  --qt-connection-success: #25845f;
+  --qt-connection-failure: #c3414d;
 }
 /* Keep focus/scrollIntoView inside the app's MobileScroll viewport. The closed
    keyboard extends below the screen and must not make the phone mask scroll. */
@@ -315,10 +325,17 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-home-device { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0; border: 0; background: none; text-align: left; }
 .qt-home-device h1 { font-size: 34px; font-weight: 650; line-height: 1.25; }
 .qt-home-device > svg { width: 22px; height: 22px; }
-.qt-home-meta { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--qt-muted); font-size: 12px; white-space: nowrap; }
-.qt-home-meta > span { display: flex; align-items: center; gap: 6px; }
-.qt-home-meta > span + span { padding-left: 10px; border-left: .5px solid var(--qt-line); }
-.qt-home-meta svg { width: 17px; height: 17px; }
+.qt-home-meta { margin-top: 8px; }
+.qt-connection-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 16px; color: var(--qt-connection-neutral); font-size: 12px; }
+.qt-home-meta .qt-connection-summary { margin-bottom: 0; }
+.qt-connection-state { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.qt-connection-state > svg { width: 16px; height: 16px; }
+.qt-connection-method { font-size: 14px; white-space: pre; }
+.qt-connection-state[data-tone="neutral"] { color: var(--qt-connection-neutral); }
+.qt-connection-state[data-tone="progress"] { color: var(--qt-connection-progress); }
+.qt-connection-state[data-tone="warning"] { color: var(--qt-connection-warning); }
+.qt-connection-state[data-tone="success"] { color: var(--qt-connection-success); }
+.qt-connection-state[data-tone="failure"] { color: var(--qt-connection-failure); }
 .qt-install-home .qt-tv-preview { height: 232px; margin-top: 20px; }
 .qt-home-install { margin-top: 22px; }
 .qt-home-install .qt-home-eyebrow { font-size: 14px; margin-bottom: 10px; }
@@ -348,6 +365,12 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-tv-capture { position: absolute; left: 6.25%; right: 6.25%; top: 11.1%; bottom: 14.3%; overflow: hidden; background: #000; }
 .qt-tv-display { position: absolute; left: 6.3%; right: 6.3%; top: 11.4%; bottom: 14.5%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; background: rgba(8, 14, 24, .95); color: #f5f7fa; padding: 10px 18px; text-align: center; }
 .qt-tv-display > svg { width: 23px; height: 23px; color: #64b4ff; }
+.qt-tv-display[data-connection-tone="neutral"] { --qt-connection-color: #98989e; }
+.qt-tv-display[data-connection-tone="progress"] { --qt-connection-color: #0a84ff; }
+.qt-tv-display[data-connection-tone="warning"] { --qt-connection-color: #ffd18a; }
+.qt-tv-display[data-connection-tone="success"] { --qt-connection-color: #6ed5b3; }
+.qt-tv-display[data-connection-tone="failure"] { --qt-connection-color: #ff9a9f; }
+.qt-tv-display[data-connection-tone] > svg, .qt-tv-display[data-connection-tone] > strong { color: var(--qt-connection-color); }
 .qt-tv-display > strong { font-size: 15px; font-weight: 600; line-height: 1.3; }
 .qt-tv-detail { font-size: 11px; color: #bdc6d5; line-height: 1.3; }
 .qt-tv-percent { font-size: 21px; font-weight: 600; line-height: 1.1; }

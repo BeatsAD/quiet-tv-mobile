@@ -31,10 +31,10 @@ import home.quiet.mobile.task.*
     val complete = connected && state.installRead && setup?.complete == true
     val installed = connected && state.installRead && setup != null
     val scene = connected && !complete && (installed || installing)
-    val pending = !connected && state.records.any { it.state == "UNKNOWN" && it.kind in setOf("INSTALL_APK", "CONFIGURE_HOME") }
+    val pending = !connected && state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)
     val title = when { installing -> state.phase.substringBefore("  "); pending -> "连接中断，先核对结果"; !connected -> "开始使用 QuietTV"; complete -> "设置已完成";
         !state.installRead -> "核对安装状态"; setup == null -> "安装 QuietTV"; !setup.configured -> "继续配置 QuietTV"; setup.observedHome != setup.desiredHome -> "设为默认桌面"; else -> "验证使用效果" }
-    val button = when { installing -> "正在执行"; !connected -> if (pending) "重新连接并核对" else "连接电视"; !state.installRead -> "核对安装状态";
+    val button = when { installing -> "正在执行"; state.connectionStatus.inProgress -> state.connectionStatus.label; !connected -> if (pending) "重新连接并核对" else if (state.connectionStatus == ConnectionStatus.Failed) "重新连接" else "连接电视"; !state.installRead -> "核对安装状态";
         complete -> "查看验证结果"; setup == null -> "开始安装"; !setup.configured -> "继续配置"; setup.observedHome != setup.desiredHome -> "设为默认桌面"; else -> "验证使用效果" }
     val detail = when { installing -> "进度显示在电视画面中，请保持连接"; pending -> "先重新读取安装状态，再继续未完成的步骤"; !connected -> "手机与电视接入同一局域网，并在电视上开启 ADB 调试。";
         complete -> "QuietTV 已设为默认桌面"; !state.installRead -> "读取当前用户的安装与默认桌面后继续。"; setup == null -> "已识别电视，按适配方案安装与配置";
@@ -43,11 +43,9 @@ import home.quiet.mobile.task.*
         Text(state.device?.model ?: "尚未连接电视", Modifier.weight(1f), color = c.ink, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.7).sp)
         QtIcon(Glyph.Chevron, color = c.muted, size = 18.dp)
     }
-    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        QtIcon(Glyph.Link, color = c.muted, size = 13.dp); Text(if(state.remoteConnected) "远程已连接" else if (connected) "局域网已连接" else "局域网连接", color = c.muted, fontSize = 12.sp)
-        state.device?.let { Text("Android ${it.release}", color = c.muted, fontSize = 12.sp) }
-        if (state.installRead && connected) Text(if (installed) "QuietTV 已安装" else "QuietTV 未安装", color = c.muted, fontSize = 12.sp)
-    }
+    ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(top = 8.dp), details = state.device?.let {
+        "Android ${it.release}" + if (state.installRead) "  " + if (installed) "QuietTV 已安装" else "QuietTV 未安装" else ""
+    })
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 20.dp).height(if (scene) 264.dp else 232.dp)
         .clickable(enabled = !installing, role = Role.Button) { if (complete) screenshot() else action() }, contentAlignment = Alignment.Center) {
         val pictureWidth = if (scene) maxWidth * .88f else maxWidth
@@ -59,8 +57,11 @@ import home.quiet.mobile.task.*
             if (bitmap != null) Image(bitmap, "电视画面  ${capture?.createdAt?.let(::recordTime)}", Modifier.offset(x = pictureWidth * .0625f, y = pictureHeight * .111f).width(pictureWidth * .875f).height(pictureHeight * .746f))
             else if (!connected || scene || complete) Box(Modifier.offset(x = pictureWidth * .063f, y = pictureHeight * .114f).width(pictureWidth * .874f).height(pictureHeight * .741f).background(Color(0xF2080E18)).padding(start = if (scene) 32.dp else 0.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (scene) 5.dp else 7.dp)) {
-                    QtIcon(if (!connected) Glyph.Link else if (installing) Glyph.Refresh else Glyph.Success, color = Color(0xFF64B4FF), size = 23.dp)
-                    Text(if (!connected) "等待连接电视" else if (complete) "设置完成" else title, color = Color(0xFFF5F7FA), fontSize = if (scene) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold)
+                    QtIcon(if (!connected) connectionGlyph(state.connectionStatus) else if (installing) Glyph.Refresh else Glyph.Success,
+                        color = if (!connected) connectionColor(state.connectionStatus, darkSurface = true) else Color(0xFF64B4FF), size = 23.dp)
+                    Text(if (!connected) state.connectionStatus.label else if (complete) "设置完成" else title,
+                        color = if (!connected) connectionColor(state.connectionStatus, darkSurface = true) else Color(0xFFF5F7FA), fontSize = if (scene) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold)
+                    if (!connected) Text(state.connectionStatus.hint, color = Color(0xFFBDC6D5), fontSize = 11.sp, textAlign = TextAlign.Center)
                     if (connected) Text(when { complete -> "尚未读取当前电视画面"; installing -> state.phase.substringBefore("  "); setup?.configured == true -> "验证通过 ${setup.checks.count { it.value == "PASS" }}/4 项"; else -> "下一步配置桌面与权限" }, color = Color(0xFFBDC6D5), fontSize = if (scene) 10.sp else 11.sp)
                     state.progress?.takeIf { installing }?.let { progress ->
                         Text("${(progress.fraction * 100).toInt()}%", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Color.White)

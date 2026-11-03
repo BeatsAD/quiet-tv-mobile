@@ -156,9 +156,10 @@ import kotlinx.coroutines.withContext
                         QtRow("桌面显示", value = if (p.layout == "classic") "经典布局" else "艺术画廊", icon = Glyph.Tv, last = true, onClick = { go("personal-display") })
                     }
                     QtSection("与电视同步")
+                    ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 12.dp))
                     QtGroup {
                         QtRow("实时调整", detail = if (ready) "调整后同步到电视" else "连接并载入电视配置后可用", trailing = { QtSwitch(ready && state.preferences.live, "实时调整", enabled = ready && !state.busy, onChange = model::setLive) })
-                        QtRow("当前连接", value = when {
+                        QtRow("设置同步", value = when {
                             state.device == null -> "未连接"
                             ready -> "设置连接已核对"
                             state.personalLink.status == "READY_TO_LOAD" -> "待载入电视配置"
