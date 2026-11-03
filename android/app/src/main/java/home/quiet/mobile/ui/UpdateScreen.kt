@@ -20,7 +20,7 @@ import home.quiet.mobile.task.*
     QtNotice(update.message ?: "检查助手自己的受信发布通道，电视版本单独管理。")
     update.release?.let { release ->
         QtGap()
-    QtGroup {
+        QtGroup {
             QtRow("适配版本", value = "${release.name}  构建 ${release.code}")
             QtRow("安装包大小", value = formatSize(release.bytes))
             QtRow("清单修订", value = release.revision.toString(), last = true)

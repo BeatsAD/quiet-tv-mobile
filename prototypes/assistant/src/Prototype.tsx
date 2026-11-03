@@ -966,8 +966,8 @@ export default function Prototype() {
         <button className="qt-text-button" onClick={() => openAdbGuide("enable")}>查看电视 ADB 开启指引</button>
         <h2 className="qt-section-title">问题反馈</h2>
         <label className="qt-field">问题描述<KeyboardTextarea aria-label="问题描述" value={feedback} maxLength={1200} placeholder="你做了什么、遇到什么问题、希望有什么结果？" onChange={event => { setFeedback(event.target.value); setError(""); }} onBlur={() => keyboard.hide()} /></label>
-        <div className="qt-group"><Row title="附上电视型号与系统" detail="仅附上次读取的信息，不含地址与授权凭据"><button className="qt-switch" role="switch" aria-label="附上电视型号与系统" aria-checked={includeDevice} onClick={() => setIncludeDevice(!includeDevice)}><span /></button></Row></div>
         {error && <p className="qt-error" role="alert">{error}</p>}
+        <div className="qt-group"><Row title="附上电视型号与系统" detail="仅附上次读取的信息，不含地址与授权凭据"><button className="qt-switch" role="switch" aria-label="附上电视型号与系统" aria-checked={includeDevice} onClick={() => setIncludeDevice(!includeDevice)}><span /></button></Row></div>
         <Primary onClick={previewFeedback}>预览反馈内容</Primary>
         <Notice>先预览并保存反馈文本，再自行分享。请勿填写密码、配对码或其他私人信息。</Notice>
       </div>;

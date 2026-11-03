@@ -225,7 +225,8 @@ button.qt-row:hover { background: var(--qt-surface); }
   --qt-bg: #000000; --qt-surface: #1c1c1e; --qt-surface-soft: #2c2c2e;
   --qt-ink: #ffffff; --qt-muted: #98989e; --qt-line: #38383a;
   --qt-accent: #0a84ff; --qt-danger: #ff9a9f;
-  background: var(--qt-bg); color: var(--qt-ink);
+  background: var(--qt-surface); color: var(--qt-ink);
+  box-shadow: inset 0 0 0 1px var(--qt-line), 0 -16px 48px rgba(0, 0, 0, 0.2);
 }
 .device-screen:has(.qt-app[data-theme="dark"]) .sheet-description { color: #98989e; }
 .device-screen:has(.qt-app[data-theme="dark"]) .sheet-handle { background: #636366; }
@@ -432,18 +433,18 @@ button.qt-row:hover { background: var(--qt-surface); }
   .searching .qt-discovery-radar::before, .searching .qt-discovery-radar::after, .is-transferring .qt-transfer-packets, .is-transferring .qt-transfer-replies, .is-transferring .qt-phone-log-lines, .qt-tv-busy { animation: none; }
   .qt-transfer-scene .qt-tv-picture, .qt-phone-progress > span, .qt-tv-progress > span { transition: none; }
 }
-.qt-page-body > .qt-row { background: var(--qt-surface); border-radius: 12px; margin: 10px 0; }
+.qt-page-body > .qt-row { background: var(--qt-surface); border-radius: 12px; margin: 0; }
 .qt-header-main > .qt-icon-button { margin-left: -10px; }
 .qt-header-main > .qt-icon-button svg { width: 20px; }
 .qt-field input { background: var(--qt-surface); border: 0; padding-left: 16px; font-size: 17px; }
 .qt-button.secondary { background: var(--qt-surface); border-color: transparent; color: var(--qt-accent) !important; }
 .qt-theme-row .qt-segment { background: var(--qt-surface-soft); }
-.qt-assistant-summary { padding: 20px 0 8px; }
+.qt-assistant-summary { padding: 16px 0 8px; }
 .qt-disclosure { margin: 0; }
 .qt-disclosure > summary { min-height: 48px; padding: 12px 16px; border-radius: 12px; background: var(--qt-surface); color: var(--qt-accent); font-size: 16px; cursor: pointer; }
 .qt-disclosure > .qt-info-table { margin-top: 12px; }
 .qt-disclosure > summary:focus-visible { outline: 2px solid var(--qt-accent); outline-offset: 3px; }
-.qt-update-status { display: grid; justify-items: center; gap: 10px; padding: 28px 10px 12px; text-align: center; }
+.qt-update-status { display: grid; justify-items: center; gap: 8px; padding: 16px; text-align: center; }
 .qt-update-status > .qt-icon-box { width: 48px; height: 48px; border-radius: 13px; }
 .qt-update-status > .qt-icon-box svg { width: 27px; height: 27px; }
 .qt-update-status > h2 { font-size: 21px; }
@@ -451,11 +452,11 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-help-topics > div:not(:last-child) { border-bottom: .5px solid var(--qt-line); margin-left: 16px; }
 .qt-help-topics > div:not(:last-child) > .qt-row { margin-left: -16px; width: calc(100% + 16px); }
 .qt-help-topics [aria-expanded="true"] > .qt-chevron { transform: rotate(90deg); }
-.qt-help-answer { padding: 0 16px 15px; font-size: 14px !important; }
+.qt-help-answer { padding: 0 16px 12px; font-size: 14px !important; }
 .qt-help-topics > div:not(:last-child) > .qt-help-answer { padding-left: 0; }
-.qt-field textarea { width: 100%; min-height: 124px; resize: none; border: 0; border-radius: 12px; background: var(--qt-surface); color: var(--qt-ink); padding: 12px 16px; font: inherit; line-height: 1.6; }
+.qt-field textarea { width: 100%; min-height: 124px; resize: none; border: 0; border-radius: 12px; background: var(--qt-surface); color: var(--qt-ink); padding: 12px 16px; font: inherit; font-size: 17px; line-height: 24px; }
 .qt-field textarea::placeholder { color: var(--qt-muted); }
-.qt-feedback-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 1.8; color: var(--qt-ink, inherit); background: var(--qt-surface, #f2f2f7); padding: 16px; border-radius: 12px; }
+.qt-feedback-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 22px; color: var(--qt-ink, inherit); background: var(--qt-surface, #f2f2f7); padding: 16px; border-radius: 12px; }
 .qt-segment button[aria-pressed="true"] { background: var(--qt-surface); color: var(--qt-ink); }
 .qt-info-table .qt-row-value { font-size: 14px; }
 .device-screen:has(.qt-app[data-theme="light"]) .bottom-sheet { --qt-bg: #f2f2f7; --qt-surface: #fff; --qt-line: #d1d1d6; --qt-muted: #8e8e93; --qt-accent: #007aff; background: var(--qt-bg); }
@@ -465,7 +466,8 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-app { --qt-space-inline: 4px; --qt-space-text: 8px; --qt-space-related: 12px; --qt-space-content: 16px; --qt-space-section: 24px; }
 .qt-app:is([data-page="personal"], [data-page="apps"], [data-page="files"], [data-page="tools"]) { --qt-top: var(--device-safe-area-top, 54px); }
 .qt-app p { line-height: 22px; }
-.qt-app .qt-page-title, .qt-row strong, .qt-row-value, .qt-button { line-height: 24px; }
+.qt-app .qt-page-title, .qt-row strong, .qt-button { line-height: 24px; }
+.qt-row-value { line-height: 22px; }
 .qt-app .qt-large-title, .qt-app .qt-title-line h1, .qt-app .qt-page-body > .qt-heading h1, .qt-home-device h1 { line-height: 41px; }
 .qt-row small, .qt-notice, .qt-ai-prompts button { line-height: 20px; }
 .qt-page-body > * { flex-shrink: 0; }
@@ -491,8 +493,10 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-ai-answer strong, .qt-network-intro strong { line-height: 24px; }
 .qt-ai-prompts button { min-height: 48px; }
 .device-screen:has(.qt-app) .sheet-title { line-height: 28px; }
-.device-screen:has(.qt-app) .sheet-description { margin-top: 8px; line-height: 22px; }
+.device-screen:has(.qt-app) .sheet-header { gap: 8px; padding: 0 16px; }
+.device-screen:has(.qt-app) .sheet-description { margin: 0; line-height: 22px; }
 .device-screen:has(.qt-app) .sheet-content { display: flex; flex-direction: column; gap: 0; padding-top: 16px; }
+.device-screen:has(.qt-app) .sheet-content { padding-left: 16px; padding-right: 16px; }
 .device-screen:has(.qt-app) .sheet-content > * + * { margin-top: 16px; }
 .device-screen:has(.qt-app) .sheet-content > :is(.qt-notice, .qt-button + .qt-button, .qt-text-button) { margin-top: 12px; }
 .device-screen:has(.qt-app) .sheet-content > :first-child { margin-top: 0; }

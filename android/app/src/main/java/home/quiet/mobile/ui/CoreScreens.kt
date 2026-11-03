@@ -163,7 +163,7 @@ import home.quiet.mobile.task.*
 @Composable fun AboutScreen() {
     val c = LocalPrototypeColors.current
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(80.dp))
+        Image(painterResource(R.drawable.quiettv_launcher_glass), null, Modifier.size(80.dp))
         Text("QuietTV 助手", color = c.ink, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp))
         Text("用手机安装、配置和管理 QuietTV。", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
     }
@@ -181,9 +181,9 @@ import home.quiet.mobile.task.*
     QtGroup { faq.forEachIndexed { i, item -> QtRow(item.first, detail = if (answer == i) item.second else null, last = i == faq.lastIndex, onClick = { answer = if (answer == i) -1 else i }) } }
     QtGap(QtSpacing.Section); QtSection("问题反馈"); QtGap(QtSpacing.Text)
     QtField("描述问题与发生步骤", feedback, { feedback = it.take(1200); error = false }, "例如：在哪一步发生，电视出现什么提示", multiline = true)
+    if (error) Text("请至少填写 5 个字，描述问题和发生步骤。", color = c.danger, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
     QtGap()
     QtGroup { QtRow("附上设备与系统信息", "不包含地址、密钥、配对码或私有数据", last = true, trailing = { QtSwitch(include, "附上设备与系统信息", onChange = { include = it }) }) }
-    if (error) Text("请至少填写 5 个字，描述问题和发生步骤。", color = c.danger, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
     QtGap()
     QtButton("预览反馈内容") {
         if (feedback.trim().length < 5) error = true else preview(buildString {
