@@ -267,3 +267,14 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 证据位于本地忽略目录 `evidence/completion-tv/iphone-dark.png`、`iphone-light.png`、`pixel-light.png`。本轮只检查成功态与大图入口，未重复安装与中断流程。
 
 `npm run build`（含运行时完整性检查）与Git空白检查通过，28个受保护文件保持完整。此轮没有接入ADB或读取实时电视；所用画面是历史截图，不代表此刻电视状态。功能方案已明确正式实现读取新截图及失败/断连/过期画面的边界。
+
+## 2026-11-03 文件目录说明与独立传输记录
+
+文件列表仍展示电视 Download 目录，标题下改为“当前电视目录”。“传输记录”移至“文件”标题右侧，点击进入独立 `file-transfers` 页面，目录页不再展开记录。发送、接收及文件详情流程沿用原实现。
+
+- iPhone 深色：检查目录说明、标题右侧入口；未连接电视时可进入记录页，初始显示“还没有传输任务”，返回后路由为 `files`，目录页没有记录空状态或记录列表。
+- iPhone 浅色与 Pixel 10 浅色：目视核对标题、入口、路径、列表和底栏；入口触控高度48px，Pixel应用内容没有横向溢出。入口使用主题强调色。
+- Pixel 10 浅色：仅在浏览器场景完成连接和发送“旅行壁纸.jpg”，独立记录页显示对应发送结果；不把这一交互当作真实上传或电视验收。
+- 截图保留在忽略目录 `evidence/file-history/`：`iphone-dark-files.png`、`iphone-dark-empty-history.png`、`iphone-light-files.png`、`pixel-light-files.png`、`pixel-light-history.png`。预览由本分支工作目录在本机5193端口运行，未部署公开服务。
+
+`npm run check:runtime`、`npm run build` 与Git空白检查通过，28个受保护文件保持完整；既有主JS超过500kB提示保留。原生界面源码编译通过，未生成/安装新APK、执行手机原生界面检查或连接电视。浏览器记录仍为当前会话的场景数据。

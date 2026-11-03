@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@Composable fun FilesScreen(state: AssistantState, model: AssistantViewModel, open: (RemoteFile, String) -> Unit) {
+@Composable fun FilesScreen(state: AssistantState, model: AssistantViewModel, history: () -> Unit, open: (RemoteFile, String) -> Unit) {
     val c = LocalPrototypeColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -47,7 +47,12 @@ import java.io.File
             preparing = false
         }
     }
-    QtHeading("文件")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) { QtHeading("文件", "当前电视目录") }
+        Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = history).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            Text("传输记录", color = c.accent, fontSize = 14.sp)
+        }
+    }
     Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { QtIcon(Glyph.Home, color = c.muted, size = 16.dp); Text("共享存储 / Download", color = c.muted, fontSize = 12.sp) }
     if (state.device == null) QtEmpty("连接电视后查看文件")
     else {
@@ -60,16 +65,22 @@ import java.io.File
     }
     QtButton(if (preparing) "正在读取手机文件" else "发到电视", enabled = state.device?.uniqueIdentity == true && !state.busy && !preparing) { pickerKey = state.device!!.key; send.launch(arrayOf("*/*")) }
     if (state.busy) QtTextButton("停止任务并断开连接") { model.disconnect("文件任务已停止，请重新连接后核对结果") }
-    QtSection("传输记录")
-    val records = state.records.filter { it.kind in listOf("PUSH_FILE", "PULL_FILE", "DELETE_FILE") }
-    if (records.isEmpty()) Text("还没有传输任务", color = c.muted, fontSize = 12.sp)
-    else records.forEach { QtRow(it.title, listOfNotNull(recordObject(it), recordTime(it.updatedAt)).joinToString("\n"), value = recordStatus(it.state), icon = Glyph.Record, last = true) }
-    if (records.any { it.state == "UNKNOWN" && (state.device == null || it.deviceKey == state.device.key) }) {
-        QtNotice(if (state.device == null) "连接原设备后核对传输结果。" else "请刷新目录，核对上次传输结果。", true)
-    }
+    FileTransferNotice(state)
     if (state.device?.uniqueIdentity == false) QtNotice("缺少稳定设备标识，当前保持只读。")
     error?.let { Text(it, color = c.danger, fontSize = 14.sp) }
  }
+@Composable fun FileTransfersScreen(state: AssistantState) {
+    QtHeading("传输记录")
+    val records = state.records.filter { it.kind in listOf("PUSH_FILE", "PULL_FILE", "DELETE_FILE") }
+    if (records.isEmpty()) QtEmpty("还没有传输任务", icon = Glyph.Record)
+    else records.forEach { QtRow(it.title, listOfNotNull(recordObject(it), recordTime(it.updatedAt)).joinToString("\n"), value = recordStatus(it.state), icon = Glyph.Record, last = true) }
+    FileTransferNotice(state)
+}
+@Composable private fun FileTransferNotice(state: AssistantState) {
+    if (state.records.any { it.kind in listOf("PUSH_FILE", "PULL_FILE", "DELETE_FILE") && it.state == "UNKNOWN" && (state.device == null || it.deviceKey == state.device.key) }) {
+        QtNotice(if (state.device == null) "连接原设备后核对传输结果。" else "请刷新目录，核对上次传输结果。", true)
+    }
+}
 @Composable fun FileDetailScreen(state: AssistantState, model: AssistantViewModel, file: RemoteFile?, deviceKey: String, back: () -> Unit, install: () -> Unit) {
     val c = LocalPrototypeColors.current
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
