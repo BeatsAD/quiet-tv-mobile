@@ -225,7 +225,8 @@ button.qt-row:hover { background: var(--qt-surface); }
   --qt-bg: #000000; --qt-surface: #1c1c1e; --qt-surface-soft: #2c2c2e;
   --qt-ink: #ffffff; --qt-muted: #98989e; --qt-line: #38383a;
   --qt-accent: #0a84ff; --qt-danger: #ff9a9f;
-  background: var(--qt-bg); color: var(--qt-ink);
+  background: var(--qt-surface); color: var(--qt-ink);
+  box-shadow: inset 0 0 0 1px var(--qt-line), 0 -16px 48px rgba(0, 0, 0, 0.2);
 }
 .device-screen:has(.qt-app[data-theme="dark"]) .sheet-description { color: #98989e; }
 .device-screen:has(.qt-app[data-theme="dark"]) .sheet-handle { background: #636366; }

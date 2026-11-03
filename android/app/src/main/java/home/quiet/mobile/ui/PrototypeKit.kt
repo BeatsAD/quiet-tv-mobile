@@ -257,8 +257,11 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun QtSheet(title: String, description: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPrototypeColors.current
+    val dark = c.background == Color.Black
+    val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = c.background, contentColor = c.ink, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+        modifier = if (dark) Modifier.border(1.dp, c.line, shape) else Modifier,
+        containerColor = if (dark) c.surface else c.background, contentColor = c.ink, shape = shape) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
             if (description.isNotBlank()) Text(description, fontSize = 14.sp, lineHeight = 22.sp, color = c.muted, modifier = Modifier.padding(top = 7.dp, bottom = 16.dp))
