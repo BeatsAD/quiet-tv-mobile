@@ -1,3 +1,16 @@
+## 2026-11-03 ADB品牌Tab上下间距
+
+final result: passed
+
+按用户反馈，将品牌Tab与上方说明、下方适用范围标题之间的外间距统一为16px。原型浮窗通过portal渲染，没有继承`.qt-app`上的间距变量，原先两个位置的布局框实测距离均为0；现在由ADB页面针对这两个相邻关系给一次间距，并使用16px变量回退值。不改变其他组件的间距、按钮内边距、高度或交互。
+
+- 浏览器：在`http://127.0.0.1:5188/`检查iPhone深浅色和通用/索尼切换。按手机框实际缩放还原，两处间距均约16.00px，Tab高度约48.00px，页面没有横向溢出，切换后的标题和内容正确；error/warn日志为空。
+- 最终截图：`../../output/adb-guide-tab-spacing-20261103/dark-final.png`、`light-final.png`；对应`dark-metrics.json`和`light-metrics.json`记录测量。截图保留默认浏览器viewport，未改变界面缩放或设备尺寸；忽略目录内早期裁切截图不作为验收证据。
+- 检查：`npm run check:runtime`与`npm run build`通过，28个受保护文件完整，保留既有主JS体积提示；Git差异空白检查通过。
+- 原生：只读核对`AdbGuideScreen.kt`，说明下方已有16dp padding、Tab下方已有16dp Spacer，符合此次尺寸要求，未重复增加或修改原生源码。本轮未生成/安装APK，未进行手机或电视验收。
+
+---
+
 ## 2026-11-03 ADB指引浮窗高度与品牌Tab
 
 final result: passed

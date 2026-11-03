@@ -143,6 +143,8 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-filter { min-height: 48px; padding: 12px; border: 0; border-radius: 8px; background: var(--qt-surface); color: var(--qt-muted); font-size: 14px; white-space: nowrap; }
 .qt-filter[aria-pressed="true"] { color: var(--qt-accent); background: var(--qt-surface); font-weight: 600; }
 .qt-adb-brand-carousel { margin: 0; }
+.qt-adb-guide > .qt-adb-brand-carousel,
+.qt-adb-guide > .qt-adb-brand-carousel + [role="tabpanel"] { margin-top: var(--qt-space-content, 16px); }
 .qt-adb-brand-tabs { display: flex; gap: 8px; width: max-content; }
 .qt-adb-brand-tabs .qt-filter { min-height: 48px; border: 1px solid var(--qt-line); border-radius: 10px; background: var(--qt-surface-soft, #e3e3e8); color: var(--qt-ink, #1c1c1e); font-weight: 500; }
 .qt-adb-brand-tabs .qt-filter[aria-selected="true"] { color: #fff; border-color: #0071e3; background: #0071e3; font-weight: 600; box-shadow: none; }
