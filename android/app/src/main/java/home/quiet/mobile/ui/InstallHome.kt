@@ -40,7 +40,7 @@ import home.quiet.mobile.task.*
         complete -> "QuietTV 已设为默认桌面"; !state.installRead -> "读取当前用户的安装与默认桌面后继续。"; setup == null -> "已识别电视，按适配方案安装与配置";
         !setup.configured -> "QuietTV 已安装，继续完成桌面与权限配置"; setup.desiredHome==null || setup.observedHome != setup.desiredHome -> "QuietTV 已安装，设为默认桌面后继续验证。"; else -> "配置已保存，请分别确认 HOME、启动与待机表现" }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !state.busy, role = Role.Button, onClick = menu), verticalAlignment = Alignment.CenterVertically) {
-        Text(state.device?.model ?: "尚未连接电视", Modifier.weight(1f), color = c.ink, fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.7).sp)
+        Text(state.targetName, Modifier.weight(1f), color = c.ink, fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.7).sp)
         QtIcon(Glyph.Chevron, color = c.muted, size = 18.dp)
     }
     ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(top = 8.dp), details = state.device?.let {

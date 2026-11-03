@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 
 private val Context.settings by preferencesDataStore("assistant_settings")
 data class Preferences(val dark: Boolean = true, val gallery: Boolean = false, val blur: Int = 0, val brightness: Int = 100,
@@ -37,6 +38,11 @@ class PreferenceStore(private val context: Context) {
             p[personalReadAt] ?: 0, p[personalSource].orEmpty())
     }
     suspend fun setDark(value: Boolean) { context.settings.edit { it[dark] = value } }
+    suspend fun deviceDraftBaseline(): String? = context.settings.data.first()[personalBaseline]
+    suspend fun activateDeviceDraft(value: PersonalSettings, available: Boolean, baseline: String? = null, dirty: Boolean = available) { context.settings.edit {
+        it[personal] = value.normalized().json(); it[personalBaseline] = baseline ?: value.normalized().json()
+        it[personalDirty] = dirty; it.remove(personalReadAt); it.remove(personalSource)
+    } }
     suspend fun setPreview(value: Preferences) { context.settings.edit {
         it[gallery] = value.gallery; it[blur] = value.blur.coerceIn(0, 100); it[brightness] = value.brightness.coerceIn(20, 100)
     } }

@@ -560,3 +560,12 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-confirm-dialog.danger .qt-confirm-accept { background:#c3414d; }
 .qt-confirm-actions button:focus-visible { outline:2px solid var(--cf-blue); outline-offset:2px; }
 @media (prefers-reduced-motion: no-preference) { .qt-confirm-dialog { animation:qt-confirm-in .16s ease-out; } @keyframes qt-confirm-in { from { opacity:0; translate:0 6px; } to { opacity:1; translate:0 0; } } }
+
+.qt-saved-televisions { display: flex; flex-direction: column; gap: 12px; }
+.qt-saved-tv { position: relative; overflow: hidden; border-radius: 12px; background: var(--qt-surface, #fff); }
+.qt-saved-tv-front { position: relative; display: flex; align-items: center; background: var(--qt-surface, #fff); touch-action: pan-y; }
+.qt-saved-tv-front > .qt-row { flex: 1; min-width: 0; background: inherit; }
+.qt-saved-tv-front small { white-space: pre-line; }
+.qt-saved-tv-delete { position: absolute; right: 0; top: 0; bottom: 0; width: 88px; border: 0; background: #d93843; color: #fff; font: inherit; font-size: 16px; }
+.qt-saved-tv-rename { flex-shrink: 0; min-width: 56px; min-height: 48px; padding: 8px; border: 0; background: none; color: var(--qt-accent, #007aff); font-size: 14px; }
+.qt-television-name input { background: var(--qt-surface-soft, #e3e3e8); border: 1px solid var(--qt-line, #d1d1d6); color: var(--qt-ink, #1c1c1e); }
