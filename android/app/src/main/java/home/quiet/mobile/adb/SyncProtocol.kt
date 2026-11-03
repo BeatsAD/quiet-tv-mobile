@@ -33,7 +33,7 @@ internal class SyncProtocol(input: InputStream, private val output: OutputStream
                     }
                 }
                 "DONE" -> { repeat(4) { int() }; return files.sortedWith(compareBy<RemoteFile> { !it.directory }.thenBy { it.name }) }
-                "FAIL" -> failure()
+                "FAIL" -> { text(int(), 4096); throw DirectoryAccessException("电视拒绝读取此目录，请核对权限或存储设备挂载状态") }
                 else -> throw IOException("无法识别目录结果，不能判断目录为空")
             }
         }
@@ -69,8 +69,11 @@ internal class SyncProtocol(input: InputStream, private val output: OutputStream
 data class RemoteFile(val name: String, val path: String, val bytes: Long, val modified: Long, val mode: Int) {
     val directory get() = mode and 0xf000 == 0x4000
     val regular get() = mode and 0xf000 == 0x8000
+    val symbolicLink get() = mode and 0xf000 == 0xa000
 }
+class DirectoryAccessException(message: String) : IOException(message)
 object RemotePaths {
+    const val DOWNLOAD = "/sdcard/Download"
     fun name(value: String): String {
         require(value.isNotEmpty() && value !in listOf(".", "..") && value.toByteArray(Charsets.UTF_8).size <= 255 && value.none { it == '/' || it == '\\' || it.code < 32 || it.code == 127 }) { "文件名包含不支持的路径或控制字符" }
         return value
@@ -79,6 +82,16 @@ object RemotePaths {
         require(value.startsWith("/sdcard/Download/") && value.removePrefix("/sdcard/Download/").isNotEmpty()) { "当前只允许单个 Download 文件" }
         name(value.removePrefix("/sdcard/Download/")); return value
     }
+    fun directory(value: String): String {
+        require(value.startsWith('/') && value.toByteArray(Charsets.UTF_8).size <= 1024) { "电视目录路径无效或过长" }
+        if (value != "/") value.removePrefix("/").split('/').forEach(::name)
+        return value
+    }
+    fun parent(value: String): String? {
+        directory(value)
+        return if (value == "/") null else value.substringBeforeLast('/').ifEmpty { "/" }
+    }
+    fun isDownloadFile(value: String) = runCatching { download(value) }.isSuccess
     internal fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 }
 enum class RemoteKey(val code: Int) { Up(19), Down(20), Left(21), Right(22), Select(23), Home(3), Back(4), Menu(82), VolumeUp(24), VolumeDown(25), Mute(164), PlayPause(85) }

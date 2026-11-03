@@ -295,3 +295,34 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 已查看深浅色最终页面；选中 Tab 计算样式为 `rgb(0, 113, 227)` 背景、白字、无 box-shadow，实读高度 48px。
 - `npm run check:runtime`、`npm run build`、Android `:app:compileDebugKotlin` 及 Git 空白检查通过。28 个受保护文件完整，既有 JS 体积提示保留。
 - 证据位于忽略目录 `output/adb-brand-guide/spacing-tabs-dark.png`、`spacing-tabs-light.png`。未构建交付 APK、安装手机或操作电视。
+
+## 2026-11-03 文件目录说明与独立传输记录
+
+文件列表仍展示电视 Download 目录，标题下改为“当前电视目录”。“传输记录”移至“文件”标题右侧，点击进入独立 `file-transfers` 页面，目录页不再展开记录。发送、接收及文件详情流程沿用原实现。
+
+- iPhone 深色：检查目录说明、标题右侧入口；未连接电视时可进入记录页，初始显示“还没有传输任务”，返回后路由为 `files`，目录页没有记录空状态或记录列表。
+- iPhone 浅色与 Pixel 10 浅色：目视核对标题、入口、路径、列表和底栏；入口触控高度48px，Pixel应用内容没有横向溢出。入口使用主题强调色。
+- Pixel 10 浅色：仅在浏览器场景完成连接和发送“旅行壁纸.jpg”，独立记录页显示对应发送结果；不把这一交互当作真实上传或电视验收。
+- 截图保留在忽略目录 `evidence/file-history/`：`iphone-dark-files.png`、`iphone-dark-empty-history.png`、`iphone-light-files.png`、`pixel-light-files.png`、`pixel-light-history.png`。预览由本分支工作目录在本机5193端口运行，未部署公开服务。
+
+`npm run check:runtime`、`npm run build` 与Git空白检查通过，28个受保护文件保持完整；既有主JS超过500kB提示保留。原生界面源码编译通过，未生成/安装新APK、执行手机原生界面检查或连接电视。浏览器记录仍为当前会话的场景数据。
+
+## 2026-11-03 多级电视目录浏览
+
+文件页保持“当前电视目录”和标题右侧的独立传输记录，加入目录/文件层级、返回上一级与可点击的路径导航。起点保留Download，能够上行至共享存储和根目录，再进入其他目录。浏览器文件夹、U盘挂载名和权限拒绝均为场景数据，不访问真实电视。
+
+- iPhone深色：从Download返回`/sdcard`，进入Pictures/旅行相册，显示海边日落文件；详情位置为`/sdcard/Pictures/旅行相册/海边日落.jpg`，其他目录文件仅展示信息。返回详情后保留目录，点击“电视根目录”到达根，根目录没有向上入口。
+- 点击data场景目录显示无权限提示，根目录与原列表保留；随后进入storage/9C33-6B12成功，提示清除。
+- U盘场景的家庭视频为空目录，仍可返回上一级；进入传输记录再返回后，路径仍为storage/9C33-6B12/家庭视频，继续向上能看到U盘文件列表。
+- Pixel 10浅色目视核对U盘路径、层级、目录/文件列表、标题右侧记录和发送目标提示，没有横向溢出；面包屑CSS触控区最小48px，机框整体缩放后的屏幕读数约39.55px，不将缩放读数当成Android原生触控实测。
+- 截图在忽略目录`evidence/directory-browser/`：`nested-dark.png`、`denied-dark.png`和`usb-light-pixel.png`。本机5193端口继续提供预览，未公开部署。
+
+原型运行时28文件检查、TypeScript/Vite构建与Git空白检查通过；既有主JS体积提示保留。原生编译和相关JVM18项通过，其中目录专项3项覆盖根/多级/中文/引号路径、U盘、权限拒绝后继续使用同连接、Sync拒绝、挂载消失、真实空目录和Download写入边界。协议对照[AOSP目录服务实现](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/file_sync_service.cpp)：目录打开失败也可能以DONE结束，因此原生读取前检查目录、空结果后再次核对，不单凭空LIST认定目录为空。
+
+新增其他目录仅支持只读浏览/文件信息；发送及原有保存到手机、APK与单文件删除继续限Download直接普通文件。未生成或安装新APK，未运行手机原生目录界面或系统返回键测试；没有电视连接、权限变更、真实U盘或OEM验收。
+
+## 2026-11-03 文件模块与当前开发分支整合
+
+将文件模块两次提交`22a4889`、`bc7374d`整合到`codex/mobile-prototype-parity`，保留该分支`c9111a6`及此前的ADB品牌指引、紧凑样式和个性化离线修复。三处冲突仅位于实施状态、原型AGENTS及本检查记录的新增段落，双方规则与记录均保留；原型TSX/CSS自动合并。
+
+组合后的`npm run check:runtime`和`npm run build`通过，28个受保护文件完整，既有主JS体积提示保留；Android界面源码编译和相关JVM18项通过。合并暂存结果中其他任务独占的11个文件逐字节保持一致，原有原型规则及检查记录逐行保留。本轮为本地整合与构建/协议验证，未重复浏览器视觉验收、生成/安装交付APK或连接电视。此前文件模块截图仍保留在`quiet-tv-mobile-file-history`独立工作目录的忽略证据目录中。

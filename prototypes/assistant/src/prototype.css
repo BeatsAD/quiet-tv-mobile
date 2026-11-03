@@ -72,6 +72,7 @@
 .qt-kicker { display: block; margin-bottom: 12px; color: var(--qt-accent); font-size: 13px; font-weight: 550; }
 .qt-title-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
 .qt-title-line p { margin-top: 6px; }
+.qt-app .qt-title-action { align-self: flex-start; min-height: 48px; margin-top: -3px; padding: 0 8px; border: 0; background: none; color: var(--qt-accent); font-size: 14px; white-space: nowrap; }
 .qt-round-action { display: grid; place-items: center; width: 44px; height: 44px; background: var(--qt-surface-soft); color: var(--qt-accent) !important; border: 0; border-radius: 12px; }
 .qt-row { display: flex; position: relative; align-items: center; gap: 12px; min-height: 52px; width: 100%; background: transparent; border: 0; padding: 11px 16px; color: var(--qt-ink, #000); text-align: left; }
 button.qt-row:hover { background: var(--qt-surface); }
@@ -155,6 +156,10 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-empty.compact { padding: 25px 10px; }
 .qt-path { display: flex; align-items: center; gap: 8px; color: var(--qt-muted); font-size: 12px; padding: 10px 0; margin-bottom: 7px; }
 .qt-path svg { width: 16px; height: 16px; }
+.qt-breadcrumbs { flex-wrap: wrap; gap: 0; padding: 0; }
+.qt-breadcrumbs > span { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
+.qt-app .qt-breadcrumbs button { min-height: 48px; min-width: 48px; max-width: 100%; border: 0; padding: 8px 6px; background: none; color: var(--qt-accent); font-size: 12px; overflow-wrap: anywhere; }
+.qt-app .qt-breadcrumbs button[aria-current="location"] { color: var(--qt-muted); }
 .qt-file-list .qt-row { min-height: 68px; }
 .qt-file-preview { display: block; width: 100%; max-height: 250px; object-fit: contain; margin: 20px 0 24px; }
 .qt-file-name { font-size: 23px !important; overflow-wrap: anywhere; }
