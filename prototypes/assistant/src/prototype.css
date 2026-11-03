@@ -232,7 +232,10 @@ button.qt-row:hover { background: var(--qt-surface); }
 .device-screen:has(.qt-app[data-theme="dark"]) .sheet-handle { background: #636366; }
 
 .qt-connection-compact .qt-connection-summary { margin-bottom: 16px; }
-.qt-connection-compact .qt-segment { margin: 0 0 16px; }
+.qt-connection-compact .qt-segment { margin: 0 0 16px; background: var(--qt-surface-soft, #e3e3e8); }
+.qt-connection-compact .qt-segment button { font-weight: 600; }
+.qt-app[data-theme="light"] .qt-connection-compact .qt-segment button:not([aria-pressed="true"]),
+.device-screen:has(.qt-app[data-theme="light"]) .bottom-sheet .qt-connection-compact .qt-segment button:not([aria-pressed="true"]) { color: #63636b; }
 .qt-connection-compact .qt-caption { margin: 12px 0; }
 .qt-home-flow .qt-page-body { padding: 0; }
 .qt-home-flow .qt-heading h1 { display: none; }

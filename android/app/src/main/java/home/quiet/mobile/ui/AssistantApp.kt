@@ -153,7 +153,11 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         }
         val connectionContent: @Composable () -> Unit = {
             ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(vertical = 16.dp))
-            QtSegments(listOf("自动搜索", "IP 连接"), if (auto) "自动搜索" else "IP 连接") { auto = it == "自动搜索"; pairing = false; pairCode = ""; if (!auto) model.stopSearch() }
+            CompositionLocalProvider(LocalPrototypeColors provides c.copy(muted = if (c.ink == Color.Black) Color(0xFF63636B) else c.muted)) {
+                ProvideTextStyle(LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold)) {
+                    QtSegments(listOf("自动搜索", "IP 连接"), if (auto) "自动搜索" else "IP 连接") { auto = it == "自动搜索"; pairing = false; pairCode = ""; if (!auto) model.stopSearch() }
+                }
+            }
             if (auto) {
                 if (state.searching) Text("正在搜索附近的电视…", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
                 else if (state.discoveries.isEmpty()) Text(state.searchMessage.ifBlank { "未发现设备，可使用 IP 连接。" }, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
