@@ -105,15 +105,15 @@ class SonyLanFixtureTest {
                 "upgrade" -> { task("read-v1") { model.readApp(pkg) }; detail(1); install(2); openDetails(2) }
                 "open-v1", "open-v2" -> {
                     val version = if (stage == "open-v1") 1 else 2
-                    openDetails(version); action("打开应用", "确认打开应用"); detail(version)
+                    openDetails(version); action("打开应用", "打开应用"); detail(version)
                     task("capture-TV") { model.screenshot() }
                     File(requireNotNull(model.state.value.capture).path).copyTo(File(directory, "tv-open.png"))
                 }
-                "stop" -> { openDetails(2); action("结束运行", "确认结束运行"); check(detail(2).state.stopped) }
-                "disable" -> { openDetails(2); check(detail(2).state.enabled == 0); action("停用此应用", "确认停用应用"); check(detail(2).state.enabled == 3) }
-                "restore-enabled" -> { openDetails(2); check(detail(2).state.enabled == 3); action("恢复原启用状态", "确认按记录恢复"); check(detail(2).state.enabled == 0) }
+                "stop" -> { openDetails(2); action("结束运行", "结束运行"); check(detail(2).state.stopped) }
+                "disable" -> { openDetails(2); check(detail(2).state.enabled == 0); action("停用此应用", "停用应用"); check(detail(2).state.enabled == 3) }
+                "restore-enabled" -> { openDetails(2); check(detail(2).state.enabled == 3); action("恢复原启用状态", "恢复启用状态"); check(detail(2).state.enabled == 0) }
                 "uninstall", "final-uninstall" -> {
-                    openDetails(2); action("卸载当前用户应用", "确认卸载应用")
+                    openDetails(2); action("卸载当前用户应用", "卸载应用")
                     check(model.state.value.appDetails?.state?.installed != true)
                     val change = model.state.value.appChanges.first { it.pkg == pkg && it.deviceKey == d.key && it.user == 0 && it.action == "UNINSTALL" && it.status == "APPLIED" }
                     check(change.backup?.sha256 == hashes.getValue(2)); progress("PASS verified APK backup saved before uninstall")

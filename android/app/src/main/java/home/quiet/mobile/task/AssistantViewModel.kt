@@ -40,6 +40,7 @@ data class AssistantState(
     val device: DeviceSnapshot? = null,
     val cached: DeviceEntry? = null,
     val busy: Boolean = false,
+    val operationRevision: Long = 0,
     val phase: String = "尚未连接电视",
     val error: String? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected,
@@ -437,7 +438,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             connectionMethod = if (it.device == null) method else it.connectionMethod) }
     }
 
-    fun saveAi(endpoint:String,model:String,key:String) {
+    fun saveAi(endpoint:String,model:String,key:String,onSaved:()->Unit = {}) {
         if(mutable.value.ai.busy || mutable.value.ai.saving) return
         mutable.update { it.copy(ai=it.ai.copy(saving=true)) }
         viewModelScope.launch {
@@ -448,7 +449,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     else { require(config.endpoint==mutable.value.ai.config?.endpoint && mutable.value.ai.hasKey) { "请为此服务地址填写 API Key" } }
                     saveDocument("ai-config","AI_CONFIG",config.json())
                 }
-                mutable.update { it.copy(ai=it.ai.copy(config=config,hasKey=true,saved=true,saving=false,message="模型配置已在本机保存  尚未发起模型请求")) }
+                mutable.update { it.copy(ai=it.ai.copy(config=config,hasKey=true,saved=true,saving=false,message="模型配置已在本机保存  尚未发起模型请求")) }; onSaved()
             } catch(e:Exception) { if(e is CancellationException)throw e;mutable.update { it.copy(ai=it.ai.copy(saved=false,saving=false,message="配置未能保存，请核对 HTTPS 地址、模型名称与访问凭据")) } }
         }
     }
@@ -531,7 +532,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } catch (e: IllegalArgumentException) { connectionRejected(e.message ?: "配对信息无效"); return }
         stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
-        mutable.update { it.copy(busy = true, device = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
             connectionMethod = if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote,
             connectionStatus = if (pairEndpoint == null) ConnectionStatus.Connecting else ConnectionStatus.Pairing,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
@@ -724,7 +725,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private fun <T> phoneTask(kind: String, title: String, summary: String, work: (TaskExecution) -> T, apply: (T) -> Unit) {
         if (mutable.value.busy || !mutable.value.ready) return
         val epoch = ++phoneEpoch
-        mutable.update { it.copy(busy = true, error = null, feedback = null, phase = title, activeTask = kind) }
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, error = null, feedback = null, phase = title, activeTask = kind) }
         operation = viewModelScope.launch {
             var taskId: Long? = null; var foreground: ForegroundTransfer? = null
             try {
@@ -1028,7 +1029,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val session = client ?: return
         if (mutable.value.busy || !mutable.value.ready) return
         if (write && !device.uniqueIdentity) { mutable.update { it.copy(error = "设备缺少唯一标识，保持只读") }; return }
-        mutable.update { it.copy(busy = true, error = null, feedback = null, phase = title, activeTask = kind, progress = null) }
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, error = null, feedback = null, phase = title, activeTask = kind, progress = null) }
         operation = viewModelScope.launch {
             var id: Long? = null
             var sent = false
@@ -1171,12 +1172,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 sent(file.path, "mode=${file.mode} bytes=${file.bytes} mtime=${file.modified}", "目标单文件不存在  无数据恢复"); session.deleteDownload(file); session.listDownload()
             }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true, fileDirectory = RemotePaths.DOWNLOAD) } })
     }
+    fun foregroundTaskId(): String? = app.foregroundTransfer?.id
     fun disconnect(reason: String = "已断开手机连接", intentional: Boolean = true) {
         phoneEpoch++
         personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(device = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
             mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }

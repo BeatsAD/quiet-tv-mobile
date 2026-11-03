@@ -42,11 +42,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
-@Composable fun AssistantApp(model: AssistantViewModel) {
+private data class ConnectionCommand(val host: String, val port: String, val pairingPort: String?, val code: String?, val expected: AssistantState)
+@Composable fun AssistantApp(model: AssistantViewModel, notification: NotificationConfirmation? = null, notificationHandled: () -> Unit = {}) {
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    val confirmation = remember { ConfirmationController() }
+    val editorExit = remember { EditorExitGuard() }
+    var pendingConnection by remember { mutableStateOf<ConnectionCommand?>(null) }
     var route by rememberSaveable { mutableStateOf("home") }
     var selected by rememberSaveable { mutableStateOf("home") }
     val bodyScroll = rememberSaveable(route, saver = ScrollState.Saver) { ScrollState(0) }
@@ -66,7 +70,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     var fileDeviceKey by rememberSaveable { mutableStateOf("") }
     var report by remember { mutableStateOf("") }
     var selectedRecord by rememberSaveable { mutableStateOf<Long?>(null) }
-    fun go(next: String) {
+    fun navigate(next: String) {
         focus.clearFocus(); model.stopSearch()
         if (route == "home" && next in setOf("connect", "authorize", "adb-guide")) {
             if (next != "authorize") pairCode = ""
@@ -77,7 +81,8 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         if (next in rootRoutes) { history.clear(); selected = next } else if (next != route) history.add(route)
         route = next
     }
-    fun back() { focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected }
+    fun go(next: String) { if (next != route) editorExit.leave(confirmation) { navigate(next) } }
+    fun back() { editorExit.leave(confirmation) { focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected } }
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val name = withContext(Dispatchers.IO) { runCatching {
@@ -95,17 +100,25 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { if (pendingPermission == "search") model.search() else {
-            model.connect(host, port, if (pairing) pairPort else null, if (pairing) pairCode else null); pairCode = ""
+            pendingConnection?.let { command ->
+                if (model.state.value.matchesConfirmation(command.expected)) model.connect(command.host, command.port, command.pairingPort, command.code)
+            }
+            pendingConnection = null; pairCode = ""
         } }
-        else model.connectionRejected("局域网访问尚未获准，可在手机设置中允许后重试。")
+        else { pendingConnection = null; model.connectionRejected("局域网访问尚未获准，可在手机设置中允许后重试。") }
     }
     fun networkAction(action: String) {
         focus.clearFocus()
-        if (Build.VERSION.SDK_INT >= 37 && context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != PackageManager.PERMISSION_GRANTED) {
-            pendingPermission = action; permission.launch("android.permission.ACCESS_LOCAL_NETWORK")
-        } else if (action == "search") model.search() else {
-            model.connect(host, port, if (pairing) pairPort else null, if (pairing) pairCode else null); pairCode = ""
+        val command = ConnectionCommand(host, port, if (pairing) pairPort else null, if (pairing) pairCode else null, state)
+        val run = {
+            if (Build.VERSION.SDK_INT >= 37 && context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != PackageManager.PERMISSION_GRANTED) {
+                pendingPermission = action; pendingConnection = if (action == "search") null else command
+                permission.launch("android.permission.ACCESS_LOCAL_NETWORK")
+            } else if (action == "search") model.search() else {
+                model.connect(command.host, command.port, command.pairingPort, command.code); pairCode = ""
+            }
         }
+        if (action == "search") run() else confirmation.reconnect(state, "局域网", "${command.host}:${command.port}", run)
     }
     val reportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) scope.launch {
@@ -144,11 +157,20 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         val style = if (state.preferences.dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         (context as? ComponentActivity)?.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
+    LaunchedEffect(notification, state.ready) {
+        if (notification != null && state.ready) {
+            when (notification.action) {
+                NotificationConfirmation.STOP_TASK -> if (model.foregroundTaskId() == notification.token) confirmation.stopTask(state, model, notification.token)
+                NotificationConfirmation.PAUSE_REMOTE -> confirmation.pauseRemote(state, model, context, notification.token)
+            }
+            notificationHandled()
+        }
+    }
     AssistantTheme(state.preferences.dark, route == "home") {
+      CompositionLocalProvider(LocalConfirmation provides confirmation, LocalEditorExit provides editorExit) {
         val c = LocalPrototypeColors.current
         fun closeConnection() {
             focus.clearFocus(); model.stopSearch(); pairCode = ""
-            if (state.busy && state.device == null) model.disconnect()
             sheet = null
         }
         val connectionContent: @Composable () -> Unit = {
@@ -168,7 +190,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                     QtRow(d.name, "${d.host}:${d.port}", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
                         host = d.host; auto = false
                         if (d.kind == home.quiet.mobile.adb.AdbServiceKind.Pairing) { pairPort = d.port.toString(); pairing = true; pairCode = "" }
-                        else { port = d.port.toString(); pairing = false; model.connect(host, port) }
+                        else { port = d.port.toString(); pairing = false; networkAction("connect") }
                     })
                 } }
                 if (!state.searching) QtTextButton("重新搜索") { networkAction("search") }
@@ -206,7 +228,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             state.error?.let { QtNotice(it, true) }
             if (state.connectionStatus == ConnectionStatus.Failed || state.error != null) QtTextButton("如何开启电视 ADB") { go("adb-guide") }
             if (!state.busy) { QtGap(); QtButton(if (pairing) "返回核对配对信息" else "重新连接") { if (pairing) go("connect") else networkAction("connect") } }
-            QtTextButton("取消连接") { model.disconnect(); pairCode = ""; if (route == "home") sheet = "home-connect" else back() }
+            QtTextButton("取消连接") { confirmation.disconnect(state, model) { pairCode = ""; if (route == "home") sheet = "home-connect" else back() } }
         }
         Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = c.background, contentWindowInsets = WindowInsets.safeDrawing,
@@ -226,7 +248,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                 if (route.startsWith("personal")) PersonalScreen(route, state, model, ::go, ::back)
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
                     when (route) {
-                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { model.disconnect("任务已停止，重新连接后先核对已发送的步骤") })
+                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) })
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
                         "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { sheet = "package" }, { go("connect") })
@@ -284,30 +306,21 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             state.cached?.let { if (state.device == null) QtRow(it.model, "上次读取 ${recordTime(it.readAt)}", icon = Glyph.Tv, last = true) }
             QtGap()
             QtButton("连接电视") { sheet = null; go("connect") }
-            if (state.device != null || state.busy) { QtGap(QtSpacing.Related); QtTextButton("断开手机连接") { model.disconnect(); sheet = null } }
+            if (state.device != null || state.busy) { QtGap(QtSpacing.Related); QtTextButton("断开手机连接") { confirmation.disconnect(state, model) { sheet = null } } }
         }
         if (sheet == "feedback") QtSheet("反馈内容预览", "核对内容后，保存到手机并自行分享。", { sheet = null }) {
             Text(report, color = c.ink, fontSize = 13.sp, lineHeight = 20.sp)
             QtGap()
             QtButton("保存反馈文件") { sheet = null; reportPicker.launch("QuietTV助手_问题反馈.txt") }
         }
-        state.identityConflict?.let { conflict -> QtSheet("设备身份发生变化", "这个地址的设备、固件或安卓用户与上次记录不同。核对后重新建立连接，历史记录会保留。", model::cancelIdentityChange) {
-            QtSection("上次记录"); QtGap(QtSpacing.Text)
-            QtGroup {
-                QtRow("设备", value = "${conflict.previous.manufacturer}  ${conflict.previous.model}")
-                QtRow("系统与用户", value = "Android ${conflict.previous.release}  用户 ${conflict.previous.androidUser}", last = true)
-            }
-            QtGap(QtSpacing.Section); QtSection("本次读取"); QtGap(QtSpacing.Text)
-            QtGroup {
-                QtRow("设备", value = "${conflict.candidate.manufacturer}  ${conflict.candidate.model}")
-                QtRow("系统与用户", value = "Android ${conflict.candidate.release}  用户 ${conflict.candidate.user}", last = true)
-            }
-            if (!conflict.candidate.uniqueIdentity) { QtGap(QtSpacing.Related); QtNotice("缺少稳定设备标识，只能本次只读连接，不保存新的设备绑定。", true) }
-            QtGap()
-            QtButton(if (conflict.candidate.uniqueIdentity) "确认此设备并重新绑定" else "只读连接这台设备", onClick = model::confirmIdentityChange)
-            QtGap(QtSpacing.Related)
-            QtTextButton("取消", onClick = model::cancelIdentityChange)
-        } }
+        state.identityConflict?.let { conflict -> QtConfirmDialog(ConfirmationContent("设备身份发生变化",
+            listOf("原设备" to "${conflict.previous.manufacturer}  ${conflict.previous.model}",
+                "原系统" to "Android ${conflict.previous.release}  用户 ${conflict.previous.androidUser}",
+                "当前设备" to "${conflict.candidate.manufacturer}  ${conflict.candidate.model}",
+                "当前系统" to "Android ${conflict.candidate.release}  用户 ${conflict.candidate.user}"),
+            if (conflict.candidate.uniqueIdentity) "核对后重新绑定，历史记录保留。" else "缺少稳定标识，仅建立本次只读连接。",
+            if (conflict.candidate.uniqueIdentity) "重新绑定" else "只读连接", tone = ConfirmationTone.Warning, icon = Glyph.Warning),
+            model::cancelIdentityChange) { if (model.state.value.identityConflict === conflict && !model.state.value.busy) model.confirmIdentityChange() } }
         selectedRecord?.let { id -> state.records.firstOrNull { it.id == id }?.let { record ->
             QtSheet(record.title, "${recordTime(record.updatedAt)}  ${recordStatus(record.state)}", { selectedRecord = null }) {
                 QtGroup {
@@ -324,6 +337,8 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             }
         } }
         notice?.let { message -> QtSheet("QuietTV 助手", message, { notice = null }) { QtButton("知道了") { notice = null } } }
+        ConfirmationHost(confirmation, state) { model.state.value }
+      }
     }
 }
 

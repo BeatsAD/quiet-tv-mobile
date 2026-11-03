@@ -51,6 +51,7 @@ class PrototypeParityTest {
             ui.onNodeWithText("首页问候语").performScrollTo().performClick()
             ui.onNodeWithContentDescription("首页显示的文字").performTextReplacement("不要保存的问候语")
             ui.onNodeWithText("取消编辑").performScrollTo().performClick()
+            ui.onNodeWithText("放弃修改").performClick()
             assertEquals("欢迎回家", m.state.value.preferences.personal.greetingText)
             ui.onNodeWithText("首页问候语").performScrollTo().performClick()
             ui.onNodeWithContentDescription("首页显示的文字").performTextReplacement("欢迎回来")

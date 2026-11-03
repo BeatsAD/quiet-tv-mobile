@@ -436,3 +436,16 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 证据在忽略目录`evidence/file-path-spacing/`：`before-dark-pixel.png`、`after-dark-pixel.png`、`after-light-pixel.png`。
 
 `npm run check:runtime`及`npm run build`通过，28个受保护运行时文件完整，既有主JS体积提示保留。Android `:app:compileDebugKotlin -x :app:buildRemoteCore`通过。本轮只调整局部布局、规则及检查记录，没有新增测试、生成或安装交付APK、操作手机或连接电视；其他任务修改保留。
+
+
+## 2026-11-03 统一操作确认
+
+按用户批准的精简居中样式替换原确认BottomSheet，原连接/安装/配置向导保留。只保留标题、目标、关键后果与两个动作，无评审注释或副标题。源码与原生的对应范围见[确认实施记录](../../docs/OPERATION_CONFIRMATION.zh-CN.md)。
+
+- `npm run check:runtime`：28个受保护文件通过；没有修改模板运行时。
+- `npm run build`：TypeScript与Vite通过；保留主JS大于500kB提示。
+- Pixel浏览器真实点击检查：安装中的停止确认可叠在进度浮层上，任务完成后旧确认消失；默认桌面取消保留原配置流程，确认后进入原验证步骤；单文件删除取消保留文件；模型配置退出可继续编辑保留输入，明确放弃后才离开。
+- 新确认使用手机屏幕Portal、键盘收起、焦点约束与安全默认焦点。已有已选安装计划不再增加第三次确认。
+- 设备/应用/文件仍为场景数据；没有连接电视、调用模型或执行真实删除。原生验证分别记录，浏览器点击不作为电视验收。
+
+截图和本机日志：本任务独立工作区`output/prototype-stop-dark.png`与`output/prototype-delete-light.png`，不提交原始证据。

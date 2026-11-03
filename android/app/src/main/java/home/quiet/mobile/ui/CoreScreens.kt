@@ -90,6 +90,7 @@ import home.quiet.mobile.task.*
     QtButton(if (d == null) "连接电视" else "查看安装与配置", onClick = action)
 }
 @Composable fun AdbScreens(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
+    val confirmation = LocalConfirmation.current
     var diagnostics by rememberSaveable { mutableStateOf(false) }
     when (route) {
         "adb" -> {
@@ -116,7 +117,7 @@ import home.quiet.mobile.task.*
             }
             QtGap(QtSpacing.Section); QtSection("通道管理"); QtGap(QtSpacing.Text)
             QtGroup {
-                if (state.device != null) QtRow("断开手机连接", "只结束会话，不关闭电视 ADB", icon = Glyph.Stop, onClick = { model.disconnect() })
+                if (state.device != null) QtRow("断开手机连接", "只结束会话，不关闭电视 ADB", icon = Glyph.Stop, onClick = { confirmation.disconnect(state, model) })
                 QtRow("关闭电视网络 ADB", "按机型能力选择远程或电视端关闭", icon = Glyph.Lock, last = true, onClick = { go("adb-close") })
             }
         }
@@ -136,7 +137,7 @@ import home.quiet.mobile.task.*
     }
 }
 @Composable fun RecoveryScreen(route: String, state: AssistantState, go: (String) -> Unit, restore: () -> Unit, openApp: (String) -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
+    val confirmation = LocalConfirmation.current
     if (route == "recovery") {
         QtHeading("每次改变，都有来路", "只恢复有记录、且与当前设备匹配的状态。")
         QtGap()
@@ -163,14 +164,11 @@ import home.quiet.mobile.task.*
         QtGap(QtSpacing.Related)
         QtNotice("仅恢复原默认桌面，保留应用和数据。", true)
         QtGap()
-        QtButton("恢复原桌面", enabled = state.device?.uniqueIdentity == true && !state.busy && state.setup?.let { it.originalHome != null && it.originalHome != it.desiredHome && it.observedHome == it.desiredHome } == true) { confirm = true }
-    }
-    if (confirm) QtSheet("恢复原默认桌面？", "只恢复此设备与当前用户有记录的默认桌面，其他应用与数据保留。", { confirm = false }) {
-        QtRow("恢复目标", detail = state.setup?.originalHome.orEmpty(), last = true)
-        QtGap()
-        QtButton("确认恢复") { confirm = false; restore() }
-        QtGap(QtSpacing.Related)
-        QtTextButton("取消") { confirm = false }
+        QtButton("恢复原桌面", enabled = state.device?.uniqueIdentity == true && !state.busy && state.setup?.let { it.originalHome != null && it.originalHome != it.desiredHome && it.observedHome == it.desiredHome } == true) {
+            confirmation.ask(ConfirmationContent("恢复原默认桌面？", confirmationDevice(state) + ("恢复目标" to state.setup?.originalHome.orEmpty()),
+                "QuietTV 与其他应用保留。", "恢复桌面", "暂不更改", icon = Glyph.Home),
+                { it.matchesConfirmation(state) && it.setup == state.setup }, restore)
+        }
     }
 }
 @Composable fun AboutScreen() {

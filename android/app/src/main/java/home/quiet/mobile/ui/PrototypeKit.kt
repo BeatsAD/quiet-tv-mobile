@@ -55,7 +55,7 @@ enum class Glyph(val drawable: Int) {
     Upload(R.drawable.qt_upload), Package(R.drawable.qt_box), Stop(R.drawable.qt_stop), File(R.drawable.qt_file),
     Video(R.drawable.qt_video), Share(R.drawable.qt_share1), Close(R.drawable.qt_cross2), Up(R.drawable.qt_arrow_up),
     Down(R.drawable.qt_arrow_down), Left(R.drawable.qt_arrow_left), Right(R.drawable.qt_arrow_right), Menu(R.drawable.qt_hamburger_menu), Sun(R.drawable.qt_sun),
-    Backpack(R.drawable.qt_backpack), Camera(R.drawable.qt_camera),
+    Backpack(R.drawable.qt_backpack), Camera(R.drawable.qt_camera), Trash(R.drawable.qt_trash),
     Code(R.drawable.qt_code), Mobile(R.drawable.qt_mobile), ActivityLog(R.drawable.qt_activity_log),
     Moon(R.drawable.qt_moon), Update(R.drawable.qt_update), ChatBubble(R.drawable.qt_chat_bubble), Tailscale(R.drawable.qt_tailscale),
 }

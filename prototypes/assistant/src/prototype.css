@@ -529,3 +529,25 @@ button.qt-row:hover { background: var(--qt-surface); }
 .device-screen:has(.qt-app) .sheet-content > * + * { margin-top: 16px; }
 .device-screen:has(.qt-app) .sheet-content > :is(.qt-notice, .qt-button + .qt-button, .qt-text-button) { margin-top: 12px; }
 .device-screen:has(.qt-app) .sheet-content > :first-child { margin-top: 0; }
+
+/* User-approved operation confirmation. Workflow sheets keep their own layout. */
+.qt-confirm-backdrop { position: absolute; inset: 0; z-index: 40; background: rgba(0,0,0,.38); }
+.qt-confirm-dialog { --cf-bg:#fff; --cf-soft:#f2f2f7; --cf-ink:#111113; --cf-muted:#63636b; --cf-line:#d1d1d6; --cf-blue:#005ac1; --cf-warn:#986224; --cf-red:#c3414d; position:absolute; z-index:41; top:50%; left:50%; transform:translate(-50%,-50%); width:calc(100% - 32px); max-width:344px; max-height:calc(100% - 96px); display:flex; flex-direction:column; overflow:hidden; padding:24px; border:1px solid var(--cf-line); border-radius:20px; background:var(--cf-bg); color:var(--cf-ink); box-shadow:0 16px 48px #0003; }
+.device-screen:has(.qt-app[data-theme="dark"]) .qt-confirm-dialog { --cf-bg:#1c1c1e; --cf-soft:#2c2c2e; --cf-ink:#fff; --cf-muted:#b0b0b8; --cf-line:#38383a; --cf-blue:#0a84ff; --cf-warn:#ffd18a; --cf-red:#ff9a9f; }
+.device-screen:has(.qt-app[data-theme="dark"]) .qt-confirm-backdrop { background:rgba(0,0,0,.6); }
+.qt-confirm-dialog h2 { flex-shrink:0; display:flex; align-items:flex-start; gap:8px; margin:0; font-size:20px; line-height:28px; font-weight:600; }
+.qt-confirm-dialog h2 svg { flex:0 0 20px; width:20px; height:20px; margin-top:4px; color:var(--cf-blue); }
+.qt-confirm-dialog.warning h2 svg { color:var(--cf-warn); }
+.qt-confirm-dialog.danger h2 svg { color:var(--cf-red); }
+.qt-confirm-content { min-height:0; overflow-y:auto; scrollbar-width:none; }
+.qt-confirm-facts { display:grid; gap:8px; margin:16px 0 0; padding:12px; border-radius:10px; background:var(--cf-soft); }
+.qt-confirm-facts > div { display:grid; grid-template-columns:56px minmax(0,1fr); gap:8px; font-size:13px; line-height:20px; }
+.qt-confirm-facts dt { color:var(--cf-muted); } .qt-confirm-facts dd { margin:0; overflow-wrap:anywhere; white-space:pre-wrap; }
+.qt-confirm-content > p { margin:12px 0 0; color:var(--cf-muted); font-size:14px; line-height:22px; }
+.qt-confirm-dialog.warning .qt-confirm-content > p { color:var(--cf-warn); }
+.qt-confirm-actions { flex-shrink:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:24px; }
+.qt-confirm-actions button { min-height:48px; border:0; border-radius:10px; padding:12px 8px; font-size:15px; line-height:22px; font-weight:600; background:var(--cf-soft); color:var(--cf-ink); }
+.qt-confirm-actions .qt-confirm-accept { background:#0071e3; color:#fff; }
+.qt-confirm-dialog.danger .qt-confirm-accept { background:#c3414d; }
+.qt-confirm-actions button:focus-visible { outline:2px solid var(--cf-blue); outline-offset:2px; }
+@media (prefers-reduced-motion: no-preference) { .qt-confirm-dialog { animation:qt-confirm-in .16s ease-out; } @keyframes qt-confirm-in { from { opacity:0; translate:0 6px; } to { opacity:1; translate:0 0; } } }

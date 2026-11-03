@@ -34,6 +34,7 @@ import java.io.File
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun FilesScreen(state: AssistantState, model: AssistantViewModel, history: () -> Unit, connect: () -> Unit, open: (RemoteFile, String) -> Unit) {
     val c = LocalPrototypeColors.current
+    val confirmation = LocalConfirmation.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pickerKey by rememberSaveable { mutableStateOf("") }
@@ -85,7 +86,7 @@ import java.io.File
     if (state.device == null) QtButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
     else QtButton(if (preparing) "正在读取手机文件" else "发到电视", enabled = state.device.uniqueIdentity && !state.busy && !preparing) { pickerKey = state.device.key; send.launch(arrayOf("*/*")) }
     if (state.fileDirectory != RemotePaths.DOWNLOAD) Text("文件发送至 /sdcard/Download", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
-    if (state.busy) { QtGap(QtSpacing.Related); QtTextButton("停止任务并断开连接") { model.disconnect("文件任务已停止，请重新连接后核对结果") } }
+    if (state.busy) { QtGap(QtSpacing.Related); QtTextButton("停止任务并断开连接") { confirmation.stopTask(state, model) } }
     FileTransferNotice(state)
     if (state.device?.uniqueIdentity == false) { QtGap(QtSpacing.Related); QtNotice("缺少稳定设备标识，当前保持只读。") }
     error?.let { QtGap(QtSpacing.Text); Text(it, color = c.danger, fontSize = 14.sp, lineHeight = 22.sp) }
@@ -106,7 +107,7 @@ import java.io.File
 }
 @Composable fun FileDetailScreen(state: AssistantState, model: AssistantViewModel, file: RemoteFile?, deviceKey: String, back: () -> Unit, install: () -> Unit) {
     val c = LocalPrototypeColors.current
-    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    val confirmation = LocalConfirmation.current
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null && file != null) model.pullFile(file, uri, deviceKey)
     }
@@ -129,13 +130,12 @@ import java.io.File
         QtNotice("APK 传输后仍需单独安装。")
     }
     QtGap(QtSpacing.Related)
-    QtButton("删除此文件", secondary = true, danger = true, enabled = canDelete) { confirmDelete = true }
-    if (confirmDelete) QtSheet("删除这一个文件？", "删除后无法恢复。", { confirmDelete = false }) {
-        QtRow("设备", value = state.device?.model ?: "未连接"); QtRow("位置", detail = file.path, last = true)
-        QtGap()
-        QtButton("删除文件", danger = true, enabled = canDelete) { model.deleteFile(file, deviceKey); confirmDelete = false; back() }
-        QtGap(QtSpacing.Related)
-        QtTextButton("取消删除") { confirmDelete = false }
+    QtButton("删除此文件", secondary = true, danger = true, enabled = canDelete) {
+        confirmation.ask(ConfirmationContent("删除这个文件？", confirmationDevice(state) + ("文件位置" to file.path),
+            "删除后无法恢复。", "删除文件", "保留文件", ConfirmationTone.Danger, Glyph.Trash),
+            { it.matchesConfirmation(state) && it.device?.key == deviceKey && it.files.any { current -> current == file } }) {
+            model.deleteFile(file, deviceKey); back()
+        }
     }
 }
 @Composable fun RemoteControlScreen(state: AssistantState, model: AssistantViewModel) {

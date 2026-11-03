@@ -17,17 +17,26 @@ import home.quiet.mobile.task.*
 
 @Composable fun AiScreens(route:String,state:AssistantState,model:AssistantViewModel,go:(String)->Unit,onFloat:()->Unit) {
     val ai=state.ai;val c=LocalPrototypeColors.current
+    val confirmation=LocalConfirmation.current
+    val editorExit=LocalEditorExit.current
     var question by rememberSaveable { mutableStateOf(ai.question) }
     var includeApp by rememberSaveable { mutableStateOf(false) }
     var context by remember { mutableStateOf<String?>(null) }
     var requestKey by remember { mutableStateOf<String?>(null) }
     var prompt by remember { mutableStateOf("") }
-    var remove by remember { mutableStateOf(false) }
     if(route=="ai-settings") {
         var endpoint by rememberSaveable(ai.config?.endpoint) { mutableStateOf(ai.config?.endpoint.orEmpty()) }
         var name by rememberSaveable(ai.config?.model) { mutableStateOf(ai.config?.model.orEmpty()) }
         // Intentionally not saveable: never put an API credential in instance state.
         var key by remember { mutableStateOf("") }
+        DisposableEffect(route, ai.config) {
+            val editor=EditorExit("模型配置") {
+                val current=model.state.value.ai
+                !current.saving && (endpoint.trim()!=current.config?.endpoint.orEmpty() || name.trim()!=current.config?.model.orEmpty() || key.isNotEmpty())
+            }
+            editorExit.editor=editor
+            onDispose { editorExit.clear(editor) }
+        }
         QtField("服务地址",endpoint,{endpoint=it},"请输入 HTTPS 服务地址")
         QtGap()
         QtField("模型名称",name,{name=it},"请输入模型名称")
@@ -41,8 +50,12 @@ import home.quiet.mobile.task.*
         QtGap(QtSpacing.Related)
         QtNotice("支持流式 Chat Completions，可填 API 根地址或完整接口地址。")
         QtGap()
-        QtButton("保存配置",enabled=!ai.busy && !ai.saving) { model.saveAi(endpoint,name,key);key="" }
-        if(ai.hasKey) { QtGap(QtSpacing.Related); QtTextButton("移除此手机的模型凭据",enabled=!ai.busy && !ai.saving) {remove=true} }
+        QtButton("保存配置",enabled=!ai.busy && !ai.saving) { val submitted=key;model.saveAi(endpoint,name,submitted) {if(key==submitted)key=""} }
+        if(ai.hasKey) { QtGap(QtSpacing.Related); QtTextButton("移除此手机的模型凭据",enabled=!ai.busy && !ai.saving) {
+            confirmation.ask(ConfirmationContent("移除此手机的模型凭据？", listOf("服务地址" to ai.config?.destination.orEmpty(), "模型" to ai.config?.model.orEmpty()),
+                "仅移除本机凭据，不撤销服务商密钥。", "移除凭据", "保留凭据", ConfirmationTone.Danger, Glyph.Lock),
+                {!it.ai.busy && !it.ai.saving && it.ai.hasKey && it.ai.config==ai.config}) {model.clearAiKey()}
+        } }
         if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=12.dp))
     } else {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -98,5 +111,4 @@ import home.quiet.mobile.task.*
         QtGap()
         QtButton("发送本次请求") {val data=context.orEmpty();context=null;model.askAi(prompt,data,requestKey)}
     }
-    if(remove) QtSheet("移除此手机的模型凭据？","仅移除本机加密凭据。服务商账号及密钥撤销请在其官方页面管理。",{remove=false}) {QtButton("移除本机凭据"){model.clearAiKey();remove=false}}
 }

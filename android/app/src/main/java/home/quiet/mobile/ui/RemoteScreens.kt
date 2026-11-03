@@ -25,12 +25,13 @@ import kotlinx.coroutines.withContext
 @Composable fun RemoteScreens(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     val node by RemoteNodeService.states.collectAsStateWithLifecycle()
-    var error by remember { mutableStateOf<String?>(null) }; var action by remember { mutableStateOf<String?>(null) }
+    val confirmation = LocalConfirmation.current
+    var error by remember { mutableStateOf<String?>(null) }
     var opening by remember { mutableStateOf(false) }
     val binding = state.remoteBinding; val enabled = node.state !in setOf("OFF","Stopped","ERROR")
     LaunchedEffect(node.state) { if(node.state in setOf("OFF","Stopped","ERROR")) model.remotePaused() }
+    fun connectRemote() { confirmation.reconnect(state, "远程") { model.connectRemote() } }
     fun start() { error = null; try { context.startForegroundService(Intent(context,RemoteNodeService::class.java).setAction("START")) } catch(_:Exception) { error = "系统未允许开启远程连接，请返回助手重试" } }
-    fun pause() { model.remotePaused(); context.stopService(Intent(context,RemoteNodeService::class.java)) }
     fun login() { scope.launch {
         opening = true; error = null
         try {
@@ -49,7 +50,7 @@ import kotlinx.coroutines.withContext
             QtGroup {
                 QtRow("开启远程访问","登录你的 Tailscale 私有网络",value=node.label,icon=Glyph.Lock,onClick={go("remote-login")})
                 QtRow("扫码绑定电视","在电视 QuietTV 中打开远程访问",value=if(binding!=null) "已绑定" else "待绑定",icon=Glyph.Camera,onClick={go("remote-bind")})
-                QtRow("完成管理授权","在电视上允许此手机进行 ADB 调试",value=if(state.remoteConnected) "已核对" else "待连接核对",icon=Glyph.Tv,enabled=node.running && binding!=null && !state.busy,onClick={model.connectRemote();go("remote-status")})
+                QtRow("完成管理授权","在电视上允许此手机进行 ADB 调试",value=if(state.remoteConnected) "已核对" else "待连接核对",icon=Glyph.Tv,enabled=node.running && binding!=null && !state.busy,onClick={connectRemote();go("remote-status")})
                 QtRow("检查远程连接","切换移动网络后核对连接",value=if(state.remoteCheckedAt>0) "已检查" else "待检查",icon=Glyph.Success,last=true,onClick={go("remote-check")})
             }
             QtGap()
@@ -101,28 +102,29 @@ import kotlinx.coroutines.withContext
             QtEmpty(if(state.remoteCheckedAt>0) "本次连接检查完成" else "等待开始检查", "节点绑定与实际 ADB 分别核对，电视画面仍需现场确认。",
                 icon = if(state.remoteCheckedAt>0) Glyph.Success else null, illustration = if(state.remoteCheckedAt>0) null else EmptyIllustration.Search)
             QtGap(QtSpacing.Section)
-            QtButton(if(state.remoteConnected) "已切换移动网络，开始检查" else "先连接电视",enabled=node.running && binding!=null && !state.busy) { if(state.remoteConnected) model.checkRemote() else model.connectRemote() }
+            QtButton(if(state.remoteConnected) "已切换移动网络，开始检查" else "先连接电视",enabled=node.running && binding!=null && !state.busy) { if(state.remoteConnected) model.checkRemote() else connectRemote() }
         }
         else -> {
             QtHeading("远程访问",if(binding==null) "绑定电视后开始远程管理" else "当前用户 ${binding.service.peer.androidUser}")
             QtGap()
-            QtGroup { QtRow("远程访问",if(enabled) "使用内置加密通道" else "已暂停，绑定与授权保留",last=true) { QtSwitch(enabled,"远程访问") { if(enabled) action="pause" else start() } } }
+            QtGroup { QtRow("远程访问",if(enabled) "使用内置加密通道" else "已暂停，绑定与授权保留",last=true) { QtSwitch(enabled,"远程访问") { if(enabled) confirmation.pauseRemote(state, model, context) else start() } } }
             QtGap(QtSpacing.Section); QtSection("连接状态"); QtGap(QtSpacing.Text)
             ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 12.dp))
             QtGroup { QtRow("手机节点",value=node.label); QtRow("电视绑定",value=if(binding!=null) "已保存" else "未绑定"); QtRow("组网通道",value=if(node.running) "节点在线  电视待核对" else node.label); QtRow("管理授权",value=if(state.device!=null) "本次连接已核对" else "连接后核对"); QtRow("异地检查",value=if(state.remoteCheckedAt>0) "本次检查完成" else "待移动网络验证",last=true) }
             QtGap()
-            QtButton(if(!enabled) "重新开启远程访问" else if(binding==null) "扫码绑定电视" else if(state.remoteConnected) "返回电视管理" else "连接并核对电视",enabled=!state.busy) { if(!enabled) start() else if(binding==null) go("remote-bind") else if(state.remoteConnected) go("home") else model.connectRemote() }
+            QtButton(if(!enabled) "重新开启远程访问" else if(binding==null) "扫码绑定电视" else if(state.remoteConnected) "返回电视管理" else "连接并核对电视",enabled=!state.busy) { if(!enabled) start() else if(binding==null) go("remote-bind") else if(state.remoteConnected) go("home") else connectRemote() }
             QtGap(QtSpacing.Related)
             QtButton("检查远程连接",secondary=true,enabled=binding!=null && node.running) { go("remote-check") }
             QtGap(QtSpacing.Related)
             QtNotice("组网节点在线、ADB 已授权和电视已亮屏是不同状态。")
             QtGap(QtSpacing.Related)
             QtTextButton("使用局域网连接电视") { go("connect") }
-            if(binding!=null) { QtGap(QtSpacing.Related); QtTextButton("解除电视绑定",enabled=state.device?.key==binding.service.peer.deviceKey && node.running && !state.busy) { action="revoke" } }
+            if(binding!=null) { QtGap(QtSpacing.Related); QtTextButton("解除电视绑定",enabled=state.device?.key==binding.service.peer.deviceKey && node.running && !state.busy) {
+                confirmation.ask(ConfirmationContent("解除这台电视的绑定？", confirmationDevice(state),
+                    "再次远程访问需重新绑定，组网账号与 ADB 授权保留。", "解除绑定", "保留绑定", ConfirmationTone.Danger, Glyph.Lock),
+                    { it.matchesConfirmation(state) && it.remoteBinding == binding }) { model.revokeRemote() }
+            } }
         }
     }
     error?.let { QtGap(QtSpacing.Related); QtNotice(it,true) }
-    if(action!=null) QtSheet(if(action=="pause") "暂停远程访问？" else "解除这台电视的绑定？",if(action=="pause") "结束远程会话，保留绑定、登录与恢复记录。" else "电视确认撤销此手机的应用远程访问后才解除绑定。组网账号与独立 ADB 授权保留。",{action=null}) {
-        QtButton(if(action=="pause") "暂停远程访问" else "确认解除绑定") { if(action=="pause") pause() else model.revokeRemote(); action=null }
-    }
 }

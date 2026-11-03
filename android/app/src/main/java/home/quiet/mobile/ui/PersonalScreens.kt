@@ -53,6 +53,8 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun PersonalScreen(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit, back: () -> Unit) {
     val c = LocalPrototypeColors.current
+    val confirmation = LocalConfirmation.current
+    val editorExit = LocalEditorExit.current
     val p = state.preferences.personal
     val ready = state.personalSettingsReady
     val hasPreview = state.preferences.personalPreviewAvailable
@@ -82,6 +84,15 @@ import kotlinx.coroutines.withContext
     var draftJson by rememberSaveable(route) { mutableStateOf(p.json()) }
     var greetingText by rememberSaveable(route) { mutableStateOf(p.greetingText) }
     val draft = PersonalSettings.parse(draftJson).copy(greetingText = greetingText)
+    DisposableEffect(route) {
+        val editor = if (route == "personal-greeting") EditorExit("首页问候语与头像") {
+            val edited = PersonalSettings.parse(draftJson).copy(greetingText = greetingText)
+            val saved = model.state.value.preferences.personal
+            edited.greeting != saved.greeting || edited.greetingText != saved.greetingText || edited.avatar != saved.avatar || edited.avatarImage != saved.avatarImage
+        } else null
+        if (editor != null) editorExit.editor = editor
+        onDispose { if (editor != null) editorExit.clear(editor) }
+    }
     var notice by remember { mutableStateOf<String?>(null) }
     var connection by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -281,7 +292,7 @@ import kotlinx.coroutines.withContext
                     QtGap()
                     QtButton(if (draft.avatarImage.isBlank()) "添加头像" else "更换头像", secondary = true, enabled = !importing) { pick(true) }
                     QtGap(QtSpacing.Related)
-                    QtButton(if (ready) "保存问候语" else "保存到手机") { change(p.copy(greeting = draft.greeting, greetingText = draft.greetingText, avatar = draft.avatar, avatarImage = draft.avatarImage)); back() }
+                    QtButton(if (ready) "保存问候语" else "保存到手机") { editorExit.clear(); change(p.copy(greeting = draft.greeting, greetingText = draft.greetingText, avatar = draft.avatar, avatarImage = draft.avatarImage)); back() }
                     QtGap(QtSpacing.Related)
                     QtTextButton("取消编辑", onClick = back)
                 }
@@ -292,7 +303,11 @@ import kotlinx.coroutines.withContext
                 QtGap()
                 QtButton("应用到电视", enabled = ready && !state.busy, onClick = model::applyPersonal)
                 QtGap(QtSpacing.Related)
-                QtTextButton("放弃未应用调整", onClick = model::discardPersonal)
+                QtTextButton("放弃未应用调整", enabled = !state.busy) {
+                    confirmation.ask(ConfirmationContent("放弃未应用的调整？", listOf("调整范围" to "壁纸、屏保与桌面显示"),
+                        "还原手机预览，已同步的电视设置不变。", "放弃调整", "继续调整", ConfirmationTone.Danger, Glyph.Restore),
+                        { !it.busy && it.preferences.personalDirty && it.preferences.personal == p }) { model.discardPersonal() }
+                }
             }
         } }
     }
@@ -304,13 +319,27 @@ import kotlinx.coroutines.withContext
         QtButton("使用已保存授权重新核对", secondary = true, enabled = state.device != null && !state.busy, onClick = model::connectPersonal)
         if (state.personalLink.binding != null) {
             QtGap(QtSpacing.Related)
-            QtButton("载入电视当前配置", enabled = state.device != null && !state.busy) { model.loadPersonalFromTv(); connection = false }
+            QtButton("载入电视当前配置", enabled = state.device != null && !state.busy) {
+                val run = { model.loadPersonalFromTv(); connection = false }
+                if (!state.preferences.personalDirty) run() else confirmation.ask(ConfirmationContent("载入电视当前配置？", confirmationDevice(state),
+                    "替换当前预览，原预览另存。手机调整不会发送到电视。", "确认载入", "保留预览", ConfirmationTone.Warning, Glyph.Restore),
+                    { it.matchesConfirmation(state) && it.personalLink.binding == state.personalLink.binding && it.preferences.personal == p }, run)
+            }
             QtGap(QtSpacing.Related)
             QtNotice("载入会更新手机预览，当前手机预览另存。首次授权不会自动发送原有手机预览。")
             QtGap(QtSpacing.Related)
-            QtTextButton("载入此电视的手机草稿", enabled = state.device != null && !state.busy) { model.restorePersonalPhoneDraft(); connection = false }
+            QtTextButton("载入此电视的手机草稿", enabled = state.device != null && !state.busy) {
+                val run = { model.restorePersonalPhoneDraft(); connection = false }
+                if (!state.preferences.personalDirty) run() else confirmation.ask(ConfirmationContent("载入已保存的手机草稿？", confirmationDevice(state),
+                    "替换当前预览，不会自动同步到电视。", "载入草稿", "继续调整", ConfirmationTone.Warning, Glyph.Restore),
+                    { it.matchesConfirmation(state) && it.preferences.personal == p }, run)
+            }
             QtGap(QtSpacing.Related)
-            QtTextButton("解除此手机的设置授权", enabled = state.device != null && !state.busy, onClick = model::revokePersonal)
+            QtTextButton("解除此手机的设置授权", enabled = state.device != null && !state.busy) {
+                confirmation.ask(ConfirmationContent("解除此手机的设置授权？", confirmationDevice(state),
+                    "再次使用需在电视上授权，ADB 授权保留。", "解除授权", "保留授权", ConfirmationTone.Danger, Glyph.Lock),
+                    { it.matchesConfirmation(state) && it.personalLink.binding == state.personalLink.binding }) { model.revokePersonal() }
+            }
         }
         if (state.busy) { QtGap(QtSpacing.Related); QtNotice(state.phase) }
         state.error?.let { QtGap(QtSpacing.Related); QtNotice(it, true) }

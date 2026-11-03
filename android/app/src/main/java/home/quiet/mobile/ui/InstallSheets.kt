@@ -11,6 +11,7 @@ import home.quiet.mobile.task.*
 
 @Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit) {
     val c = LocalPrototypeColors.current
+    val confirmation = LocalConfirmation.current
     val stage = if (sheet == "home-configuring") "home-configure" else sheet
     var checking by rememberSaveable(stage) { mutableStateOf<Int?>(null) }
     var defaultHome by rememberSaveable(stage) { mutableStateOf(true) }
@@ -67,7 +68,7 @@ import home.quiet.mobile.task.*
         if (!state.busy && state.device == null) QtButton("重新连接并核对") { show("home-connect") }
         else if (!state.busy) QtButton("核对安装状态") { model.readInstallation() }
         QtTextButton("收起", onClick = close)
-        if (state.busy) QtTextButton("停止后续步骤") { model.disconnect("任务已停止，重新连接后先核对已发送的步骤") }
+        if (state.busy) QtTextButton("停止后续步骤") { confirmation.stopTask(state, model) }
     }
     if (sheet == "home-configure" || sheet == "home-configuring") QtSheet("配置 QuietTV", "", close) {
         QtGroup { QtRow("设为默认桌面", icon = Glyph.Home, last = true, trailing = { QtSwitch(defaultHome, "设为默认桌面", enabled = !state.busy, onChange = { defaultHome = it }) }) }
@@ -83,7 +84,19 @@ import home.quiet.mobile.task.*
         if (state.busy) Text(state.phase, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
         state.error?.let { QtNotice(it, true) }
         QtGap()
-        QtButton("保存并继续", enabled = !state.busy && state.setup != null && (!defaultHome || state.homeSupported)) { model.configureDesktop(defaultHome); show("home-configuring") }
+        QtButton("保存并继续", enabled = !state.busy && state.setup != null && (!defaultHome || state.homeSupported)) {
+            val setup = state.setup ?: return@QtButton
+            val choice = defaultHome
+            val nextHome = if (choice) setup.desiredHome else setup.originalHome
+            val run = { model.configureDesktop(choice); show("home-configuring") }
+            val changesHome = nextHome != null && nextHome != setup.observedHome && (choice || setup.observedHome == setup.desiredHome)
+            if (!changesHome) run() else confirmation.ask(ConfirmationContent(
+                if (choice) "设为默认桌面？" else "恢复原默认桌面？",
+                confirmationDevice(state) + listOf("当前桌面" to setup.observedHome.orEmpty(), "变更后" to nextHome.orEmpty()),
+                if (choice) "可按记录恢复原桌面。" else "QuietTV 与其他应用保留。",
+                if (choice) "设置桌面" else "恢复桌面", "暂不更改", icon = Glyph.Home),
+                { it.matchesConfirmation(state) && it.setup == setup }, run)
+        }
         QtTextButton("重新核对安装与桌面", enabled = !state.busy, onClick = model::readInstallation)
         QtTextButton("稍后配置", onClick = close)
     }
