@@ -10,9 +10,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -29,9 +32,16 @@ import kotlinx.coroutines.withContext
 @Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit) {
     val c = LocalPrototypeColors.current
     var filter by rememberSaveable { mutableStateOf("全部") }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) { QtHeading("电视应用", if (state.appsRead) "${state.apps.size} 个应用  当前用户 ${state.device?.user}" else "连接后读取当前用户的应用") }
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(c.soft).clickable(role = Role.Button, onClick = add), contentAlignment = Alignment.Center) { QtIcon(Glyph.Plus) }
+        val canRefresh = state.device != null && !state.busy
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(48.dp).alpha(if (canRefresh) 1f else .42f).clip(RoundedCornerShape(12.dp)).background(c.soft)
+                .semantics { contentDescription = if (state.busy) "正在读取应用列表" else "读取应用列表" }
+                .clickable(enabled = canRefresh, role = Role.Button, onClick = refresh), contentAlignment = Alignment.Center) { QtIcon(Glyph.Refresh) }
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(c.soft).semantics { contentDescription = "安装应用" }
+                .clickable(role = Role.Button, onClick = add), contentAlignment = Alignment.Center) { QtIcon(Glyph.Plus) }
+        }
     }
     QtGap()
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -53,9 +63,7 @@ import kotlinx.coroutines.withContext
     }
     else {
         QtGap()
-        QtButton(if (state.busy) "正在读取" else "读取应用列表", enabled = !state.busy, secondary = true, onClick = refresh)
-        state.appsMessage?.let { QtGap(QtSpacing.Text); QtNotice(it) }
-        Spacer(Modifier.height(12.dp))
+        state.appsMessage?.let { QtNotice(it); QtGap(QtSpacing.Related) }
         if (state.appsRead && apps.isEmpty()) {
             QtGap(QtSpacing.Related)
             QtEmpty(if (filter == "已处理") "暂无已处理应用" else "此分类暂无应用", "切换分类，查看其他应用。", illustration = EmptyIllustration.Apps)
@@ -63,9 +71,9 @@ import kotlinx.coroutines.withContext
         }
         QtGroup { apps.forEachIndexed { index, app ->
             val change = changes.firstOrNull { it.pkg == app.packageName }
-            QtRow(app.label ?: app.packageName, detail = app.packageName.takeIf { app.label != null && app.label != app.packageName },
-                metadata = listOfNotNull(if (filter == "已处理") "操作记录  ${change?.action.orEmpty()}" else null, app.versionName?.takeIf { it.isNotBlank() }?.let { "版本  $it" } ?: app.versionCode?.let { "构建  $it" },
-                    if (app.system) "系统标记应用" else "用户应用", app.bytes?.let(::formatSize)).joinToString("  "),
+            QtRow(app.label ?: app.packageName,
+                metadata = listOfNotNull(app.versionName?.takeIf { it.isNotBlank() }?.let { "版本  $it" } ?: app.versionCode?.let { "构建  $it" },
+                    app.bytes?.let(::formatSize)).joinToString("  "),
                 value = if (filter == "已处理") when (change?.status) { "APPLIED" -> if (change.expectedInstalled) "已处理" else "已卸载"; "RESTORED" -> "已恢复"; else -> "待核对" }
                 else when (app.enabled) { 0, 1 -> "已启用"; 2, 3, 4 -> "已停用"; else -> "待核对" },
                 icon = Glyph.Apps, leading = { ListedAppIcon(app.icon) }, minHeight = 68.dp, last = index == apps.lastIndex, enabled = !state.busy, onClick = { open(app.packageName) })
