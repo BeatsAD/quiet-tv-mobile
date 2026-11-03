@@ -55,6 +55,8 @@ git diff --check
 
 ## 实现与素材
 
+- 自动搜索采用用户选择的第一张雷达方案；两张透明PNG分别承载静态网格和旋转扫描层，中心复用电视图标，只有搜索且无结果时显示。具体来源、摘要见[素材记录](design/radar-assets.md)，检查见[design-qa.md](design-qa.md)。
+
 - 应用界面与模拟状态：[src/Prototype.tsx](src/Prototype.tsx)。
 - 深浅色、间距与布局：[src/prototype.css](src/prototype.css)。
 - 当前风格参考：[苹果官方设置页](design/references/iphone-settings-apple.png)，来源为 [Apple iPhone 使用手册](https://support.apple.com/guide/iphone/find-settings-iph079e1fe9d/18.0/ios/18.0)。仅作本地视觉比较，不进入应用界面。此前的[深色](design/references/home-dark.png)、[浅色](design/references/home-light.png)效果图保留为历史。

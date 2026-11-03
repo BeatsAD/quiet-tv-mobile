@@ -159,7 +159,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                 }
             }
             if (auto) {
-                if (state.searching) Text("正在搜索附近的电视…", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
+                if (state.searching && state.discoveries.isEmpty()) SearchRadar()
                 else if (state.discoveries.isEmpty()) Text(state.searchMessage.ifBlank { "未发现设备，可使用 IP 连接。" }, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
                 if (state.discoveries.isNotEmpty()) QtGroup { state.discoveries.forEachIndexed { i, d ->
                     QtRow(d.name, "${d.host}:${d.port}", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
@@ -168,7 +168,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         else { port = d.port.toString(); pairing = false; model.connect(host, port) }
                     })
                 } }
-                QtTextButton("重新搜索", enabled = !state.searching) { networkAction("search") }
+                if (!state.searching) QtTextButton("重新搜索") { networkAction("search") }
             } else {
                 QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP")
                 QtField("连接端口", port, { port = it.filter(Char::isDigit).take(5) }, numeric = true)

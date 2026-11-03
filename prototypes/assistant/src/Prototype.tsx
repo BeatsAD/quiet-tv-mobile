@@ -136,6 +136,16 @@ const connectionStates: Record<ConnectionStatus, { label: string; tone: string; 
   pending: { label: "结果待核对", tone: "warning", icon: ExclamationTriangleIcon, hint: "先重新连接并核对上次操作结果" },
 };
 const connectionInProgress = (status: ConnectionStatus) => ["connecting", "pairing", "verifying", "authorization"].includes(status);
+function SearchRadar() {
+  return <div className="qt-scan-state" role="status" aria-live="polite">
+    <div className="qt-scan-face" aria-hidden="true">
+      <span className="qt-scan-grid" />
+      <span className="qt-scan-sweep" />
+      <DesktopIcon className="qt-scan-center" />
+    </div>
+    <p>正在搜索附近的电视</p>
+  </div>;
+}
 function ConnectionSummary({ status, method, children, showMethod = true }: { status: ConnectionStatus; method: "lan" | "remote"; children?: ReactNode; showMethod?: boolean }) {
   const value = connectionStates[status]; const Icon = value.icon;
   return <div className="qt-connection-summary" role="status" aria-live="polite" data-connection-status={status}>
@@ -622,8 +632,10 @@ export default function Prototype() {
       {(status === "interrupted" || status === "pending") && <Notice warning>{connectionView.hint}</Notice>}
       <div className="qt-segment" aria-label="查找设备方式">{["自动搜索", "IP 连接"].map(value => <button key={value} aria-pressed={connectionMode === value} onClick={() => { keyboard.hide(); setConnectionMode(value); setPairingRequired(false); setError(""); if (!connected) setConnectionStatus("disconnected"); }}>{value}</button>)}</div>
       {connectionMode === "自动搜索" ? <>
-        {discovering ? <p className="qt-caption" role="status">正在搜索附近的电视…</p> : <div className="qt-group"><Row icon={DesktopIcon} title="客厅索尼电视" detail="192.168.124.10:5555" onClick={connectDiscoveredTv} /></div>}
-        <button className="qt-text-button" disabled={discovering} onClick={() => { setDiscovering(true); setSearchAttempt(value => value + 1); }}>重新搜索</button>
+        {discovering ? <SearchRadar /> : <>
+          <div className="qt-group"><Row icon={DesktopIcon} title="客厅索尼电视" detail="192.168.124.10:5555" onClick={connectDiscoveredTv} /></div>
+          <button className="qt-text-button" onClick={() => { setDiscovering(true); setSearchAttempt(value => value + 1); }}>重新搜索</button>
+        </>}
       </> : <>
         <label className="qt-field">电视 IP 地址<KeyboardInput aria-label="电视 IP 地址" inputMode="decimal" value={ip} onChange={event => setIp(event.target.value)} onBlur={() => keyboard.hide()} /></label>
         <label className="qt-field">连接端口<KeyboardInput aria-label="连接端口" inputMode="numeric" value={port} onChange={event => setPort(event.target.value)} onBlur={() => keyboard.hide()} /></label>
