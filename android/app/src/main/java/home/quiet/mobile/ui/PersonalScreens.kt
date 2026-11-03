@@ -54,6 +54,26 @@ import kotlinx.coroutines.withContext
 @Composable fun PersonalScreen(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit, back: () -> Unit) {
     val c = LocalPrototypeColors.current
     val p = state.preferences.personal
+    val ready = state.personalSettingsReady
+    val hasPreview = state.preferences.personalPreviewAvailable
+    val confirmed = ready && !state.preferences.personalDirty
+    val previewStatus = when {
+        state.device == null -> if (state.preferences.personalDirty) "未连接  草稿未同步" else "未连接  手机预览"
+        state.busy && state.activeTask == "APPLY_PERSONAL" -> "正在同步"
+        state.personalLink.status == "CONFLICT" -> "设置冲突  未应用"
+        !ready -> "手机预览  未同步"
+        state.preferences.personalDirty -> "有调整未应用"
+        state.personalLink.status == "SYNCED" -> "设置已读回"
+        state.preferences.live -> "调整后同步"
+        else -> "待手动应用"
+    }
+    val connectionLabel = when {
+        state.device == null -> "连接电视"
+        ready -> "设置连接与授权"
+        !state.installRead -> "核对 QuietTV 安装状态"
+        state.setup == null -> "前往安装 QuietTV"
+        else -> "连接电视设置"
+    }
     val media = PersonalMedia.builtIn + state.preferences.media
     val saver = route == "personal-saver"
     var category by rememberSaveable(route) { mutableStateOf("image") }
@@ -70,6 +90,15 @@ import kotlinx.coroutines.withContext
     var importing by remember { mutableStateOf(false) }
     val pageScroll = rememberSaveable(route, saver = LazyListState.Saver) { LazyListState() }
     fun change(value: PersonalSettings) = model.setPersonal(value)
+    fun connect() {
+        when {
+            state.device == null -> go("connect")
+            ready -> connection = true
+            !state.installRead -> model.readInstallation()
+            state.setup == null -> go("home")
+            else -> connection = true
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             importing = true
@@ -106,14 +135,20 @@ import kotlinx.coroutines.withContext
             else p.copy(wallpaper = m.id, staticWallpaper = m.id, rotation = p.staticRotation))
     }
     LazyColumn(Modifier.fillMaxSize(), state = pageScroll, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp)) {
-        if (route == "personal") item { QtHeading("个性化", "壁纸、屏保与桌面显示，随调整即时预览。") }
-        stickyHeader {
+        if (route == "personal") item { QtHeading("个性化", "调整壁纸、屏保与桌面显示。") }
+        if (hasPreview) stickyHeader {
             PersonalPreview(if (route == "personal-greeting") draft else p,
                 media.firstOrNull { it.id == if (route in listOf("personal-wallpaper", "personal-saver")) candidate else p.wallpaper },
-                saver = saver, second = route == "personal-display" && second)
+                saver = saver, second = route == "personal-display" && second, status = previewStatus,
+                source = if (state.preferences.personalReadAt > 0 && state.preferences.personalSource.isNotBlank())
+                    "基于 ${state.preferences.personalSource}  ${SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(state.preferences.personalReadAt))} 读回的配置" else "手机草稿  未核对电视当前配置")
         }
         item { Column(Modifier.padding(bottom = 28.dp)) {
-            when (route) {
+            if (!hasPreview) {
+                QtEmpty("尚未读取电视设置", "连接电视后读取，或先在手机中预览。", Glyph.Tv)
+                QtButton(connectionLabel, enabled = !state.busy, onClick = ::connect)
+                QtButton("在手机中预览", secondary = true, enabled = !state.busy, onClick = model::startPersonalPreview)
+            } else when (route) {
                 "personal" -> {
                     QtGroup {
                         QtRow("壁纸", value = media.firstOrNull { it.id == p.wallpaper }?.name ?: "素材不可用", icon = Glyph.Image, onClick = { go("personal-wallpaper") })
@@ -122,10 +157,17 @@ import kotlinx.coroutines.withContext
                     }
                     QtSection("与电视同步")
                     QtGroup {
-                        QtRow("实时调整", detail = "连接电视后，调整会自动发送", trailing = { QtSwitch(state.preferences.live, "实时调整", onChange = model::setLive) })
-                        QtRow("当前连接", value = if (state.device == null) "未连接" else if (state.personalLink.loaded) "设置连接已核对" else "设置接口待核对", last = true, onClick = if (state.device != null) ({ connection = true }) else null)
+                        QtRow("实时调整", detail = if (ready) "调整后同步到电视" else "连接并载入电视配置后可用", trailing = { QtSwitch(ready && state.preferences.live, "实时调整", enabled = ready && !state.busy, onChange = model::setLive) })
+                        QtRow("当前连接", value = when {
+                            state.device == null -> "未连接"
+                            ready -> "设置连接已核对"
+                            state.personalLink.status == "READY_TO_LOAD" -> "待载入电视配置"
+                            !state.installRead -> "安装状态待核对"
+                            state.setup == null -> "QuietTV 待安装"
+                            else -> "设置接口待核对"
+                        }, last = true, onClick = if (state.device != null) ({ connect() }) else null)
                     }
-                    QtButton(if (state.device == null) "连接电视" else if (state.setup == null) "前往安装 QuietTV" else "连接电视设置", enabled = !state.busy) { if (state.device != null && state.setup != null) connection = true else go(if (state.device == null) "connect" else "home") }
+                    QtButton(connectionLabel, secondary = ready, enabled = !state.busy, onClick = ::connect)
                 }
                 "personal-wallpaper", "personal-saver" -> {
                     if (saver) {
@@ -155,14 +197,16 @@ import kotlinx.coroutines.withContext
                                 if (m.id == if (saver) p.saverMedia else p.wallpaper) QtIcon(Glyph.Success, Modifier.align(Alignment.BottomEnd).padding(6.dp), Color.White, 18.dp)
                             }
                             Text(m.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.ink, modifier = Modifier.padding(top = 7.dp, start = 3.dp))
-                            Text(if (m.id == if (saver) p.saverMedia else p.wallpaper) if (saver) "当前屏保" else "当前壁纸"
+                            Text(if (m.id == if (saver) p.saverMedia else p.wallpaper) if (confirmed) if (saver) "当前屏保" else "当前壁纸" else "已用于预览"
                                 else if (m.kind == "daily") "必应中国" else if (m.kind == "video") "视频" else "", fontSize = 11.sp, color = c.muted, modifier = Modifier.padding(top = 2.dp, start = 3.dp))
                         } }
                     }
                     QtButton(if (importing) "正在读取素材" else "从手机添加${if (category == "image") "图片" else "视频"}", secondary = true, enabled = !importing) { pick() }
                     val m = media.firstOrNull { it.id == candidate }
                     val current = candidate == if (saver) p.saverMedia else p.wallpaper
-                    QtButton(if (current) if (saver) "当前屏保" else "当前壁纸" else if (saver) "设为屏保" else "应用壁纸", enabled = m != null && !current) { m?.let(::choose) }
+                    QtButton(if (current) if (confirmed) if (saver) "当前屏保" else "当前壁纸" else "已用于预览"
+                        else if (!ready) if (saver) "用于屏保预览" else "用于壁纸预览"
+                        else if (saver) "设为屏保" else "应用壁纸", enabled = m != null && !current) { m?.let(::choose) }
                     if (!saver) {
                         QtSection("播放设置")
                         QtGroup { QtRow("轮播间隔", if (category == "video") "至少两个视频" else "至少两张图片", value = minute(p.rotation), last = true) }
@@ -221,14 +265,14 @@ import kotlinx.coroutines.withContext
                     QtField("首页显示的文字", draft.greetingText, { greetingText = it.take(80) }, "输入想在首页显示的文字")
                     QtGroup { PersonalToggle("显示头像", draft.avatar, enabled = draft.avatarImage.isNotBlank(), last = true) { draftJson = draft.copy(avatar = it).json() } }
                     QtButton(if (draft.avatarImage.isBlank()) "添加头像" else "更换头像", secondary = true, enabled = !importing) { pick(true) }
-                    QtButton("保存问候语") { change(p.copy(greeting = draft.greeting, greetingText = draft.greetingText, avatar = draft.avatar, avatarImage = draft.avatarImage)); back() }
+                    QtButton(if (ready) "保存问候语" else "保存到手机") { change(p.copy(greeting = draft.greeting, greetingText = draft.greetingText, avatar = draft.avatar, avatarImage = draft.avatarImage)); back() }
                     QtTextButton("取消编辑", onClick = back)
                 }
             }
             if (route != "personal-greeting" && state.device != null) QtNotice(if (state.busy && state.activeTask == "APPLY_PERSONAL") state.phase else state.personalLink.message)
             if (media.firstOrNull { it.id == candidate }?.let { it.kind == "video" && it.previewKind == "thumbnail" } == true) QtNotice("此电视视频当前显示已核验的静态缩略图，手机未下载完整视频。")
-            if (route != "personal-greeting" && state.preferences.personalDirty) {
-                QtButton("应用当前预览", enabled = state.device?.uniqueIdentity == true && state.personalLink.loaded && state.personalLink.status != "CONFLICT" && !state.busy, onClick = model::applyPersonal)
+            if (hasPreview && route != "personal-greeting" && state.preferences.personalDirty) {
+                QtButton("应用到电视", enabled = ready && !state.busy, onClick = model::applyPersonal)
                 QtTextButton("放弃未应用调整", onClick = model::discardPersonal)
             }
         } }
@@ -262,7 +306,7 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
         QtRangeSlider("$screen$title", value, min, max, step, change)
     }
 }
-@Composable private fun PersonalPreview(p: PersonalSettings, media: PersonalMedia?, saver: Boolean, second: Boolean) {
+@Composable private fun PersonalPreview(p: PersonalSettings, media: PersonalMedia?, saver: Boolean, second: Boolean, status: String, source: String) {
     val c = LocalPrototypeColors.current
     var clock by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); clock = Date() } }
@@ -275,7 +319,7 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
     Column(Modifier.fillMaxWidth().background(c.background).padding(top = 8.dp, bottom = 14.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp).padding(bottom = 9.dp)) {
             Text(if (saver) "屏保预览" else if (second) "第二屏预览" else "首页预览", Modifier.weight(1f), color = c.muted, fontSize = 12.sp)
-            Text("仅预览", color = c.accent, fontSize = 12.sp)
+            Text(status, color = c.accent, fontSize = 12.sp)
         }
         BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9).graphicsLayer { alpha = fadeAlpha.value }.border(2.dp, Color(0xFF3B3C40), RoundedCornerShape(9.dp)).clip(RoundedCornerShape(9.dp)).background(Color(0xFF080D17))) {
             val width = maxWidth; val height = maxHeight
@@ -311,17 +355,15 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
                 }
             }
         }
+        Text(source, color = c.muted, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp, start = 3.dp))
     }
 }
 @Composable private fun PreviewApp(index: Int, title: Boolean) {
-    // The prototype's scene labels are only used inside the explicitly marked phone preview.
-    // They never populate the queried TV package list or install/eligibility decisions.
-    val icons = listOf(Glyph.Video, Glyph.Play, Glyph.Video, Glyph.Download, Glyph.Backpack, Glyph.Package, Glyph.Settings, Glyph.Home)
-    val names = listOf("云视听小电视", "飞牛TV", "天光云影", "迅雷云盘", "当贝市场（索尼版）", "打印后台", "系统设置", "索尼当贝桌面")
+    // Neutral slots illustrate visibility/layout; the TV's app placement has not been read.
     val colors = listOf(0xFFAF52DE, 0xFF007AFF, 0xFFFF9500, 0xFF007AFF, 0xFF007AFF, 0xFF8E8E93, 0xFF8E8E93, 0xFF30B85B)
     Column(Modifier.width(42.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        QtIconBox(icons[index], Color(colors[index]), size = 30.dp, iconSize = 19.dp)
-        if (title) Text(names[index], color = Color.White, fontSize = 7.sp, lineHeight = 10.sp, maxLines = 1, modifier = Modifier.wrapContentWidth(unbounded = true))
+        QtIconBox(Glyph.Apps, Color(colors[index]), size = 30.dp, iconSize = 19.dp)
+        if (title) Text("应用 ${index + 1}", color = Color.White, fontSize = 7.sp, lineHeight = 10.sp, maxLines = 1, modifier = Modifier.wrapContentWidth(unbounded = true))
     }
 }
 @Composable fun MediaPicture(media: PersonalMedia?, modifier: Modifier, play: Boolean = false, sound: Boolean = false) {

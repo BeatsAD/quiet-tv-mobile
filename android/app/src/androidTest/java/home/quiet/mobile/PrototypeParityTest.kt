@@ -43,7 +43,7 @@ class PrototypeParityTest {
         val m = model(); val original = m.state.value.preferences.personal
         try {
             ui.runOnUiThread { m.setPersonal(PersonalSettings()) }
-            ui.waitUntil(5000) { m.state.value.preferences.personal == PersonalSettings() }
+            ui.waitUntil(5000) { m.state.value.preferences.personal == PersonalSettings() && m.state.value.preferences.personalPreviewAvailable }
             tab("个性化")
             ui.onNodeWithText("桌面显示").performClick()
             ui.onNodeWithText("艺术画廊").performClick()
@@ -54,7 +54,7 @@ class PrototypeParityTest {
             assertEquals("欢迎回家", m.state.value.preferences.personal.greetingText)
             ui.onNodeWithText("首页问候语").performScrollTo().performClick()
             ui.onNodeWithContentDescription("首页显示的文字").performTextReplacement("欢迎回来")
-            ui.onNodeWithText("保存问候语").performScrollTo().performClick()
+            ui.onNodeWithText("保存到手机").performScrollTo().performClick()
             ui.waitUntil(5000) { m.state.value.preferences.personal.greetingText == "欢迎回来" }
             ui.onNodeWithContentDescription("首页模糊度").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(15f) }
             ui.waitUntil(5000) { m.state.value.preferences.personal.homeBlur == 15 }

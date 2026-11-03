@@ -68,7 +68,13 @@ data class AssistantState(
     val remoteConnected: Boolean = false,
     val remoteCheckedAt: Long = 0,
     val ai: AiState = AiState(),
-)
+) {
+    val personalSettingsReady: Boolean get() = device?.let { target ->
+        target.uniqueIdentity && personalLink.loaded && personalLink.status in setOf("READY", "SYNCED") &&
+            personalLink.snapshot != null && personalLink.capabilities != null &&
+            personalLink.binding?.peer?.let { it.deviceKey == target.key && it.androidUser == target.user } == true
+    } == true
+}
 data class Capture(val path: String, val deviceKey: String, val createdAt: Long)
 data class TransferProgress(val bytes: Long, val total: Long) { val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f }
 data class IdentityConflict(val previous: DeviceEntry, val candidate: DeviceSnapshot, val tls: Boolean)
@@ -140,12 +146,13 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
     fun setDark(value: Boolean) { viewModelScope.launch { app.preferences.setDark(value) } }
+    fun startPersonalPreview() { viewModelScope.launch { app.preferences.setPersonal(mutable.value.preferences.personal) } }
     fun setPersonal(value: PersonalSettings) {
         personalPreviewEpoch++
         val normalized = value.normalized()
         val previous = JSONObject(mutable.value.preferences.personal.json())
         val next = JSONObject(normalized.json())
-        if (mutable.value.personalLink.loaded && mutable.value.personalLink.binding?.peer?.deviceKey == mutable.value.device?.key) {
+        if (mutable.value.personalSettingsReady) {
             next.keys().forEach { key -> if (previous.get(key) != next.get(key) && key in mutable.value.personalLink.capabilities?.fields.orEmpty()) personalFields[key] = ++personalSequence }
         }
         pendingPersonal = normalized
@@ -166,16 +173,19 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         mutable.update { it.copy(preferences = it.preferences.copy(media = media)) }
         viewModelScope.launch { app.preferences.setMedia(media) }
     }
-    fun setLive(value: Boolean) { viewModelScope.launch { app.preferences.setLive(value) } }
+    fun setLive(value: Boolean) {
+        if (!mutable.value.personalSettingsReady || mutable.value.busy) return
+        viewModelScope.launch { app.preferences.setLive(value) }
+    }
     fun setUiActive(value: Boolean) { uiActive = value; if (!value) personalLiveJob?.cancel() }
     private fun schedulePersonal() {
         personalLiveJob?.cancel()
-        if (!uiActive || !mutable.value.preferences.live || !mutable.value.personalLink.loaded || mutable.value.personalLink.status == "CONFLICT" || personalFields.isEmpty()) return
+        if (!uiActive || !mutable.value.preferences.live || !mutable.value.personalSettingsReady || personalFields.isEmpty()) return
         val binding = mutable.value.personalLink.binding ?: return
         personalLiveJob = viewModelScope.launch {
             delay(220)
             state.first { !it.busy || it.device?.key != binding.peer.deviceKey }
-            if (uiActive && mutable.value.device?.key == binding.peer.deviceKey && mutable.value.personalLink.loaded && mutable.value.personalLink.status != "CONFLICT") applyPersonal()
+            if (uiActive && mutable.value.device?.key == binding.peer.deviceKey && mutable.value.personalSettingsReady) applyPersonal()
         }
     }
     private fun verifiedSettingsPeer(session: AdbClient, device: DeviceSnapshot, pkg: String): VerifiedServicePeer {
@@ -269,8 +279,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 personalFields.clear(); personalBaseline = phone; pendingPersonal = phone
                 val merged = (media + mutable.value.preferences.media).distinctBy { it.id }.take(100)
-                mutable.update { it.copy(preferences = it.preferences.copy(personal = phone, media = merged, personalDirty = false), personalLink = it.personalLink.copy(status = "READY", loaded = true, snapshot = snapshot, capabilities = caps, message = "已载入电视配置  后续调整按当前修订提交")) }
-                viewModelScope.launch { app.preferences.setMedia(merged); app.preferences.acknowledgePersonal(phone) }
+                val readAt = System.currentTimeMillis()
+                val source = mutable.value.device?.let { "${it.model}  用户 ${it.user}" }.orEmpty()
+                mutable.update { it.copy(preferences = it.preferences.copy(personal = phone, media = merged, personalDirty = false, personalPreviewAvailable = true, personalReadAt = readAt, personalSource = source), personalLink = it.personalLink.copy(status = "READY", loaded = true, snapshot = snapshot, capabilities = caps, message = "已载入电视配置  后续调整按当前修订提交")) }
+                viewModelScope.launch { app.preferences.setMedia(merged); app.preferences.acknowledgePersonal(phone, source = source, readAt = readAt) }
             })
     }
     fun restorePersonalPhoneDraft() {
@@ -282,8 +294,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 try {
                 if (mutable.value.device?.key != key || mutable.value.busy) return@launch
                 val draft = PersonalSettings.parse(raw.toString(Charsets.UTF_8)); personalFields.clear(); personalBaseline = null; personalLiveJob?.cancel(); pendingPersonal = draft
-                mutable.update { it.copy(preferences = it.preferences.copy(personal = draft), personalLink = it.personalLink.copy(status = "PREVIEW", loaded = false, message = "已载入此电视的手机草稿，尚未发送；读取电视配置后再调整")) }
-                app.preferences.setPersonal(draft)
+                mutable.update { it.copy(preferences = it.preferences.copy(personal = draft, personalPreviewAvailable = true, personalReadAt = 0, personalSource = ""), personalLink = it.personalLink.copy(status = "PREVIEW", loaded = false, message = "已载入此电视的手机草稿，尚未发送；读取电视配置后再调整")) }
+                app.preferences.setPersonal(draft, fromPhoneDraft = true)
                 } finally { raw.fill(0) }
             } catch (e: Exception) { if (e is CancellationException) throw e; if (mutable.value.device?.key == key) mutable.update { it.copy(error = "手机草稿未能读取，当前预览保留") } }
         }
@@ -292,7 +304,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         val remote = settingsClient ?: return
         val link = mutable.value.personalLink
         val baseline = personalBaseline ?: return
-        if (!link.loaded || link.status == "CONFLICT" || personalFields.isEmpty() || mutable.value.busy) return
+        if (!mutable.value.personalSettingsReady || personalFields.isEmpty() || mutable.value.busy) return
         val snapshot = link.snapshot ?: return
         val fields = personalFields.toMap(); val phone = mutable.value.preferences.personal
         execute("APPLY_PERSONAL", "应用个性化调整", write = true, summary = "本次设置已保存并读回  素材只在完整校验后引用",
@@ -356,8 +368,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 fields.forEach { (key, sequence) -> if (personalFields[key] == sequence) { personalFields.remove(key); current.put(key, accepted.get(key)) } }
                 val draft = PersonalSettings.parse(current.toString()); personalBaseline = newBaseline; pendingPersonal = draft
                 val merged = (media + mutable.value.preferences.media).distinctBy { it.id }.take(100)
-                mutable.update { it.copy(preferences = it.preferences.copy(personal = draft, media = merged), personalLink = it.personalLink.copy(status = "SYNCED", snapshot = actual, capabilities = remote.capabilities, message = "本次调整已保存并读回", appliedAt = System.currentTimeMillis())) }
-                viewModelScope.launch { app.preferences.setMedia(merged); app.preferences.acknowledgePersonal(newBaseline, draft) }
+                val readAt = System.currentTimeMillis()
+                val source = mutable.value.device?.let { "${it.model}  用户 ${it.user}" }.orEmpty()
+                mutable.update { it.copy(preferences = it.preferences.copy(personal = draft, media = merged, personalReadAt = readAt, personalSource = source), personalLink = it.personalLink.copy(status = "SYNCED", snapshot = actual, capabilities = remote.capabilities, message = "本次调整已保存并读回", appliedAt = readAt)) }
+                viewModelScope.launch { app.preferences.setMedia(merged); app.preferences.acknowledgePersonal(newBaseline, draft, source, readAt) }
                 schedulePersonal()
             })
     }
