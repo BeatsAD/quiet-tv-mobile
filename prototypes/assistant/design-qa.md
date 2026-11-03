@@ -416,3 +416,11 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 证据保留在本工作目录的忽略目录`evidence/connection-status/`：`disconnected-dark.png`、`authorization-dark.png`、`connected-dark.png`、`pending-dark.png`、`failure-dark.png`、`failure-light.png`、`authorization-light-remote.png`、`connected-light-pixel-remote.png`及`disconnected-light-pixel-remote.png`。预览使用本次源码在本机5193端口运行。
 
 `npm run check:runtime`与`npm run build`通过，28个受保护运行时文件完整；既有主JS体积提示保留。原生源码编译及连接状态/身份/ADB协议/目录JVM18项通过。本轮没有交付APK、手机原生界面或电视现场验收。原型授权与远程流程为浏览器场景交互，未调用真实登录、网络、相机或电视；无额外调试场景控件。真实连接中断由原生网络/协议错误驱动，其现场时序未在浏览器中验证。
+
+
+## 2026-11-03 统一间距复核
+
+- 依据用户批准的 `../../docs/SPACING_SPEC.zh-CN.md`，应用TSX/CSS采用4/8/12/16/24五档。模板运行时28文件完整性及TypeScript/Vite构建通过；保留既有主JS包体提示。
+- Pixel深浅色检查：工具首分组16px、字段组16px、AI按钮到模型卡片12px、反馈分组到标签8px、字段错误8px；检查页没有横向溢出。填写本地反馈文字并打开预览，没有保存/发送文件或请求电视。
+- 应用内iPhone预览补查弹层：清除模板header的4px gap与14px底padding叠加；设备缩放约0.5134，几何归一后标题到描述7.996px、描述到首内容15.998px，符合8/16目标。深色弹层沿用已批准surface背景与细边框。
+- 仅为本地浏览器交互，不表示真实ADB、远程、模型或电视能力。原生35项JVM、8+2项手机模拟器UI及关于页回归、Motorola安装分别见统一间距实施记录。

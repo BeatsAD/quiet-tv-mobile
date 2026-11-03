@@ -134,8 +134,8 @@ import kotlinx.coroutines.withContext
         change(if (saver) p.copy(saverMedia = m.id) else if (m.kind == "video") p.copy(wallpaper = m.id, rotation = 0)
             else p.copy(wallpaper = m.id, staticWallpaper = m.id, rotation = p.staticRotation))
     }
-    LazyColumn(Modifier.fillMaxSize(), state = pageScroll, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp)) {
-        if (route == "personal") item { QtHeading("个性化", "调整壁纸、屏保与桌面显示。") }
+    LazyColumn(Modifier.fillMaxSize(), state = pageScroll, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp)) {
+        if (route == "personal") item { QtHeading("个性化", "调整壁纸、屏保与桌面显示。"); QtGap(if (hasPreview) QtSpacing.Content else QtSpacing.Section) }
         if (hasPreview) stickyHeader {
             PersonalPreview(if (route == "personal-greeting") draft else p,
                 media.firstOrNull { it.id == if (route in listOf("personal-wallpaper", "personal-saver")) candidate else p.wallpaper },
@@ -143,10 +143,13 @@ import kotlinx.coroutines.withContext
                 source = if (state.preferences.personalReadAt > 0 && state.preferences.personalSource.isNotBlank())
                     "基于 ${state.preferences.personalSource}  ${SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(state.preferences.personalReadAt))} 读回的配置" else "手机草稿  未核对电视当前配置")
         }
-        item { Column(Modifier.padding(bottom = 28.dp)) {
+        item { Column {
+            if (hasPreview) QtGap()
             if (!hasPreview) {
-                QtEmpty("尚未读取电视设置", "连接电视后读取，或先在手机中预览。", Glyph.Tv)
+                QtEmpty("尚未读取电视设置", "连接电视后读取，或先在手机中预览。", illustration = EmptyIllustration.Settings)
+                QtGap(QtSpacing.Section)
                 QtButton(connectionLabel, enabled = !state.busy, onClick = ::connect)
+                QtGap(QtSpacing.Related)
                 QtButton("在手机中预览", secondary = true, enabled = !state.busy, onClick = model::startPersonalPreview)
             } else when (route) {
                 "personal" -> {
@@ -155,8 +158,9 @@ import kotlinx.coroutines.withContext
                         QtRow("屏保", value = if (p.saverWait == 0) "自动进入已关闭" else "${p.saverWait} 分钟后", icon = Glyph.Play, onClick = { go("personal-saver") })
                         QtRow("桌面显示", value = if (p.layout == "classic") "经典布局" else "艺术画廊", icon = Glyph.Tv, last = true, onClick = { go("personal-display") })
                     }
-                    QtSection("与电视同步")
-                    ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 12.dp))
+                    QtGap(QtSpacing.Section); QtSection("与电视同步"); QtGap(QtSpacing.Text)
+                    ConnectionSummary(state.connectionStatus, state.connectionMethod)
+                    QtGap(QtSpacing.Related)
                     QtGroup {
                         QtRow("实时调整", detail = if (ready) "调整后同步到电视" else "连接并载入电视配置后可用", trailing = { QtSwitch(ready && state.preferences.live, "实时调整", enabled = ready && !state.busy, onChange = model::setLive) })
                         QtRow("设置同步", value = when {
@@ -168,18 +172,20 @@ import kotlinx.coroutines.withContext
                             else -> "设置接口待核对"
                         }, last = true, onClick = if (state.device != null) ({ connect() }) else null)
                     }
+                    QtGap()
                     QtButton(connectionLabel, secondary = ready, enabled = !state.busy, onClick = ::connect)
                 }
                 "personal-wallpaper", "personal-saver" -> {
                     if (saver) {
-                        QtSection("自动进入屏保", true)
+                        QtSection("自动进入屏保"); QtGap(QtSpacing.Text)
                         val waits = listOf(0, 1, 5, 10, 15)
                         QtChoices(waits.map(::minute), minute(p.saverWait)) { selected -> change(p.copy(saverWait = waits.first { minute(it) == selected })) }
+                        QtGap(QtSpacing.Related)
                         QtGroup {
                             PersonalToggle("屏保显示时间", p.saverTime) { change(p.copy(saverTime = it)) }
                             PersonalToggle("屏保显示天气", p.saverWeather, last = true) { change(p.copy(saverWeather = it)) }
                         }
-                        QtSection("屏保素材")
+                        QtGap(QtSpacing.Section); QtSection("屏保素材"); QtGap(QtSpacing.Text)
                     }
                     QtSegments(listOf("静态壁纸", "动态壁纸"), if (category == "image") "静态壁纸" else "动态壁纸") {
                         category = if (it == "静态壁纸") "image" else "video"
@@ -188,30 +194,34 @@ import kotlinx.coroutines.withContext
                             ?: media.firstOrNull { (it.kind == "video") == (category == "video") }?.id ?: "default"
                     }
                     val pool = media.filter { (it.kind == "video") == (category == "video") }
-                    if (pool.isEmpty()) QtEmpty("添加一段喜欢的视频", "从手机选择，核对电视格式后使用。", Glyph.Video)
-                    else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    QtGap(if (pool.isEmpty()) QtSpacing.Section else QtSpacing.Related)
+                    if (pool.isEmpty()) QtEmpty("暂无视频素材", "从手机选择，核对电视格式后使用。", illustration = EmptyIllustration.Media)
+                    else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         pool.forEach { m -> Column(Modifier.width(142.dp).clip(RoundedCornerShape(12.dp))
                             .border(2.dp, if (candidate == m.id) c.accent else Color.Transparent, RoundedCornerShape(12.dp))
-                            .clickable { candidate = m.id }.padding(6.dp)) {
+                            .clickable { candidate = m.id }.padding(8.dp)) {
                             Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).clip(RoundedCornerShape(7.dp)).background(Color(0xFF183448))) {
                                 MediaPicture(m, Modifier.fillMaxSize())
                                 if (m.id == if (saver) p.saverMedia else p.wallpaper) QtIcon(Glyph.Success, Modifier.align(Alignment.BottomEnd).padding(6.dp), Color.White, 18.dp)
                             }
-                            Text(m.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.ink, modifier = Modifier.padding(top = 7.dp, start = 3.dp))
+                            Text(m.name, fontSize = 13.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.ink, modifier = Modifier.padding(top = 8.dp))
                             Text(if (m.id == if (saver) p.saverMedia else p.wallpaper) if (confirmed) if (saver) "当前屏保" else "当前壁纸" else "已用于预览"
-                                else if (m.kind == "daily") "必应中国" else if (m.kind == "video") "视频" else "", fontSize = 11.sp, color = c.muted, modifier = Modifier.padding(top = 2.dp, start = 3.dp))
+                                else if (m.kind == "daily") "必应中国" else if (m.kind == "video") "视频" else "", fontSize = 12.sp, lineHeight = 18.sp, color = c.muted, modifier = Modifier.padding(top = 4.dp))
                         } }
                     }
+                    QtGap(if (pool.isEmpty()) QtSpacing.Section else QtSpacing.Content)
                     QtButton(if (importing) "正在读取素材" else "从手机添加${if (category == "image") "图片" else "视频"}", secondary = true, enabled = !importing) { pick() }
                     val m = media.firstOrNull { it.id == candidate }
                     val current = candidate == if (saver) p.saverMedia else p.wallpaper
+                    QtGap(QtSpacing.Related)
                     QtButton(if (current) if (confirmed) if (saver) "当前屏保" else "当前壁纸" else "已用于预览"
                         else if (!ready) if (saver) "用于屏保预览" else "用于壁纸预览"
                         else if (saver) "设为屏保" else "应用壁纸", enabled = m != null && !current) { m?.let(::choose) }
                     if (!saver) {
-                        QtSection("播放设置")
+                        QtGap(QtSpacing.Section); QtSection("播放设置"); QtGap(QtSpacing.Text)
                         QtGroup { QtRow("轮播间隔", if (category == "video") "至少两个视频" else "至少两张图片", value = minute(p.rotation), last = true) }
                         val times = listOf(0, 1, 5, 15, 30, 60)
+                        QtGap(QtSpacing.Related)
                         QtChoices(times.map(::minute), minute(p.rotation), enabled = { it == minute(0) || media.count { m -> m.kind == category } >= 2 }) { label ->
                             val value = times.first { minute(it) == label }
                             val first = m?.takeIf { it.kind == category } ?: media.firstOrNull { it.kind == category }
@@ -219,18 +229,18 @@ import kotlinx.coroutines.withContext
                                 wallpaper = if (value != 0 && first != null) first.id else p.wallpaper,
                                 staticWallpaper = if (value != 0 && category == "image" && first != null) first.id else p.staticWallpaper))
                         }
-                        if (category == "video") QtGroup {
+                        if (category == "video") { QtGap(QtSpacing.Related); QtGroup {
                             val dynamic = media.firstOrNull { it.id == p.wallpaper }?.let { it.kind == "video" || it.kind == "daily" || it.previewKind == "daily" } == true
                             PersonalToggle("启用动态壁纸", dynamic, enabled = pool.isNotEmpty()) { if (it) m?.let(::choose) else change(p.copy(wallpaper = p.staticWallpaper, rotation = p.staticRotation)) }
                             PersonalToggle("壁纸声音", p.sound, last = true) { change(p.copy(sound = it)) }
-                        }
+                        } }
                     }
-                    if (m != null && m.kind !in listOf("theme", "daily")) QtTextButton("移除所选壁纸", enabled = false) {}
+                    if (m != null && m.kind !in listOf("theme", "daily")) { QtGap(QtSpacing.Related); QtTextButton("移除所选壁纸", enabled = false) {} }
                 }
                 "personal-display" -> {
-                    QtSection("布局方式", true)
+                    QtSection("布局方式"); QtGap(QtSpacing.Text)
                     QtSegments(listOf("经典布局", "艺术画廊"), if (p.layout == "classic") "经典布局" else "艺术画廊") { change(p.copy(layout = if (it == "经典布局") "classic" else "gallery")) }
-                    QtSection("首页信息")
+                    QtGap(QtSpacing.Section); QtSection("首页信息"); QtGap(QtSpacing.Text)
                     QtGroup {
                         PersonalToggle("显示问候语", p.greeting) { change(p.copy(greeting = it)) }
                         PersonalToggle("显示时间", p.time) { change(p.copy(time = it)) }
@@ -238,58 +248,73 @@ import kotlinx.coroutines.withContext
                         PersonalToggle("显示天气", p.weather) { change(p.copy(weather = it)) }
                         QtRow("首页问候语", value = p.greetingText.ifBlank { "未设置" }, last = true, onClick = { go("personal-greeting") })
                     }
-                    QtSection("应用显示")
+                    QtGap(QtSpacing.Section); QtSection("应用显示"); QtGap(QtSpacing.Text)
                     QtGroup {
                         PersonalToggle("首屏应用", p.homeApps) { change(p.copy(homeApps = it)) }
                         PersonalToggle("Dock 背景", p.dock) { change(p.copy(dock = it)) }
                         PersonalToggle("首页应用标题", p.appTitles) { change(p.copy(appTitles = it)) }
                         PersonalToggle("第二屏应用名称", p.secondNames, last = true) { change(p.copy(secondNames = it)) }
                     }
-                    QtSection("壁纸效果")
+                    QtGap(QtSpacing.Section); QtSection("壁纸效果"); QtGap(QtSpacing.Text)
                     QtSegments(listOf("首页", "第二屏"), if (second) "第二屏" else "首页") { second = it == "第二屏" }
+                    QtGap(QtSpacing.Related)
                     QtGroup {
                         PersonalRange("模糊度", if (second) p.secondBlur else p.homeBlur, 0, 100, 5, if (second) "第二屏" else "首页") { change(if (second) p.copy(secondBlur = it) else p.copy(homeBlur = it)) }
                         PersonalRange("亮度", if (second) p.secondBrightness else p.homeBrightness, 20, 100, 5, if (second) "第二屏" else "首页") { change(if (second) p.copy(secondBrightness = it) else p.copy(homeBrightness = it)) }
                         PersonalRange("淡入时间", if (second) p.secondFade else p.homeFade, 0, 1200, 100, if (second) "第二屏" else "首页") { change(if (second) p.copy(secondFade = it) else p.copy(homeFade = it)) }
                     }
-                    QtSection("右侧快捷按钮")
+                    QtGap(QtSpacing.Section); QtSection("右侧快捷按钮"); QtGap(QtSpacing.Text)
                     QtGroup {
                         PersonalToggle("显示信号源", p.input) { change(p.copy(input = it)) }
                         PersonalToggle("显示网络", p.network) { change(p.copy(network = it)) }
                         PersonalToggle("显示设置", p.settings, last = true) { change(p.copy(settings = it)) }
                     }
-                    QtSection("操作反馈")
+                    QtGap(QtSpacing.Section); QtSection("操作反馈"); QtGap(QtSpacing.Text)
                     QtGroup { PersonalToggle("按键音", p.keySounds, last = true) { change(p.copy(keySounds = it)) } }
                 }
                 "personal-greeting" -> {
                     QtGroup { PersonalToggle("显示问候语", draft.greeting, last = true) { draftJson = draft.copy(greeting = it).json() } }
+                    QtGap()
                     QtField("首页显示的文字", draft.greetingText, { greetingText = it.take(80) }, "输入想在首页显示的文字")
+                    QtGap()
                     QtGroup { PersonalToggle("显示头像", draft.avatar, enabled = draft.avatarImage.isNotBlank(), last = true) { draftJson = draft.copy(avatar = it).json() } }
+                    QtGap()
                     QtButton(if (draft.avatarImage.isBlank()) "添加头像" else "更换头像", secondary = true, enabled = !importing) { pick(true) }
+                    QtGap(QtSpacing.Related)
                     QtButton(if (ready) "保存问候语" else "保存到手机") { change(p.copy(greeting = draft.greeting, greetingText = draft.greetingText, avatar = draft.avatar, avatarImage = draft.avatarImage)); back() }
+                    QtGap(QtSpacing.Related)
                     QtTextButton("取消编辑", onClick = back)
                 }
             }
-            if (route != "personal-greeting" && state.device != null) QtNotice(if (state.busy && state.activeTask == "APPLY_PERSONAL") state.phase else state.personalLink.message)
-            if (media.firstOrNull { it.id == candidate }?.let { it.kind == "video" && it.previewKind == "thumbnail" } == true) QtNotice("此电视视频当前显示已核验的静态缩略图，手机未下载完整视频。")
+            if (route != "personal-greeting" && state.device != null) { QtGap(QtSpacing.Related); QtNotice(if (state.busy && state.activeTask == "APPLY_PERSONAL") state.phase else state.personalLink.message) }
+            if (media.firstOrNull { it.id == candidate }?.let { it.kind == "video" && it.previewKind == "thumbnail" } == true) { QtGap(QtSpacing.Related); QtNotice("此电视视频当前显示已核验的静态缩略图，手机未下载完整视频。") }
             if (hasPreview && route != "personal-greeting" && state.preferences.personalDirty) {
+                QtGap()
                 QtButton("应用到电视", enabled = ready && !state.busy, onClick = model::applyPersonal)
+                QtGap(QtSpacing.Related)
                 QtTextButton("放弃未应用调整", onClick = model::discardPersonal)
             }
         } }
     }
     if (connection) QtSheet("连接电视设置", "需要电视 QuietTV 支持手机连接，并在电视上确认设置访问。", { connection = false }) {
         QtNotice(state.personalLink.message)
+        QtGap()
         QrCapture(state.device?.uniqueIdentity == true && !state.busy) { raw -> model.bindPersonal(raw) }
+        QtGap(QtSpacing.Related)
         QtButton("使用已保存授权重新核对", secondary = true, enabled = state.device != null && !state.busy, onClick = model::connectPersonal)
         if (state.personalLink.binding != null) {
+            QtGap(QtSpacing.Related)
             QtButton("载入电视当前配置", enabled = state.device != null && !state.busy) { model.loadPersonalFromTv(); connection = false }
+            QtGap(QtSpacing.Related)
             QtNotice("载入会更新手机预览，当前手机预览另存。首次授权不会自动发送原有手机预览。")
+            QtGap(QtSpacing.Related)
             QtTextButton("载入此电视的手机草稿", enabled = state.device != null && !state.busy) { model.restorePersonalPhoneDraft(); connection = false }
+            QtGap(QtSpacing.Related)
             QtTextButton("解除此手机的设置授权", enabled = state.device != null && !state.busy, onClick = model::revokePersonal)
         }
-        if (state.busy) QtNotice(state.phase)
-        state.error?.let { QtNotice(it, true) }
+        if (state.busy) { QtGap(QtSpacing.Related); QtNotice(state.phase) }
+        state.error?.let { QtGap(QtSpacing.Related); QtNotice(it, true) }
+        QtGap(QtSpacing.Related)
         QtTextButton("关闭") { connection = false }
     }
     notice?.let { message -> QtSheet("素材说明", message, { notice = null }) { QtButton("知道了") { notice = null } } }
@@ -301,9 +326,9 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
 }
 @Composable private fun PersonalRange(title: String, value: Int, min: Int, max: Int, step: Int, screen: String, change: (Int) -> Unit) {
     val c = LocalPrototypeColors.current
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
-        Row { Text(title, Modifier.weight(1f), color = c.ink, fontSize = 15.sp); Text(if (title == "淡入时间") String.format(Locale.CHINA, "%.1f 秒", value / 1000f) else "$value%", color = c.muted, fontSize = 13.sp) }
-        Spacer(Modifier.height(9.dp))
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row { Text(title, Modifier.weight(1f), color = c.ink, fontSize = 15.sp, lineHeight = 24.sp); Text(if (title == "淡入时间") String.format(Locale.CHINA, "%.1f 秒", value / 1000f) else "$value%", color = c.muted, fontSize = 13.sp, lineHeight = 20.sp) }
+        QtGap(QtSpacing.Text)
         QtRangeSlider("$screen$title", value, min, max, step, change)
     }
 }
@@ -317,10 +342,10 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
         fadeAlpha.snapTo(if (fade == 0) 1f else 0f)
         if (fade > 0) fadeAlpha.animateTo(1f, tween(fade, easing = CubicBezierEasing(.25f, .1f, .25f, 1f)))
     }
-    Column(Modifier.fillMaxWidth().background(c.background).padding(top = 8.dp, bottom = 14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp).padding(bottom = 9.dp)) {
-            Text(if (saver) "屏保预览" else if (second) "第二屏预览" else "首页预览", Modifier.weight(1f), color = c.muted, fontSize = 12.sp)
-            Text(status, color = c.accent, fontSize = 12.sp)
+    Column(Modifier.fillMaxWidth().background(c.background)) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            Text(if (saver) "屏保预览" else if (second) "第二屏预览" else "首页预览", Modifier.weight(1f), color = c.muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text(status, color = c.accent, fontSize = 12.sp, lineHeight = 18.sp)
         }
         BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9).graphicsLayer { alpha = fadeAlpha.value }.border(2.dp, Color(0xFF3B3C40), RoundedCornerShape(9.dp)).clip(RoundedCornerShape(9.dp)).background(Color(0xFF080D17))) {
             val width = maxWidth; val height = maxHeight
@@ -356,7 +381,7 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
                 }
             }
         }
-        Text(source, color = c.muted, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 7.dp, start = 3.dp))
+        Text(source, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
     }
 }
 @Composable private fun PreviewApp(index: Int, title: Boolean) {

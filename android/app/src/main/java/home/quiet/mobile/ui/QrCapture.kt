@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
             capture = uri.toString(); camera.launch(uri)
         } catch (_: Exception) { capture = null; error = "系统相机不可用，可选择二维码图片" }
     }
+    QtGap(QtSpacing.Related)
     QtTextButton("选择二维码图片", enabled = enabled && !busy) { picker.launch("image/*") }
-    error?.let { QtNotice(it, true) }
+    error?.let { QtGap(QtSpacing.Related); QtNotice(it, true) }
 }

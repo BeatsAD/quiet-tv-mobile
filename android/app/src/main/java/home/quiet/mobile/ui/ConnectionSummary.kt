@@ -36,11 +36,11 @@ internal fun connectionGlyph(status: ConnectionStatus) = when (status.tone) {
     val color = connectionColor(status)
     val muted = connectionColor(ConnectionStatus.Disconnected)
     FlowRow(modifier.semantics { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
             QtIcon(connectionGlyph(status), color = color, size = 16.dp)
-            Text(status.label, color = color, fontSize = 14.sp)
+            Text(status.label, color = color, fontSize = 14.sp, lineHeight = 22.sp)
         }
-        if (showMethod) Text("方式  ${method.label}", color = muted, fontSize = 14.sp)
-        if (details != null) Text(details, color = muted, fontSize = 12.sp)
+        if (showMethod) Text("方式  ${method.label}", color = muted, fontSize = 14.sp, lineHeight = 22.sp)
+        if (details != null) Text(details, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }

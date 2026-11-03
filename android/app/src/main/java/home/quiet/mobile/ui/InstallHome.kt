@@ -40,13 +40,13 @@ import home.quiet.mobile.task.*
         complete -> "QuietTV 已设为默认桌面"; !state.installRead -> "读取当前用户的安装与默认桌面后继续。"; setup == null -> "已识别电视，按适配方案安装与配置";
         !setup.configured -> "QuietTV 已安装，继续完成桌面与权限配置"; setup.observedHome != setup.desiredHome -> "QuietTV 已安装，设为默认桌面后继续验证。"; else -> "配置已保存，请分别确认 HOME、启动与待机表现" }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !state.busy, role = Role.Button, onClick = menu), verticalAlignment = Alignment.CenterVertically) {
-        Text(state.device?.model ?: "尚未连接电视", Modifier.weight(1f), color = c.ink, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.7).sp)
+        Text(state.device?.model ?: "尚未连接电视", Modifier.weight(1f), color = c.ink, fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.7).sp)
         QtIcon(Glyph.Chevron, color = c.muted, size = 18.dp)
     }
     ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(top = 8.dp), details = state.device?.let {
         "Android ${it.release}" + if (state.installRead) "  " + if (installed) "QuietTV 已安装" else "QuietTV 未安装" else ""
     })
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 20.dp).height(if (scene) 264.dp else 232.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 16.dp).height(if (scene) 264.dp else 232.dp)
         .clickable(role = Role.Button) { if (complete) screenshot() else action() }, contentAlignment = Alignment.Center) {
         val pictureWidth = if (scene) maxWidth * .88f else maxWidth
         val pictureHeight = pictureWidth * (992f / 1586f)
@@ -98,22 +98,23 @@ import home.quiet.mobile.task.*
             }
         }
     }
-    Spacer(Modifier.height(if (complete) 24.dp else 22.dp))
+    QtGap(QtSpacing.Section)
     if (complete) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.padding(bottom = 14.dp).size(52.dp).clip(CircleShape).background(c.good), contentAlignment = Alignment.Center) { QtIcon(Glyph.Check, color = c.background, size = 30.dp) }
-        Text(title, color = c.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.4).sp)
-        Text(detail, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 7.dp))
-        Box(Modifier.padding(top = 18.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(c.soft).clickable(role = Role.Button, onClick = action).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) { Text(button, color = c.ink, fontSize = 14.sp); QtIcon(Glyph.Chevron, color = c.muted, size = 15.dp) }
+        Box(Modifier.padding(bottom = 16.dp).size(52.dp).clip(CircleShape).background(c.good), contentAlignment = Alignment.Center) { QtIcon(Glyph.Check, color = c.background, size = 30.dp) }
+        Text(title, color = c.ink, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.4).sp)
+        Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+        Box(Modifier.padding(top = 16.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(c.soft).clickable(role = Role.Button, onClick = action).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text(button, color = c.ink, fontSize = 14.sp, lineHeight = 22.sp); QtIcon(Glyph.Chevron, color = c.muted, size = 15.dp) }
         }
     } else {
-        if (connected) Text("下一步", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
+        if (connected) Text("下一步", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(bottom = 8.dp))
         Text(title, color = c.ink, fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.SemiBold)
-        Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 23.sp, modifier = Modifier.padding(top = 8.dp))
+        Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+        QtGap()
         QtButton(if (installing) "查看安装进度" else button, enabled = state.ready, home = true, onClick = action)
-        if (installing) QtTextButton("停止后续步骤", onClick = stop)
-        if (!connected) Row(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = guide).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            Text("如何开启电视 ADB", color = c.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium); QtIcon(Glyph.Chevron, color = c.accent, size = 18.dp)
+        if (installing) { QtGap(QtSpacing.Related); QtTextButton("停止后续步骤", onClick = stop) }
+        if (!connected) Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = guide).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            Text("如何开启电视 ADB", color = c.accent, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium); QtIcon(Glyph.Chevron, color = c.accent, size = 18.dp)
         }
     }
 }

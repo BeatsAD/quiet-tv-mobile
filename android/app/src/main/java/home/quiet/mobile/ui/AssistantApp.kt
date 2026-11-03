@@ -160,7 +160,10 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             }
             if (auto) {
                 if (state.searching && state.discoveries.isEmpty()) SearchRadar()
-                else if (state.discoveries.isEmpty()) Text(state.searchMessage.ifBlank { "未发现设备，可使用 IP 连接。" }, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp))
+                else if (state.discoveries.isEmpty()) {
+                    if (route == "home") Text(state.searchMessage.ifBlank { "未发现设备，可使用 IP 连接。" }, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 16.dp))
+                    else { QtGap(QtSpacing.Section); QtEmpty("未发现广播服务", state.searchMessage, illustration = EmptyIllustration.Search) }
+                }
                 if (state.discoveries.isNotEmpty()) QtGroup { state.discoveries.forEachIndexed { i, d ->
                     QtRow(d.name, "${d.host}:${d.port}", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
                         host = d.host; auto = false
@@ -170,14 +173,21 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                 } }
                 if (!state.searching) QtTextButton("重新搜索") { networkAction("search") }
             } else {
+                QtGap()
                 QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP")
+                QtGap()
                 QtField("连接端口", port, { port = it.filter(Char::isDigit).take(5) }, numeric = true)
+                QtGap(QtSpacing.Related)
                 QtTextButton(if (pairing) "收起无线调试配对" else "电视要求输入配对码？") { pairing = !pairing; if (!pairing) pairCode = "" }
                 if (pairing) {
+                    QtGap(QtSpacing.Related)
                     QtField("配对端口", pairPort, { pairPort = it.filter(Char::isDigit).take(5) }, numeric = true)
+                    QtGap()
                     QtField("六位配对码", pairCode, { pairCode = it.filter(Char::isDigit).take(6) }, "输入电视上显示的配对码", numeric = true)
-                    Text("配对端口与连接端口分别填写，以电视显示为准。", fontSize = 12.sp, color = c.muted)
+                    QtGap(QtSpacing.Text)
+                    Text("配对端口与连接端口分别填写，以电视显示为准。", fontSize = 12.sp, lineHeight = 18.sp, color = c.muted)
                 }
+                QtGap()
                 QtButton(if (pairing) "配对并连接" else "连接电视", enabled = state.ready && !state.busy) { networkAction("connect") }
                 if (state.cached != null) QtTextButton("使用上次连接地址") { state.cached?.let { host = it.host; port = it.port.toString() } }
             }
@@ -187,38 +197,41 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             }
         }
         val authorizationContent: @Composable () -> Unit = {
+            if (route != "home" && state.connectionStatus == ConnectionStatus.AwaitingAuthorization) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { EmptyStateArtwork(EmptyIllustration.Authorization) }
+            }
             ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(vertical = 16.dp), showMethod = false)
-            Text(state.connectionStatus.hint, color = c.muted, fontSize = 14.sp)
+            Text(state.connectionStatus.hint, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
             QtRow("目标地址", value = "$host:$port", last = true)
             state.error?.let { QtNotice(it, true) }
             if (state.connectionStatus == ConnectionStatus.Failed || state.error != null) QtTextButton("如何开启电视 ADB") { go("adb-guide") }
-            if (!state.busy) QtButton(if (pairing) "返回核对配对信息" else "重新连接") { if (pairing) go("connect") else networkAction("connect") }
+            if (!state.busy) { QtGap(); QtButton(if (pairing) "返回核对配对信息" else "重新连接") { if (pairing) go("connect") else networkAction("connect") } }
             QtTextButton("取消连接") { model.disconnect(); pairCode = ""; if (route == "home") sheet = "home-connect" else back() }
         }
         Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = c.background, contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = { QtBottomBar(selected, true) { go(it) } }) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
-                Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp)) {
+                if (route == "home" || route !in rootRoutes) Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp)) {
                     if (route == "home") Row(Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
-                        Text("Quiet", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = c.ink)
-                        Text("TV", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = c.accent)
+                        Text("Quiet", fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = c.ink)
+                        Text("TV", fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = c.accent)
                     } else if (route !in rootRoutes) {
                         Row(Modifier.align(Alignment.CenterStart).height(48.dp).clickable(role = Role.Button) { back() }.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            QtIcon(Glyph.Back); Text("返回", color = c.accent, fontSize = 17.sp)
+                            QtIcon(Glyph.Back); Text("返回", color = c.accent, fontSize = 17.sp, lineHeight = 24.sp)
                         }
-                        Text(pageTitle(route), color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center))
+                        Text(pageTitle(route), color = c.ink, fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center))
                     }
                 }
                 if (route.startsWith("personal")) PersonalScreen(route, state, model, ::go, ::back)
-                else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 28.dp)) {
+                else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
                     when (route) {
                         "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { model.disconnect("任务已停止，重新连接后先核对已发送的步骤") })
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
-                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { sheet = "package" })
+                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { sheet = "package" }, { go("connect") })
                         "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" })
-                        "files" -> FilesScreen(state, model, { go("file-transfers") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
+                        "files" -> FilesScreen(state, model, { go("file-transfers") }, { go("connect") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
                         "tools" -> ToolsScreen(state, model, ::go)
@@ -226,8 +239,10 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "adb", "adb-close", "adb-guide" -> AdbScreens(route, state, model, ::go)
                         "records" -> {
                             QtHeading("操作记录")
-                            if (state.records.isEmpty()) QtEmpty("还没有操作记录", "连接与管理后，可在这里查看结果。", Glyph.Record)
-                            state.records.forEach { r -> QtGroup { QtRow(r.title, listOfNotNull(recordObject(r), recordTime(r.updatedAt)).joinToString("\n"), value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; Spacer(Modifier.height(8.dp)) }
+                            if (state.records.isEmpty()) { QtGap(QtSpacing.Section); QtEmpty("暂无操作记录", "连接与管理后，可在这里查看结果。", illustration = EmptyIllustration.Records) }
+                            if (state.records.isNotEmpty()) QtGap()
+                            state.records.forEach { r -> QtGroup { QtRow(r.title, listOfNotNull(recordObject(r), recordTime(r.updatedAt)).joinToString("\n"), value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; QtGap(QtSpacing.Related) }
+                            QtGap(if (state.records.isEmpty()) QtSpacing.Section else QtSpacing.Inline)
                             QtButton("保存记录文本", secondary = true, onClick = ::saveRecords)
                         }
                         "recovery", "restore" -> RecoveryScreen(route, state, ::go, model::restoreDesktop) { pkg -> appPackage = pkg; if (!state.busy) model.readApp(pkg); go("app-detail") }
@@ -237,18 +252,18 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                         "remote", "remote-login", "remote-bind", "remote-tv-auth", "remote-status", "remote-check" -> RemoteScreens(route, state, model, ::go)
                         "ai", "ai-settings" -> AiScreens(route,state,model,::go) { floatingAi=true;go("home") }
                         "remote-control" -> RemoteControlScreen(state, model)
-                        "screenshot" -> ScreenshotScreen(state, model)
+                        "screenshot" -> ScreenshotScreen(state, model) { go("connect") }
                     }
                     state.error?.takeIf { sheet?.startsWith("home-") != true && route !in setOf("connect", "authorize") }?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
-                        fontSize = 14.sp, modifier = Modifier.padding(vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
+                        fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
                 }
             }
         }
         if(floatingAi && route != "ai" && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)==0) {
             Row(Modifier.align(Alignment.BottomEnd).padding(end=18.dp,bottom=WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()+88.dp)
                 .widthIn(min=68.dp).height(48.dp).clip(RoundedCornerShape(24.dp)).background(c.surface).border(1.dp,c.line,RoundedCornerShape(24.dp))
-                .clickable(enabled=!state.busy,role=Role.Button){go("ai")}.semantics{contentDescription="展开 AI 小浮窗"}.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                QtIcon(Glyph.Ai,size=19.dp);Text("AI",color=c.accent,fontSize=13.sp)
+                .clickable(enabled=!state.busy,role=Role.Button){go("ai")}.semantics{contentDescription="展开 AI 小浮窗"}.padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                QtIcon(Glyph.Ai,size=19.dp);Text("AI",color=c.accent,fontSize=13.sp,lineHeight=20.sp)
             }
         }
         }
@@ -263,29 +278,34 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         }
         InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it })
         if (sheet == "devices") QtSheet("你的电视", "连接后重新核对设备身份与当前安卓用户。", { sheet = null }) {
-            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 12.dp))
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier)
+            QtGap(QtSpacing.Related)
             state.device?.let { QtRow(it.model, "Android ${it.release}  当前用户 ${it.user}", icon = Glyph.Tv, last = true) }
             state.cached?.let { if (state.device == null) QtRow(it.model, "上次读取 ${recordTime(it.readAt)}", icon = Glyph.Tv, last = true) }
+            QtGap()
             QtButton("连接电视") { sheet = null; go("connect") }
-            if (state.device != null || state.busy) QtTextButton("断开手机连接") { model.disconnect(); sheet = null }
+            if (state.device != null || state.busy) { QtGap(QtSpacing.Related); QtTextButton("断开手机连接") { model.disconnect(); sheet = null } }
         }
         if (sheet == "feedback") QtSheet("反馈内容预览", "核对内容后，保存到手机并自行分享。", { sheet = null }) {
-            Text(report, color = c.ink, fontSize = 13.sp, lineHeight = 21.sp)
+            Text(report, color = c.ink, fontSize = 13.sp, lineHeight = 20.sp)
+            QtGap()
             QtButton("保存反馈文件") { sheet = null; reportPicker.launch("QuietTV助手_问题反馈.txt") }
         }
         state.identityConflict?.let { conflict -> QtSheet("设备身份发生变化", "这个地址的设备、固件或安卓用户与上次记录不同。核对后重新建立连接，历史记录会保留。", model::cancelIdentityChange) {
-            QtSection("上次记录", true)
+            QtSection("上次记录"); QtGap(QtSpacing.Text)
             QtGroup {
                 QtRow("设备", value = "${conflict.previous.manufacturer}  ${conflict.previous.model}")
                 QtRow("系统与用户", value = "Android ${conflict.previous.release}  用户 ${conflict.previous.androidUser}", last = true)
             }
-            QtSection("本次读取")
+            QtGap(QtSpacing.Section); QtSection("本次读取"); QtGap(QtSpacing.Text)
             QtGroup {
                 QtRow("设备", value = "${conflict.candidate.manufacturer}  ${conflict.candidate.model}")
                 QtRow("系统与用户", value = "Android ${conflict.candidate.release}  用户 ${conflict.candidate.user}", last = true)
             }
-            if (!conflict.candidate.uniqueIdentity) QtNotice("缺少稳定设备标识，只能本次只读连接，不保存新的设备绑定。", true)
+            if (!conflict.candidate.uniqueIdentity) { QtGap(QtSpacing.Related); QtNotice("缺少稳定设备标识，只能本次只读连接，不保存新的设备绑定。", true) }
+            QtGap()
             QtButton(if (conflict.candidate.uniqueIdentity) "确认此设备并重新绑定" else "只读连接这台设备", onClick = model::confirmIdentityChange)
+            QtGap(QtSpacing.Related)
             QtTextButton("取消", onClick = model::cancelIdentityChange)
         } }
         selectedRecord?.let { id -> state.records.firstOrNull { it.id == id }?.let { record ->
@@ -297,8 +317,9 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                     QtRow("原状态", detail = record.baseline.ifBlank { "没有系统变更基线" })
                     QtRow("预期结果", detail = record.expected.ifBlank { "只读查询" }, last = true)
                 }
-                if (record.state == "UNKNOWN") QtNotice("指令可能已经发出，请重新连接并核对现场结果。此记录不会触发自动重发。", true)
-                if (record.kind == "APPLY_PERSONAL" && record.state == "UNKNOWN") QtButton("查询原设置请求结果", enabled = state.device?.key == record.deviceKey && state.personalLink.status in setOf("READY_TO_LOAD", "READY", "SYNCED", "CONFLICT") && !state.busy) { model.reconcilePersonal(record.id) }
+                if (record.state == "UNKNOWN") { QtGap(QtSpacing.Related); QtNotice("指令可能已经发出，请重新连接并核对现场结果。此记录不会触发自动重发。", true) }
+                if (record.kind == "APPLY_PERSONAL" && record.state == "UNKNOWN") { QtGap(); QtButton("查询原设置请求结果", enabled = state.device?.key == record.deviceKey && state.personalLink.status in setOf("READY_TO_LOAD", "READY", "SYNCED", "CONFLICT") && !state.busy) { model.reconcilePersonal(record.id) } }
+                QtGap()
                 QtButton("关闭") { selectedRecord = null }
             }
         } }
@@ -308,26 +329,26 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
 
 @Composable private fun ToolsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     QtHeading("工具")
-    QtSection("电视控制", true)
+    QtGap(QtSpacing.Content); QtSection("电视控制"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("ADB 工具", "开启指引、连接检查与有条件关闭", icon = Glyph.Code, color = Color(0xFF007AFF), onClick = { go("adb") })
         QtRow("遥控器", "方向、HOME、返回与文字输入", icon = Glyph.Mobile, color = Color(0xFFAF52DE), onClick = { go("remote-control") })
         QtRow("屏幕截图", "查看并保存当前画面", icon = Glyph.Camera, color = Color(0xFFFF9500), onClick = { go("screenshot") })
         QtRow("设备信息", "型号、系统与存储空间", icon = Glyph.Tv, color = Color(0xFF8E8E93), last = true, onClick = { go("device") })
     }
-    QtSection("维护与恢复")
+    QtGap(QtSpacing.Section); QtSection("维护与恢复"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("恢复中心", "原桌面、应用状态和恢复条件", icon = Glyph.Restore, color = Color(0xFF34C759), onClick = { go("recovery") })
         QtRow("Tailscale 组网", "两端内置加密连接，扫码绑定电视", value = if(state.remoteBinding!=null) "已绑定" else "未开启", icon = Glyph.Tailscale, color = Color(0xFF34C759), onClick = { go("remote") })
         QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.ActivityLog, color = Color(0xFFFF9500), last = true, onClick = { go("records") })
     }
-    QtSection("偏好与 AI")
+    QtGap(QtSpacing.Section); QtSection("偏好与 AI"); QtGap(QtSpacing.Text)
     QtGroup { QtRow("AI 助手", "解释安装方案与管理问题", icon = Glyph.Ai, color = Color(0xFFAF52DE), last = true, onClick = { go("ai") }) }
-    Spacer(Modifier.height(10.dp))
+    QtGap(QtSpacing.Related)
     QtGroup { QtRow("深色外观", icon = Glyph.Moon, color = Color(0xFF8E8E93), last = true, trailing = {
         Switch(state.preferences.dark, model::setDark, modifier = Modifier.semantics { contentDescription = "深色外观" })
     }) }
-    QtSection("支持与信息")
+    QtGap(QtSpacing.Section); QtSection("支持与信息"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("关于", icon = Glyph.Info, color = Color(0xFF8E8E93), onClick = { go("about") })
         QtRow("版本更新", value = BuildConfig.VERSION_NAME, icon = Glyph.Update, color = Color(0xFF007AFF), onClick = { go("updates") })

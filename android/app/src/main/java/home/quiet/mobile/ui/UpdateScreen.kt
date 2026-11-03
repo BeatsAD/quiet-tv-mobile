@@ -11,21 +11,27 @@ import home.quiet.mobile.task.*
     val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.finishMobileUpdate(true) }
     LaunchedEffect(Unit) { if (state.preferences.autoUpdate && update.status == "IDLE") model.checkMobileUpdate() }
     QtHeading("版本更新")
+    QtGap()
     QtGroup {
         QtRow("当前版本", value = "${BuildConfig.VERSION_NAME}  构建 ${BuildConfig.VERSION_CODE}")
         QtRow("自动检查更新", last = true, trailing = { QtSwitch(state.preferences.autoUpdate, "自动检查更新", onChange = model::setAutoUpdate) })
     }
-    QtNotice(update.message ?: "检查助手自己的受信发布通道，电视版本单独管理。")
+    QtGap(QtSpacing.Related)
+    if (update.status == "UNCONFIGURED") QtEmpty("更新渠道未配置", update.message.orEmpty(), illustration = EmptyIllustration.Settings)
+    else QtNotice(update.message ?: "检查助手自己的受信发布通道，电视版本单独管理。")
     update.release?.let { release ->
+        QtGap()
         QtGroup {
             QtRow("适配版本", value = "${release.name}  构建 ${release.code}")
             QtRow("安装包大小", value = formatSize(release.bytes))
             QtRow("清单修订", value = release.revision.toString(), last = true)
         }
-        if (release.notes.isNotBlank()) QtNotice(release.notes)
-        if (update.status == "DOWNLOADING") QtNotice("已下载 ${update.received} / ${release.bytes} 字节")
+        if (release.notes.isNotBlank()) { QtGap(QtSpacing.Related); QtNotice(release.notes) }
+        if (update.status == "DOWNLOADING") { QtGap(QtSpacing.Related); QtNotice("已下载 ${update.received} / ${release.bytes} 字节") }
+        QtGap()
         if (update.path != null) QtButton(if (update.status == "INSTALLER_PENDING") "查看安装指引" else "安装新版", enabled = !state.busy) { model.installMobileUpdate(installer::launch) }
         else QtButton("下载并核验", enabled = !state.busy, onClick = model::downloadMobileUpdate)
     }
+    QtGap(if (update.release == null) QtSpacing.Content else QtSpacing.Related)
     QtButton(if (state.busy && state.activeTask == "CHECK_MOBILE_UPDATE") "正在检查" else "检查更新", secondary = true, enabled = !state.busy, onClick = model::checkMobileUpdate)
 }

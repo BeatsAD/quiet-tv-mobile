@@ -38,17 +38,20 @@ import kotlinx.coroutines.withContext
     var exportPkg by rememberSaveable { mutableStateOf("") }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri -> if (uri != null) model.exportApk(uri, exportPkg, exportKey) }
     val archive = detail?.archive ?: changes.firstOrNull()?.backup
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        ArchiveIcon(archive?.path, 62.dp); Spacer(Modifier.height(15.dp))
-        Text(archive?.label ?: pkg, color = c.ink, fontSize = 25.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-        Text(pkg, color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        ArchiveIcon(archive?.path, 62.dp); QtGap()
+        Text(archive?.label ?: pkg, color = c.ink, fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+        Text(pkg, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
     }
     changes.firstOrNull { it.status == "PLANNED" }?.let { pending ->
         QtNotice("上次指令可能已经发出，需重新读取现场。核对不会重发停用或卸载。", true)
+        QtGap()
         QtButton("核对待确认变更", enabled = !state.busy && state.device != null) { model.reconcileAppChange(pending.id) }
     }
     if (detail == null && !removed) {
+        QtGap(QtSpacing.Related)
         QtNotice(if (state.busy) state.phase else "应用身份、签名、当前用户与操作资格尚未核对。")
+        QtGap()
         QtButton("读取应用详情", enabled = state.device != null && !state.busy) { model.readApp(pkg) }
     }
     if (detail != null) QtGroup {
@@ -62,7 +65,9 @@ import kotlinx.coroutines.withContext
     val enabled = !state.busy && state.device?.uniqueIdentity == true
     if (detail != null) {
         val actions = detail.eligibility.allowed
-        if (detail.eligibility.reasons.isNotEmpty()) QtNotice(detail.eligibility.reasons.joinToString("\n"), true)
+        if (detail.eligibility.reasons.isNotEmpty()) { QtGap(QtSpacing.Related); QtNotice(detail.eligibility.reasons.joinToString("\n"), true) }
+        QtGap()
+        Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         if (AppAction.OPEN in actions && archive?.launchers?.isNotEmpty() == true) QtButton("打开应用", enabled = enabled) { confirm = AppAction.OPEN }
         if (AppAction.STOP in actions) QtButton("结束运行", secondary = true, enabled = enabled) { confirm = AppAction.STOP }
         if (AppAction.DISABLE in actions) QtButton("停用此应用", secondary = true, enabled = enabled) { confirm = AppAction.DISABLE }
@@ -74,15 +79,21 @@ import kotlinx.coroutines.withContext
             exportKey = detail.deviceKey; exportPkg = pkg; export.launch("${pkg}_${detail.state.versionCode}.apk")
         }
         QtTextButton("重新读取状态", enabled = !state.busy) { model.readApp(pkg) }
+        }
     }
     if (removed && last?.backup != null) {
+        QtGap(QtSpacing.Related)
         QtNotice("APK 副本可重装应用，不能恢复账号、设置和进度。", true)
+        QtGap()
         QtButton("从 APK 副本重新安装", enabled = enabled) { model.prepareAppRecovery(last.id); install() }
     }
+    QtGap(QtSpacing.Related)
     QtRow("询问这个应用", "AI 解释用途、影响与恢复条件", icon = Glyph.Ai, last = true, onClick = ask)
     confirm?.let { action -> QtSheet(actionLabel(action), actionExplanation(action), { confirm = null }) {
         QtGroup { QtRow("目标应用", detail = pkg); QtRow("目标设备", value = state.device?.model ?: "未连接"); QtRow("安卓用户", value = state.device?.user?.toString() ?: "待核对", last = true) }
+        QtGap()
         QtButton("确认${actionLabel(action)}", enabled = enabled, danger = action == AppAction.UNINSTALL) { confirm = null; model.changeApp(action, if (action in setOf(AppAction.RESTORE_ENABLED, AppAction.RESTORE_INSTALLED)) last?.id else null) }
+        QtGap(QtSpacing.Related)
         QtTextButton("取消") { confirm = null }
     } }
 }
