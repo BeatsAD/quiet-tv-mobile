@@ -31,15 +31,12 @@ data class AppChange(val id: String, val deviceKey: String, val user: Int, val p
     } }
 }
 
-class ApplicationManager(private val context: Context, private val policy: PackagePolicy = PackagePolicy()) {
+class ApplicationManager(private val context: Context, private val policy: PackagePolicy = PackagePolicy(),
+    private val archives: InstalledApkReader = InstalledApkReader(context)) {
     fun read(session: AdbClient, device: DeviceSnapshot, pkg: String, active: () -> Unit): AppDetails? {
         active(); val state = session.packageState(pkg, device.user) ?: return null
         val archive = if (state.paths.size == 1) {
-            val file = File(context.cacheDir, "application-${UUID.randomUUID()}.apk")
-            file.outputStream().use { session.pullInstalledApk(state.paths.single(), it) { active() } }
-            active(); ApkInspector(context).inspect(file, device.api).also {
-                require(it.packageName == pkg && it.versionCode == state.versionCode) { "应用元信息与现场包状态不一致" }
-            }
+            archives.read(session, device, state, active)
         } else null
         val roleCheck = session.roleProtection(pkg, device.user)
         val eligibility = policy.evaluate(PackageEvidence(device.key, device.user, pkg, state.system, state.installed, state.enabled, archive?.signers.orEmpty(), archive != null && !archive.splitRequired,

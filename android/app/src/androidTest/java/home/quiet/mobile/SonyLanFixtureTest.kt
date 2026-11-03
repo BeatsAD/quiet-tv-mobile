@@ -69,6 +69,7 @@ class SonyLanFixtureTest {
         capture("phone-after")
     }
     private fun install(version: Int) {
+        val quietReadBefore = model.state.value.installRead
         val input = File(requireNotNull(context.getExternalFilesDir("sony-fixture-audit")), "manager-v$version.apk")
         val shared = File(context.filesDir, "mobile_updates").apply { mkdirs() }
         val copy = File(shared, "sony-fixture-${UUID.randomUUID()}.apk")
@@ -84,6 +85,7 @@ class SonyLanFixtureTest {
         check(plan.originalHome == "home.quiet.tv/.HomeActivity")
         if (version == 1) check(plan.existing == null) else check(plan.existing?.versionCode == 1L)
         task("install-v$version") { model.installPrepared() }
+        check(model.state.value.installRead == quietReadBefore) { "Installing a different package cannot claim QuietTV was checked" }
         task("read-installed-v$version") { model.readApp(pkg) }; detail(version)
         capture("phone-home-after-install")
     }
@@ -106,8 +108,13 @@ class SonyLanFixtureTest {
                 "open-v1", "open-v2" -> {
                     val version = if (stage == "open-v1") 1 else 2
                     openDetails(version); action("打开应用", "打开应用"); detail(version)
-                    task("capture-TV") { model.screenshot() }
-                    File(requireNotNull(model.state.value.capture).path).copyTo(File(directory, "tv-open.png"))
+                    ui.runOnUiThread { model.screenshot() }; idle()
+                    val shot = model.state.value
+                    if (shot.error == null) File(requireNotNull(shot.capture).path).copyTo(File(directory, "tv-open.png"))
+                    else {
+                        check(shot.device?.key == d.key && shot.error?.contains("当前未提供可用截图") == true)
+                        progress("LIMITED screenshot unavailable; application foreground already verified; ADB retained")
+                    }
                 }
                 "stop" -> { openDetails(2); action("结束运行", "结束运行"); check(detail(2).state.stopped) }
                 "disable" -> { openDetails(2); check(detail(2).state.enabled == 0); action("停用此应用", "停用应用"); check(detail(2).state.enabled == 3) }

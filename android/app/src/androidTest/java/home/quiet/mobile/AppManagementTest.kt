@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.EmptyCoroutineContext
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,6 +27,8 @@ class AppManagementTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     @Test fun disableAndRestorePreserveUserTenAndOriginalDefaultState() {
         val pkg = context.packageName
+        val archiveHash = home.quiet.mobile.release.ApkInspector.sha256(File(context.applicationInfo.sourceDir))
+        val remoteHash = AtomicReference(archiveHash)
         val enabled = AtomicInteger(0); val installed = AtomicBoolean(true); val savedBeforeSend = AtomicBoolean(false); val taskMarked = AtomicBoolean(false)
         val sent = mutableListOf<String>(); val changes = mutableListOf<AppChange>()
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { listener ->
@@ -67,6 +70,7 @@ class AppManagementTest {
                         }
                         val marker = Regex("QT[a-f0-9]{32}").find(service)?.value
                         val answer = when {
+                            service.startsWith("shell:( sha256sum ") -> "${remoteHash.get()}  /data/app/qt-fixture/base.apk"
                             service.startsWith("shell:( pm list packages -u --user 10 $pkg ") -> "package:$pkg"
                             service.startsWith("shell:( pm path $pkg ") -> "package:/data/app/qt-fixture/base.apk"
                             service.startsWith("shell:( dumpsys package $pkg ") -> """
@@ -98,12 +102,27 @@ class AppManagementTest {
             }
             try {
                 val endpoint = Endpoint("127.0.0.1", listener.localPort)
-                val device = DeviceSnapshot("phone-loopback-firmware-user10", "Loopback", "Phone-only test", 34, "14", "arm64-v8a", 10, endpoint, System.currentTimeMillis(), true)
+                val device = DeviceSnapshot("phone-loopback-${java.util.UUID.randomUUID()}-user10", "Loopback", "Phone-only test", 34, "14", "arm64-v8a", 10, endpoint, System.currentTimeMillis(), true)
                 AdbClient().use { client ->
                     val key = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
                     client.connect(endpoint, AdbIdentity(key)) {}
-                    val manager = ApplicationManager(context)
+                    val archives = home.quiet.mobile.release.InstalledApkReader(context)
+                    val manager = ApplicationManager(context, archives = archives)
                     val initial = requireNotNull(manager.read(client, device, pkg) {})
+                    manager.read(client, device, pkg) {}
+                    assertEquals("Unchanged remote and local bytes reuse verified archive", 1, archives.pullCount)
+                    val restarted = home.quiet.mobile.release.InstalledApkReader(context)
+                    assertEquals(archiveHash, restarted.read(client, device, initial.state, {}).sha256)
+                    assertEquals("A new reader re-verifies disk bytes without downloading again", 0, restarted.pullCount)
+                    remoteHash.set("0".repeat(64))
+                    try { manager.read(client, device, pkg) {}; fail("A changed TV hash cannot use cached identity") }
+                    catch (_: IllegalArgumentException) { }
+                    remoteHash.set(archiveHash)
+                    FileOutputStream(requireNotNull(initial.archive).path, true).use { it.write(0) }
+                    val refreshed = requireNotNull(manager.read(client, device, pkg) {})
+                    assertEquals(3, archives.pullCount)
+                    assertEquals(archiveHash, refreshed.archive?.sha256)
+                    assertNotEquals(requireNotNull(initial.archive).path, refreshed.archive?.path)
                     assertEquals(0, initial.state.enabled); assertTrue(AppAction.DISABLE in initial.eligibility.allowed)
                     val controls = TaskExecution(EmptyCoroutineContext, 77) { _, _, _ -> taskMarked.set(true) }
                     val disabled = requireNotNull(manager.perform(client, device, initial, AppAction.DISABLE, null, controls) { change -> changes.add(change); if (change.status == "PLANNED") savedBeforeSend.set(true) })

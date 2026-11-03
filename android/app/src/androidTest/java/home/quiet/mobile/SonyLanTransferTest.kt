@@ -30,6 +30,11 @@ class SonyLanTransferTest {
             ui.runOnUiThread { model.connectPersonal() }
             ui.waitUntil(30000) { !model.state.value.busy }
             val s = model.state.value
+            check(s.error?.contains("尚无手机设置授权") == true)
+            check(s.device?.key == before.key && s.connectionStatus == home.quiet.mobile.task.ConnectionStatus.Connected)
+            ui.runOnUiThread { model.checkConnection() }
+            ui.waitUntil(30000) { !model.state.value.busy }
+            check(model.state.value.error == null && model.state.value.device?.key == before.key)
             InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
                 putString("precondition", "error=${s.error}; connected=${s.device != null}; status=${s.connectionStatus}; settingsReady=${s.personalSettingsReady}")
             })
