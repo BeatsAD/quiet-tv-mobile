@@ -77,7 +77,7 @@ internal fun AssistantState.matchesConfirmation(expected: AssistantState): Boole
     operationRevision == expected.operationRevision && device === expected.device && busy == expected.busy
 
 internal fun confirmationDevice(state: AssistantState): List<Pair<String, String>> =
-    state.device?.let { listOf("目标电视" to "${it.model}  用户 ${it.user}") }.orEmpty()
+    state.device?.let { listOf("目标电视" to "${state.targetName}  用户 ${it.user}") }.orEmpty()
 
 @Composable fun ConfirmationHost(controller: ConfirmationController, current: AssistantState, latest: () -> AssistantState = { current }) {
     controller.pending?.let { request ->

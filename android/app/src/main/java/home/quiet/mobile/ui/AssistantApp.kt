@@ -22,7 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -66,6 +67,9 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var pairing by rememberSaveable { mutableStateOf(false) }
     var pairPort by rememberSaveable { mutableStateOf("") }
     var pairCode by remember { mutableStateOf("") }
+    var renameDeviceKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var deviceNameDraft by rememberSaveable { mutableStateOf("") }
+    var allDeviceRecords by rememberSaveable { mutableStateOf(false) }
     var pendingPermission by remember { mutableStateOf("search") }
     var appPackage by rememberSaveable { mutableStateOf("") }
     var filePath by rememberSaveable { mutableStateOf("") }
@@ -76,6 +80,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         focus.clearFocus(); model.stopSearch()
         if (route == "home" && next in setOf("connect", "authorize", "adb-guide")) {
             if (next != "authorize") pairCode = ""
+            if (next == "connect") state.selectedDevice?.let { host = it.host; port = it.port.toString(); auto = false; pairing = false }
             sheet = when (next) { "connect" -> "home-connect"; "authorize" -> "home-authorize"; else -> "home-guide" }
             return
         }
@@ -103,7 +108,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { if (pendingPermission == "search") model.search() else {
             pendingConnection?.let { command ->
-                if (model.state.value.matchesConfirmation(command.expected)) model.connect(command.host, command.port, command.pairingPort, command.code)
+                if (model.state.value.matchesConfirmation(command.expected)) model.connect(command.host, command.port, command.pairingPort, command.code, expectedDevice = command.expected.selectedDevice)
             }
             pendingConnection = null; pairCode = ""
         } }
@@ -117,7 +122,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 pendingPermission = action; pendingConnection = if (action == "search") null else command
                 permission.launch("android.permission.ACCESS_LOCAL_NETWORK")
             } else if (action == "search") model.search() else {
-                model.connect(command.host, command.port, command.pairingPort, command.code); pairCode = ""
+                model.connect(command.host, command.port, command.pairingPort, command.code, expectedDevice = command.expected.selectedDevice); pairCode = ""
             }
         }
         if (action == "search") run() else confirmation.reconnect(state, "局域网", "${command.host}:${command.port}", run)
@@ -132,7 +137,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         report = buildString {
             appendLine("QuietTV 助手 ${BuildConfig.VERSION_NAME}")
             appendLine("本机操作记录  不含设备地址、密钥及配对码")
-            state.records.forEach { appendLine("${recordTime(it.updatedAt)}  ${it.title}  ${recordStatus(it.state)}\n${it.detail}") }
+            state.records.filter { allDeviceRecords || it.deviceKey == (state.device?.key ?: state.selectedDevice?.identityKey) }.forEach { appendLine("${recordTime(it.updatedAt)}  ${it.title}  ${recordStatus(it.state)}\n${it.detail}") }
         }
         reportPicker.launch("QuietTV助手_操作记录.txt")
     }
@@ -275,9 +280,12 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "adb", "adb-close", "adb-guide" -> AdbScreens(route, state, model, ::go)
                         "records" -> {
                             QtHeading("操作记录")
-                            if (state.records.isEmpty()) { QtGap(QtSpacing.Section); QtEmpty("暂无操作记录", "连接与管理后，可在这里查看结果。", illustration = EmptyIllustration.Records) }
-                            if (state.records.isNotEmpty()) QtGap()
-                            state.records.forEach { r -> QtGroup { QtRow(r.title, listOfNotNull(recordObject(r), recordTime(r.updatedAt)).joinToString("\n"), value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; QtGap(QtSpacing.Related) }
+                            val target = state.device?.key ?: state.selectedDevice?.identityKey
+                            QtSegments(listOf("当前电视", "全部设备"), if (allDeviceRecords) "全部设备" else "当前电视") { allDeviceRecords = it == "全部设备" }
+                            val shown = state.records.filter { allDeviceRecords || target != null && it.deviceKey == target }
+                            if (shown.isEmpty()) { QtGap(QtSpacing.Section); QtEmpty("暂无操作记录", "可切换到全部设备查看保留记录。", illustration = EmptyIllustration.Records) }
+                            if (shown.isNotEmpty()) QtGap()
+                            shown.forEach { r -> QtGroup { QtRow(r.title, listOfNotNull(state.deviceLabel(r.deviceKey, "其他电视").takeIf { r.deviceKey.isNotBlank() }, recordObject(r), recordTime(r.updatedAt)).joinToString("\n"), value = recordStatus(r.state), icon = Glyph.Record, last = true, onClick = { selectedRecord = r.id }) }; QtGap(QtSpacing.Related) }
                             QtGap(if (state.records.isEmpty()) QtSpacing.Section else QtSpacing.Inline)
                             QtButton("保存记录文本", secondary = true, onClick = ::saveRecords)
                         }
@@ -305,7 +313,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
         if (state.identityConflict == null && sheet in setOf("home-connect", "home-authorize", "home-guide")) {
             QtSheet(if (sheet == "home-guide") "开启电视 ADB" else "连接电视", "", ::closeConnection,
-                height = when (sheet) { "home-guide" -> LocalConfiguration.current.screenHeightDp.dp * 0.92f; "home-connect" -> 480.dp; else -> null }) {
+                height = when (sheet) { "home-guide" -> with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * 0.92f }; "home-connect" -> 480.dp; else -> null }) {
                 when (sheet) {
                     "home-connect" -> connectionContent()
                     "home-authorize" -> authorizationContent()
@@ -314,14 +322,40 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             }
         }
         InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it })
-        if (sheet == "devices") QtSheet("你的电视", "连接后重新核对设备身份与当前安卓用户。", { sheet = null }) {
-            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier)
-            QtGap(QtSpacing.Related)
-            state.device?.let { QtRow(it.model, "Android ${it.release}  当前用户 ${it.user}", icon = Glyph.Tv, last = true) }
-            state.cached?.let { if (state.device == null) QtRow(it.model, "上次读取 ${recordTime(it.readAt)}", icon = Glyph.Tv, last = true) }
-            QtGap()
-            QtButton("连接电视") { sheet = null; go("connect") }
+        if (sheet == "devices") QtSheet("你的电视", "选择电视进行管理，左滑移除设备。", { sheet = null }) {
+            fun choose(key: String?) {
+                val next = {
+                    model.selectDevice(key) {
+                        val target = model.state.value.selectedDevice
+                        host = target?.host.orEmpty(); port = target?.port?.toString() ?: "5555"
+                        auto = target == null; pairing = false; pairCode = ""
+                        sheet = if (model.state.value.device?.key == key && key != null) null else "home-connect"
+                    }
+                }
+                if (state.device != null && state.device?.key != key) confirmation.ask(ConfirmationContent("切换电视？",
+                    listOf("当前电视" to state.targetName, "切换到" to (key?.let { id -> state.devices.firstOrNull { it.identityKey == id }?.let { state.deviceLabel(id, it.model) } } ?: "添加电视")),
+                    "结束当前手机连接，保留各台电视的配置和记录。", "切换电视", cancel = "保持当前", icon = Glyph.Tv),
+                    valid = { !it.busy && !it.deviceListBusy && it.device?.key == state.device?.key }, action = next)
+                else next()
+            }
+            if (state.devices.isEmpty()) Text("还没有保存的电视，连接并核对后会加入列表。", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
+            state.devices.forEach { d ->
+                SavedTelevisionRow(d, state.deviceLabel(d.identityKey, d.model), state.selectedDevice?.identityKey == d.identityKey,
+                    state.device?.key == d.identityKey, !state.busy && !state.deviceListBusy,
+                    select = { choose(d.identityKey) }, rename = { renameDeviceKey = d.identityKey; deviceNameDraft = state.deviceLabel(d.identityKey, d.model); sheet = "device-name" },
+                    remove = { confirmation.ask(ConfirmationContent("删除这台电视？", listOf("设备" to state.deviceLabel(d.identityKey, d.model)),
+                        "仅移除手机设备档案，历史记录保留。电视上的应用、设置和授权不变。", "删除设备", cancel = "保留设备", tone = ConfirmationTone.Danger, icon = Glyph.Trash),
+                        valid = { !it.busy && !it.deviceListBusy && it.devices.any { entry -> entry.identityKey == d.identityKey } }) { model.forgetDevice(d.identityKey) } })
+                QtGap(QtSpacing.Related)
+            }
+            QtButton("添加电视", enabled = !state.busy && !state.deviceListBusy, icon = Glyph.Plus) { choose(null) }
             if (state.device != null || state.busy) { QtGap(QtSpacing.Related); QtTextButton("断开手机连接") { confirmation.disconnect(state, model) { sheet = null } } }
+        }
+        if (sheet == "device-name") QtSheet("备注名称", "", { sheet = "devices" }) {
+            QtField("电视备注", deviceNameDraft, { deviceNameDraft = it.take(40) }, "例如：父母家客厅", framed = true)
+            QtGap()
+            QtButton("保存备注", enabled = deviceNameDraft.isNotBlank() && !state.deviceListBusy) { renameDeviceKey?.let { key -> model.renameDevice(key, deviceNameDraft) { sheet = "devices" } } }
+            QtTextButton("取消") { sheet = "devices" }
         }
         if (sheet == "feedback") QtSheet("反馈内容预览", "核对内容后，保存到手机并自行分享。", { sheet = null }) {
             Text(report, color = c.ink, fontSize = 13.sp, lineHeight = 20.sp)

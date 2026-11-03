@@ -21,8 +21,10 @@ public interface AssistantDao {
     int prepareSend(long id, String target, String baseline, String expected, int user, long now);
     @Query("UPDATE tasks SET deviceKey=:deviceKey, androidUser=:user WHERE id=:id")
     void identifyTask(long id, String deviceKey, int user);
-    @Query("SELECT * FROM tasks ORDER BY id DESC LIMIT 100") List<TaskEntry> tasks();
-    @Query("SELECT * FROM devices ORDER BY readAt DESC LIMIT 10") List<DeviceEntry> devices();
+    @Query("SELECT * FROM tasks ORDER BY id DESC") List<TaskEntry> tasks();
+    @Query("SELECT * FROM devices ORDER BY readAt DESC") List<DeviceEntry> devices();
+    @Query("SELECT * FROM devices WHERE identityKey=:key LIMIT 1") DeviceEntry device(String key);
+    @Query("DELETE FROM devices WHERE identityKey=:key") void forgetDevice(String key);
     @Insert(onConflict = OnConflictStrategy.REPLACE) void saveDevice(DeviceEntry device);
     @Query("UPDATE tasks SET state = CASE WHEN writeOperation AND sent THEN 'UNKNOWN' ELSE 'INTERRUPTED' END, detail='上次任务已中断，重新连接后核对', updatedAt=:now WHERE state IN ('PREPARING','CONNECTING','AUTHORIZING','READING','RUNNING')")
     void recoverInterrupted(long now);

@@ -42,6 +42,10 @@ data class AssistantState(
     val preferences: Preferences = Preferences(),
     val device: DeviceSnapshot? = null,
     val cached: DeviceEntry? = null,
+    val devices: List<DeviceEntry> = emptyList(),
+    val selectedDevice: DeviceEntry? = null,
+    val deviceNames: Map<String, String> = emptyMap(),
+    val deviceListBusy: Boolean = false,
     val busy: Boolean = false,
     val operationRevision: Long = 0,
     val phase: String = "尚未连接电视",
@@ -78,6 +82,9 @@ data class AssistantState(
     val remoteCheckedAt: Long = 0,
     val ai: AiState = AiState(),
 ) {
+    fun deviceLabel(key: String, fallback: String): String = deviceNames[key]?.takeIf { it.isNotBlank() } ?: fallback
+    val targetName: String get() = device?.let { deviceLabel(it.key, it.model) }
+        ?: selectedDevice?.let { deviceLabel(it.identityKey, it.model) } ?: "尚未连接电视"
     val personalSettingsReady: Boolean get() = device?.let { target ->
         target.uniqueIdentity && personalLink.loaded && personalLink.status in setOf("READY", "SYNCED") &&
             personalLink.snapshot != null && personalLink.capabilities != null &&
@@ -142,20 +149,108 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val stored = withContext(Dispatchers.IO) {
                 dao.recoverInterrupted(System.currentTimeMillis())
-                dao.tasks() to dao.devices().firstOrNull()
+                dao.tasks() to dao.devices()
             }
-            mutable.update { it.copy(ready = true, records = stored.first, cached = stored.second,
-                connectionStatus = if (stored.first.any { r -> r.state == "UNKNOWN" && r.writeOperation }) ConnectionStatus.Pending else it.connectionStatus) }
+            val selection = withContext(Dispatchers.IO) { dao.item("selected-device") }
+            val selected = if (selection == null) stored.second.firstOrNull() else stored.second.firstOrNull {
+                it.identityKey == runCatching { JSONObject(selection.json).getString("key") }.getOrNull()
+            }
+            val names = withContext(Dispatchers.IO) { dao.items("DEVICE_NAME").mapNotNull { item ->
+                runCatching { JSONObject(item.json).let { it.getString("deviceKey") to it.getString("name") } }.getOrNull()
+            }.toMap() }
+            mutable.update { it.copy(ready = true, records = stored.first, cached = stored.second.firstOrNull(), devices = stored.second,
+                selectedDevice = selected, deviceNames = names,
+                connectionStatus = if (stored.first.any { r -> r.state == "UNKNOWN" && r.writeOperation && r.deviceKey == selected?.identityKey }) ConnectionStatus.Pending else it.connectionStatus) }
             val changes = withContext(Dispatchers.IO) { dao.items("APP_CHANGE").mapNotNull { runCatching { AppChange.parse(it.json) }.getOrNull() } }
             mutable.update { it.copy(appChanges = changes) }
-            val remote = withContext(Dispatchers.IO) { dao.items("REMOTE_BINDING").firstOrNull()?.json?.let { runCatching { RemoteBinding.parse(it) }.getOrNull() } }
-            mutable.update { it.copy(remoteBinding = remote) }
+            val remote = withContext(Dispatchers.IO) { selected?.let { remoteForDevice(it.identityKey) } }
+            mutable.update { if (it.selectedDevice?.identityKey == selected?.identityKey) it.copy(remoteBinding = remote) else it }
             val ai = withContext(Dispatchers.IO) { val config = dao.item("ai-config")?.json?.let { runCatching { AiConfig.parse(it) }.getOrNull() }; val key = config?.let { runCatching { SecretStore(app).read(it.credentialName) }.getOrNull() }; val has = key!=null; key?.fill(0); AiState(config=config,hasKey=has) }
             mutable.update { it.copy(ai=ai) }
             finishMobileUpdate(false)
         }
     }
     fun setDark(value: Boolean) { viewModelScope.launch { app.preferences.setDark(value) } }
+    private fun remoteForDevice(key: String): RemoteBinding? = dao.item("remote-binding:$key")?.takeIf { it.kind == "REMOTE_BINDING" }
+        ?.json?.let { runCatching { RemoteBinding.parse(it) }.getOrNull() }
+    private suspend fun storeDeviceDraft(key: String, preferences: Preferences) {
+        SecretStore(app).put("personal-draft:$key", preferences.personal.json().toByteArray())
+        val context = JSONObject().put("baseline", app.preferences.deviceDraftBaseline() ?: preferences.personal.json())
+            .put("dirty", preferences.personalDirty)
+        SecretStore(app).put("personal-context:$key", context.toString().toByteArray())
+    }
+    private suspend fun restoreDeviceDraft(key: String?): Pair<PersonalSettings?, Boolean> {
+        val saved = key?.let { SecretStore(app).read("personal-draft:$it") }
+        val personal = try { saved?.let { PersonalSettings.parse(it.toString(Charsets.UTF_8)) } } finally { saved?.fill(0) }
+        val meta = key?.let { SecretStore(app).read("personal-context:$it") }
+        val context = try { meta?.let { JSONObject(it.toString(Charsets.UTF_8)) } } finally { meta?.fill(0) }
+        val dirty = context?.optBoolean("dirty") ?: (personal != null)
+        app.preferences.activateDeviceDraft(personal ?: PersonalSettings(), personal != null, context?.optString("baseline"), dirty)
+        return personal to dirty
+    }
+    fun selectDevice(key: String?, after: () -> Unit = {}) {
+        if (mutable.value.busy || mutable.value.deviceListBusy || !mutable.value.ready) return
+        val selected = key?.let { id -> mutable.value.devices.firstOrNull { it.identityKey == id } ?: return }
+        if (mutable.value.device?.key == key && key != null) { after(); return }
+        val previous = mutable.value.selectedDevice?.identityKey ?: mutable.value.device?.key
+        val draft = mutable.value.preferences.let { it.copy(personalDirty = it.personalDirty || pendingPersonal != null) }
+        mutable.update { it.copy(deviceListBusy = true) }
+        disconnect()
+        personalDraftJob?.cancel(); previewJob?.cancel(); pendingPersonal = null; stopAi()
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    if (previous != null && draft.personalPreviewAvailable) storeDeviceDraft(previous, draft)
+                    val restored = restoreDeviceDraft(key)
+                    saveDocument("selected-device", "DEVICE_SELECTION", JSONObject().put("key", key.orEmpty()).toString())
+                    Triple(restored.first, restored.second, key?.let(::remoteForDevice))
+                }
+                mutable.update { it.copy(selectedDevice = selected, remoteBinding = result.third, setup = null, artifact = null, appDetails = null,
+                    personalLink = PersonalLink(), ai = it.ai.copy(answer = "", targetKey = null),
+                    preferences = it.preferences.copy(personal = result.first ?: PersonalSettings(), personalPreviewAvailable = true,
+                        personalDirty = result.second, personalReadAt = 0, personalSource = ""), deviceListBusy = false) }
+                after()
+            } catch (e: Exception) { mutable.update { it.copy(deviceListBusy = false, error = "设备切换未完成，原记录保留，请重试") } }
+        }
+    }
+    fun renameDevice(key: String, name: String, after: () -> Unit = {}) {
+        val label = name.trim()
+        if (label.isEmpty() || label.length > 40 || mutable.value.busy || mutable.value.deviceListBusy || mutable.value.devices.none { it.identityKey == key }) return
+        mutable.update { it.copy(deviceListBusy = true) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { saveDocument("device-name:$key", "DEVICE_NAME", JSONObject().put("deviceKey", key).put("name", label).toString()) }
+                mutable.update { it.copy(deviceNames = it.deviceNames + (key to label), deviceListBusy = false) }; after()
+            } catch (e: Exception) { mutable.update { it.copy(deviceListBusy = false, error = "备注未保存，请重试") } }
+        }
+    }
+    fun forgetDevice(key: String) {
+        if (mutable.value.busy || mutable.value.deviceListBusy || mutable.value.devices.none { it.identityKey == key }) return
+        val current = mutable.value.device?.key == key || mutable.value.selectedDevice?.identityKey == key
+        val draft = mutable.value.preferences.let { it.copy(personalDirty = it.personalDirty || pendingPersonal != null) }
+        mutable.update { it.copy(deviceListBusy = true) }
+        if (current) disconnect()
+        viewModelScope.launch {
+            try {
+                val devices = withContext(Dispatchers.IO) {
+                    if (current && draft.personalPreviewAvailable) {
+                        personalDraftJob?.cancel(); pendingPersonal = null
+                        storeDeviceDraft(key, draft)
+                    }
+                    dao.forgetDevice(key)
+                    if (current) {
+                        saveDocument("selected-device", "DEVICE_SELECTION", JSONObject().put("key", "").toString())
+                        app.preferences.activateDeviceDraft(PersonalSettings(), false)
+                    }
+                    dao.devices()
+                }
+                mutable.update { it.copy(devices = devices, cached = devices.firstOrNull(), deviceListBusy = false,
+                    selectedDevice = if (current) null else it.selectedDevice, setup = if (current) null else it.setup,
+                    remoteBinding = if (current) null else it.remoteBinding, personalLink = if (current) PersonalLink() else it.personalLink,
+                    artifact = if (current) null else it.artifact, appDetails = if (current) null else it.appDetails) }
+            } catch (e: Exception) { mutable.update { it.copy(deviceListBusy = false, error = "设备移除未完成，请重新核对列表") } }
+        }
+    }
     fun startPersonalPreview() { viewModelScope.launch { app.preferences.setPersonal(mutable.value.preferences.personal) } }
     fun setPersonal(value: PersonalSettings) {
         personalPreviewEpoch++
@@ -167,7 +262,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         }
         pendingPersonal = normalized
         mutable.update { it.copy(preferences = it.preferences.copy(personal = normalized)) }
-        val deviceKey = mutable.value.device?.key
+        val deviceKey = mutable.value.device?.key ?: mutable.value.selectedDevice?.identityKey
         viewModelScope.launch { app.preferences.setPersonal(normalized) }
         personalDraftJob?.cancel()
         if (deviceKey != null) personalDraftJob = viewModelScope.launch {
@@ -505,7 +600,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 saveDocument("remote-binding:${device.key}","REMOTE_BINDING",binding.json()); binding
             }, apply = { binding -> mutable.update { it.copy(remoteBinding=binding,remoteCheckedAt=0) } })
     }
-    fun connectRemote() { val binding = mutable.value.remoteBinding ?: return; connect(binding.ip,binding.port.toString(),remote=binding) }
+    fun connectRemote() {
+        val current = mutable.value
+        val binding = current.remoteBinding ?: return
+        val selected = current.selectedDevice
+        if (selected == null || binding.service.peer.deviceKey != selected.identityKey || binding.service.peer.androidUser.toString() != selected.androidUser) {
+            connectionRejected("远程绑定与所选电视或安卓用户不同，请重新选择设备", ConnectionMethod.Remote); return
+        }
+        connect(binding.ip, binding.port.toString(), remote = binding, expectedDevice = selected)
+    }
     fun remotePaused() { if(mutable.value.remoteConnected) disconnect("内置远程已暂停  绑定与恢复记录保留") }
     fun checkRemote() = execute("CHECK_REMOTE", "核对异地管理连接", summary = "手机移动网络、绑定节点、实际ADB身份及当前用户已读回  电视画面需现场确认",
         work = { session,device,c ->
@@ -524,8 +627,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             saveDocument("remote-binding:${device.key}","REMOTE_REVOKED",binding.json())
         }, apply = { if(mutable.value.remoteConnected) disconnect("此手机的电视远程绑定已撤销"); mutable.update { it.copy(remoteBinding=null,remoteCheckedAt=0) } })
 
-    fun connect(address: String, port: String, pairingPort: String? = null, pairingCode: String? = null, remote: RemoteBinding? = null) {
-        if (!mutable.value.ready || mutable.value.busy) return
+    fun connect(address: String, port: String, pairingPort: String? = null, pairingCode: String? = null, remote: RemoteBinding? = null, expectedDevice: DeviceEntry? = null) {
+        if (!mutable.value.ready || mutable.value.busy || mutable.value.deviceListBusy) return
         val approval = pendingIdentityApproval; pendingIdentityApproval = null
         val endpoint = try { Endpoint.parse(address, port) } catch (e: IllegalArgumentException) {
             connectionRejected(e.message ?: "连接地址无效", if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote); return
@@ -578,6 +681,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     mutable.update { it.copy(phase = "正在核对设备与安卓用户", connectionStatus = ConnectionStatus.Verifying) }
                     dao.updateTask(taskId!!, "READING", "读取设备身份和当前用户", pairingSent, "", System.currentTimeMillis())
                     val snapshot = session.inspect(endpoint)
+                    require(expectedDevice == null || snapshot.key == expectedDevice.identityKey && snapshot.user.toString() == expectedDevice.androidUser) {
+                        "实际电视或安卓用户与所选设备不同，已停止连接，请从添加电视重新核对"
+                    }
                     if(remote != null) {
                         require(snapshot.uniqueIdentity && snapshot.key == remote.service.peer.deviceKey && snapshot.user == remote.service.peer.androidUser) { "远程ADB目标与已绑定电视不同，停止连接" }
                         require(verifiedSettingsPeer(session,snapshot,remote.service.peer.packageName).copy(host = remote.service.peer.host) == remote.service.peer) { "远程电视应用或固件已变化，请在电视旁重新绑定" }
@@ -594,6 +700,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         api = snapshot.api.toString(); release = snapshot.release; abi = snapshot.abi
                         androidUser = snapshot.user.toString(); host = endpoint.host; this.port = endpoint.port; readAt = snapshot.readAt
                     })
+                    if (snapshot.uniqueIdentity) saveDocument("selected-device", "DEVICE_SELECTION", JSONObject().put("key", snapshot.key).toString())
+                    if (snapshot.uniqueIdentity && mutable.value.selectedDevice?.identityKey != snapshot.key) {
+                        val previous = mutable.value.selectedDevice?.identityKey
+                        val preferences = mutable.value.preferences
+                        personalDraftJob?.cancel(); pendingPersonal = null
+                        if (previous != null && preferences.personalPreviewAvailable) storeDeviceDraft(previous, preferences)
+                        restoreDeviceDraft(snapshot.key)
+                    }
                     dao.updateTask(taskId!!, "COMPLETED", if (snapshot.uniqueIdentity) if (pairingSent) "配对与 TLS 连接已完成  设备与当前用户已核对" else "设备与当前安卓用户已读取  未修改电视" else "设备信息已读取  缺少唯一标识  不保存设备绑定", pairingSent, snapshot.key, System.currentTimeMillis())
                     snapshot
                 }
@@ -613,8 +727,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     taskId?.let { id ->
                         if (interrupted) dao.updateTask(id, if (pairingSent) "UNKNOWN" else "INTERRUPTED", if (pairingSent) "配对已停止  授权结果待核对  不自动重试" else "连接已停止  未修改电视", pairingSent, "", System.currentTimeMillis())
                     }
-                    val records = dao.tasks(); val cached = dao.devices().firstOrNull()
-                    mutable.update { it.copy(records = records, cached = cached,
+                    val records = dao.tasks(); val devices = dao.devices()
+                    val selected = mutable.value.device?.key?.let { key -> devices.firstOrNull { it.identityKey == key } } ?: mutable.value.selectedDevice
+                    val remoteBinding = selected?.let { remoteForDevice(it.identityKey) }
+                    mutable.update { it.copy(records = records, cached = devices.firstOrNull(), devices = devices, selectedDevice = selected, remoteBinding = remoteBinding,
                         connectionStatus = if (pairingSent && interrupted && it.device == null && it.connectionStatus in setOf(ConnectionStatus.Disconnected, ConnectionStatus.Interrupted)) ConnectionStatus.Pending else it.connectionStatus) }
                 }
             }
