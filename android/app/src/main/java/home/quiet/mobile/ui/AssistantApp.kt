@@ -264,28 +264,28 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
     QtHeading("工具")
     QtSection("电视控制", true)
     QtGroup {
-        QtRow("ADB 工具", "开启指引、连接检查与有条件关闭", icon = Glyph.Lock, onClick = { go("adb") })
-        QtRow("遥控器", "方向、HOME、返回与文字输入", icon = Glyph.Tv, onClick = { go("remote-control") })
-        QtRow("屏幕截图", "查看并保存当前画面", icon = Glyph.Image, onClick = { go("screenshot") })
-        QtRow("设备信息", "型号、系统与存储空间", icon = Glyph.Settings, last = true, onClick = { go("device") })
+        QtRow("ADB 工具", "开启指引、连接检查与有条件关闭", icon = Glyph.Code, color = Color(0xFF007AFF), onClick = { go("adb") })
+        QtRow("遥控器", "方向、HOME、返回与文字输入", icon = Glyph.Mobile, color = Color(0xFFAF52DE), onClick = { go("remote-control") })
+        QtRow("屏幕截图", "查看并保存当前画面", icon = Glyph.Camera, color = Color(0xFFFF9500), onClick = { go("screenshot") })
+        QtRow("设备信息", "型号、系统与存储空间", icon = Glyph.Tv, color = Color(0xFF8E8E93), last = true, onClick = { go("device") })
     }
     QtSection("维护与恢复")
     QtGroup {
-        QtRow("恢复中心", "原桌面、应用状态和恢复条件", icon = Glyph.Restore, onClick = { go("recovery") })
-        QtRow("Tailscale 组网", "两端内置加密连接，扫码绑定电视", value = if (state.remoteConnected) "远程已连接" else if(state.remoteBinding!=null) "已绑定" else "未开启", icon = Glyph.Link, onClick = { go("remote") })
-        QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.Record, last = true, onClick = { go("records") })
+        QtRow("恢复中心", "原桌面、应用状态和恢复条件", icon = Glyph.Restore, color = Color(0xFF34C759), onClick = { go("recovery") })
+        QtRow("Tailscale 组网", "两端内置加密连接，扫码绑定电视", value = if (state.remoteConnected) "远程已连接" else if(state.remoteBinding!=null) "已绑定" else "未开启", icon = Glyph.Tailscale, color = Color(0xFF34C759), onClick = { go("remote") })
+        QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.ActivityLog, color = Color(0xFFFF9500), last = true, onClick = { go("records") })
     }
     QtSection("偏好与 AI")
-    QtGroup { QtRow("AI 助手", "解释安装方案与管理问题", icon = Glyph.Ai, last = true, onClick = { go("ai") }) }
+    QtGroup { QtRow("AI 助手", "解释安装方案与管理问题", icon = Glyph.Ai, color = Color(0xFFAF52DE), last = true, onClick = { go("ai") }) }
     Spacer(Modifier.height(10.dp))
-    QtGroup { QtRow("深色外观", icon = Glyph.Sun, last = true, trailing = {
+    QtGroup { QtRow("深色外观", icon = Glyph.Moon, color = Color(0xFF8E8E93), last = true, trailing = {
         Switch(state.preferences.dark, model::setDark, modifier = Modifier.semantics { contentDescription = "深色外观" })
     }) }
     QtSection("支持与信息")
     QtGroup {
-        QtRow("关于", icon = Glyph.Info, onClick = { go("about") })
-        QtRow("版本更新", value = BuildConfig.VERSION_NAME, icon = Glyph.Refresh, onClick = { go("updates") })
-        QtRow("帮助反馈", icon = Glyph.Record, last = true, onClick = { go("help") })
+        QtRow("关于", icon = Glyph.Info, color = Color(0xFF8E8E93), onClick = { go("about") })
+        QtRow("版本更新", value = BuildConfig.VERSION_NAME, icon = Glyph.Update, color = Color(0xFF007AFF), onClick = { go("updates") })
+        QtRow("帮助反馈", icon = Glyph.ChatBubble, color = Color(0xFF007AFF), last = true, onClick = { go("help") })
     }
 }
 internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "authorize" to "等待电视授权", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",

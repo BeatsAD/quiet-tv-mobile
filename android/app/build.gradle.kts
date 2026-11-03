@@ -11,7 +11,7 @@ android {
         applicationId = "home.quiet.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 22
+        versionCode = 24
         versionName = "0.1.0"
         resValue("string", "app_name", "QuietTV 助手")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
