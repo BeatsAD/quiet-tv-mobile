@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -124,10 +123,8 @@ private val adbConnectionSteps = listOf(
 
 @Composable fun AdbGuideScreen(connect: () -> Unit) {
     val c = LocalPrototypeColors.current
-    val uri = LocalUriHandler.current
     var brand by rememberSaveable { mutableStateOf("generic") }
     var connectionOpen by rememberSaveable { mutableStateOf(false) }
-    var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     val guide = adbBrandGuides.first { it.id == brand }
     QtHeading("在电视上开启 ADB", "选择电视品牌，使用实体遥控器操作。入口以型号和固件为准。")
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(bottom = 12.dp),
@@ -150,10 +147,6 @@ private val adbConnectionSteps = listOf(
     QtDisclosure("连接与授权", connectionOpen, { connectionOpen = !connectionOpen }) {
         AdbGuideSteps(adbConnectionSteps)
         QtNotice("首次开启需在电视端操作，手机不能仅凭 IP 远程打开 ADB。")
-    }
-    QtDisclosure("参考来源", sourcesOpen, { sourcesOpen = !sourcesOpen }) {
-        Text("按 GitHub 开源项目资料整理，未逐机型验证。菜单不一致时，先核对型号和固件。", color = c.muted, fontSize = 12.sp, lineHeight = 19.sp)
-        guide.sources.forEach { source -> QtTextButton(source.name) { uri.openUri(source.url) } }
     }
     Spacer(Modifier.height(18.dp))
     QtButton("已在电视开启，去连接", onClick = connect)

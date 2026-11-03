@@ -735,7 +735,6 @@ export default function Prototype() {
             <Notice>{adbGuide.note}</Notice>
           </section>
           <details className="qt-adb-disclosure"><summary>连接与授权</summary><div className="qt-step-list">{adbConnectionSteps.map(([title, detail], index) => <div key={title}><span className="qt-step-number">{index + 1}</span><div><strong>{title}</strong><small>{detail}</small></div></div>)}</div><Notice>首次开启需在电视端操作，手机不能仅凭 IP 远程打开 ADB。</Notice></details>
-          <details className="qt-adb-disclosure"><summary>参考来源</summary><p className="qt-caption">按 GitHub 开源项目资料整理，未逐机型验证。菜单不一致时，先核对型号和固件。</p>{adbGuide.sources.map(source => <a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.name}<ChevronRightIcon /></a>)}</details>
         </> : <div className="qt-step-list">{[
           ["进入电视调试设置", "请使用实体遥控器，已关闭的 ADB 无法用于再次开启自身。"],
           ["关闭网络调试通道", "按实际固件关闭网络调试或无线调试；如需停用 USB 调试，须另行关闭。"],

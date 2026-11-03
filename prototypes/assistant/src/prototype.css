@@ -142,9 +142,6 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-adb-disclosure summary::-webkit-details-marker { display: none; }
 .qt-adb-disclosure summary::after { content: "⌄"; }
 .qt-adb-disclosure[open] summary::after { content: "⌃"; }
-.qt-adb-disclosure > p { margin-top: 10px; }
-.qt-adb-disclosure > a { display: flex; align-items: center; justify-content: space-between; min-height: 48px; color: var(--qt-accent); font-size: 14px; text-decoration: none; }
-.qt-adb-disclosure > a svg { width: 16px; height: 16px; flex-shrink: 0; }
 .qt-app-list .qt-row { min-height: 68px; }
 .qt-package-name { font-size: 12px !important; overflow-wrap: anywhere; }
 .qt-action-stack { margin-top: 24px; }

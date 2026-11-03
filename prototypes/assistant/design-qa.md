@@ -281,3 +281,7 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 截图在本仓库忽略目录 `output/adb-brand-guide/pixel-light.png`、`pixel-dark.png`。来源与不确定性见[整理记录](../../docs/ADB_GUIDE_SOURCES.zh-CN.md)。
 
 本次验证是浏览器交互、内容核对和 Android 源码编译；未构建交付 APK、安装手机或验证电视，不把社区机型记录写成本项目真机验收。
+
+### 同日后续：去掉参考来源
+
+按用户要求，原型和 Android 页面均移除「参考来源」入口、展开说明及外链；内部资料记录保留。浏览器确认该入口数量为 0，品牌 Tab 仍为 12 个，连接与授权可正常展开 / 收起。更新截图在忽略目录 `output/adb-brand-guide/without-sources.png`。原型运行时与构建、Android 源码编译以及 Git 空白检查通过；未安装手机包或操作电视。
