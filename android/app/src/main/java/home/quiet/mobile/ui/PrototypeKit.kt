@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -229,16 +230,21 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
     }
 }
 @Composable fun QtField(label: String, value: String, onValueChange: (String) -> Unit, placeholder: String = "", numeric: Boolean = false,
-    multiline: Boolean = false, transformation: VisualTransformation = VisualTransformation.None) {
+    multiline: Boolean = false, transformation: VisualTransformation = VisualTransformation.None, framed: Boolean = false) {
     val c = LocalPrototypeColors.current
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(if (multiline) 12.dp else 9.dp)
     Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
         Text(label, fontSize = 13.sp, lineHeight = 20.sp, color = c.muted)
         BasicTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = if (multiline) 124.dp else 49.dp)
-            .clip(RoundedCornerShape(if (multiline) 12.dp else 9.dp)).background(c.surface).padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related)
+            .clip(shape).background(if (framed) c.soft else c.surface)
+            .then(if (framed) Modifier.border(1.dp, if (focused) c.accent else c.line, shape) else Modifier)
+            .padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related)
             .semantics { contentDescription = label },
             textStyle = TextStyle(fontSize = 17.sp, color = c.ink, lineHeight = 24.sp), cursorBrush = SolidColor(c.accent),
             singleLine = !multiline, keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
-            visualTransformation = transformation,
+            visualTransformation = transformation, interactionSource = interaction,
             decorationBox = { inner -> Box { if (value.isEmpty()) Text(placeholder, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp); inner() } })
     }
 }
@@ -259,22 +265,26 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun QtSheet(title: String, description: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+@Composable fun QtSheet(title: String, description: String, dismiss: () -> Unit, height: Dp? = null, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPrototypeColors.current
     val dark = c.background == Color.Black
     val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = if (dark) c.surface else c.background, contentColor = c.ink, shape = shape, dragHandle = null) {
         // Draw inside the positioned sheet: an outer border precedes Material3's anchor offset.
-        Column(Modifier.fillMaxWidth().then(if (dark) Modifier.border(1.dp, c.line, shape) else Modifier)) {
+        Column(Modifier.fillMaxWidth().then(if (height != null) Modifier.height(height) else Modifier)
+            .then(if (dark) Modifier.border(1.dp, c.line, shape) else Modifier)) {
             Box(Modifier.align(Alignment.CenterHorizontally).semantics(mergeDescendants = true) {
                 dismiss { dismiss(); true }
             }) { BottomSheetDefaults.DragHandle() }
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = QtSpacing.Content).padding(bottom = QtSpacing.Section)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().then(if (height != null) Modifier.weight(1f) else Modifier).navigationBarsPadding().imePadding()) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = if (height != null) maxHeight else 0.dp)
+                .padding(horizontal = QtSpacing.Content).padding(bottom = QtSpacing.Section)) {
                 Text(title, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
                 if (description.isNotBlank()) Text(description, fontSize = 14.sp, lineHeight = 22.sp, color = c.muted, modifier = Modifier.padding(top = QtSpacing.Text))
                 QtGap()
                 content()
+            }
             }
         }
     }

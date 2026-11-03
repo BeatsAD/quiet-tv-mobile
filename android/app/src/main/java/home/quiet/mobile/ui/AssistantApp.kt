@@ -159,7 +159,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             if (state.busy && state.device == null) model.disconnect()
             sheet = null
         }
-        val connectionContent: @Composable () -> Unit = {
+        val connectionContent: @Composable ColumnScope.() -> Unit = {
             if (state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)) QtNotice(state.connectionStatus.hint, true)
             CompositionLocalProvider(LocalPrototypeColors provides c.copy(muted = if (c.ink == Color.Black) Color(0xFF63636B) else c.muted)) {
                 ProvideTextStyle(LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold)) {
@@ -172,30 +172,35 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                     if (route == "home") Text(state.searchMessage.ifBlank { "未发现设备，可使用 IP 连接。" }, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 16.dp))
                     else { QtGap(QtSpacing.Section); QtEmpty("未发现广播服务", state.searchMessage, illustration = EmptyIllustration.Search) }
                 }
-                if (state.discoveries.isNotEmpty()) QtGroup { state.discoveries.forEachIndexed { i, d ->
+                if (state.discoveries.isNotEmpty()) { QtGap(); QtGroup { state.discoveries.forEachIndexed { i, d ->
                     QtRow(d.name, "${d.host}:${d.port}", icon = Glyph.Tv, last = i == state.discoveries.lastIndex, onClick = {
                         host = d.host; auto = false
                         if (d.kind == home.quiet.mobile.adb.AdbServiceKind.Pairing) { pairPort = d.port.toString(); pairing = true; pairCode = "" }
                         else { port = d.port.toString(); pairing = false; model.connect(host, port) }
                     })
-                } }
-                if (!state.searching) QtTextButton("重新搜索") { networkAction("search") }
+                } } }
+                if (!state.searching) {
+                    QtGap()
+                    if (route == "home") Spacer(Modifier.weight(1f))
+                    QtButton("重新搜索") { networkAction("search") }
+                }
             } else {
                 QtGap()
-                QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP")
+                QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP", framed = true)
                 QtGap()
-                QtField("连接端口", port, { port = it.filter(Char::isDigit).take(5) }, numeric = true)
+                QtField("连接端口", port, { port = it.filter(Char::isDigit).take(5) }, numeric = true, framed = true)
                 QtGap(QtSpacing.Related)
                 QtTextButton(if (pairing) "收起无线调试配对" else "电视要求输入配对码？") { pairing = !pairing; if (!pairing) pairCode = "" }
                 if (pairing) {
                     QtGap(QtSpacing.Related)
-                    QtField("配对端口", pairPort, { pairPort = it.filter(Char::isDigit).take(5) }, numeric = true)
+                    QtField("配对端口", pairPort, { pairPort = it.filter(Char::isDigit).take(5) }, numeric = true, framed = true)
                     QtGap()
-                    QtField("六位配对码", pairCode, { pairCode = it.filter(Char::isDigit).take(6) }, "输入电视上显示的配对码", numeric = true)
+                    QtField("六位配对码", pairCode, { pairCode = it.filter(Char::isDigit).take(6) }, "输入电视上显示的配对码", numeric = true, framed = true)
                     QtGap(QtSpacing.Text)
                     Text("配对端口与连接端口分别填写，以电视显示为准。", fontSize = 12.sp, lineHeight = 18.sp, color = c.muted)
                 }
                 QtGap()
+                if (route == "home") Spacer(Modifier.weight(1f))
                 QtButton(if (pairing) "配对并连接" else "连接电视", enabled = state.ready && !state.busy) { networkAction("connect") }
                 if (state.cached != null) QtTextButton("使用上次连接地址") { state.cached?.let { host = it.host; port = it.port.toString() } }
             }
@@ -276,7 +281,8 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
         }
         }
         if (state.identityConflict == null && sheet in setOf("home-connect", "home-authorize", "home-guide")) {
-            QtSheet(if (sheet == "home-guide") "开启电视 ADB" else "连接电视", "", ::closeConnection) {
+            QtSheet(if (sheet == "home-guide") "开启电视 ADB" else "连接电视", "", ::closeConnection,
+                height = if (sheet == "home-connect") 480.dp else null) {
                 when (sheet) {
                     "home-connect" -> connectionContent()
                     "home-authorize" -> authorizationContent()
