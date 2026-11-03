@@ -21,7 +21,7 @@ cd android
 
 ## 运行与检查
 
-当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号19。产物在`app/build/outputs/apk/debug/`。当前为分阶段实现的原生开发包，尚未通过完整电视使用验收。开发包在前台保持亮屏便于真机验证，release没有该调试行为。构建19的手机范围见[文案清理记录](../docs/UI_COPY_CLEANUP.zh-CN.md)，核心功能基线见[手机与模拟器验收](../docs/PHONE_EMULATOR_QA.zh-CN.md)。
+当前debug包名`home.quiet.mobile.debug`，显示名“QuietTV 助手开发版”，版本`0.1.0`，构建号21。产物在`app/build/outputs/apk/debug/`。当前为分阶段实现的原生开发包，尚未通过完整电视使用验收。开发包在前台保持亮屏便于真机验证，release没有该调试行为。构建19的手机范围见[文案清理记录](../docs/UI_COPY_CLEANUP.zh-CN.md)，核心功能基线见[手机与模拟器验收](../docs/PHONE_EMULATOR_QA.zh-CN.md)。
 
 先用ADB设备清单确认手机唯一目标，再以明确序列号安装，不对清单中的其他设备执行：
 
@@ -53,7 +53,7 @@ APK安装/升级、桌面配置、应用单项处理与恢复、认证设置与�
 
 原型`0.1.0 → 0.1.1`的更新场景不进入此工程。当前版本仅登记本次实际开发包，未建立公开更新渠道。
 
-首页电视外观素材独立复制自本仓库原型的`tv-coast.png`及`tv-coast-light.png`，用于连接场景示意，不是电视当前截图。首期启动图标为本工程原创矢量开发标识。
+首页电视外观素材独立复制自本仓库原型的`tv-coast.png`及`tv-coast-light.png`，用于连接场景示意，不是电视当前截图。启动图标已替换为用户确认的白色半透明磨砂玻璃成稿，带自适应彩色和单色主题层，素材及导出验证见[图标说明](artwork/README.md)。构建21尚未安装到手机；上文构建19的手机记录保留为历史验收。
 
 技术依据：[AGP9.1.1兼容表](https://developer.android.com/build/releases/agp-9-1-0-release-notes)、[ADB官方文档](https://developer.android.com/tools/adb)。后续范围和待验收项见[实施状态](../docs/IMPLEMENTATION_STATUS.zh-CN.md)。
 

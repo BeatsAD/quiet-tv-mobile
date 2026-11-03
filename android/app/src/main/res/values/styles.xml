@@ -4,5 +4,4 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
-    <color name="launcher_background">#101318</color>
 </resources>
