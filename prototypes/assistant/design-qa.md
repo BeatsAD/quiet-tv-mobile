@@ -278,3 +278,17 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 截图保留在忽略目录 `evidence/file-history/`：`iphone-dark-files.png`、`iphone-dark-empty-history.png`、`iphone-light-files.png`、`pixel-light-files.png`、`pixel-light-history.png`。预览由本分支工作目录在本机5193端口运行，未部署公开服务。
 
 `npm run check:runtime`、`npm run build` 与Git空白检查通过，28个受保护文件保持完整；既有主JS超过500kB提示保留。原生界面源码编译通过，未生成/安装新APK、执行手机原生界面检查或连接电视。浏览器记录仍为当前会话的场景数据。
+
+## 2026-11-03 多级电视目录浏览
+
+文件页保持“当前电视目录”和标题右侧的独立传输记录，加入目录/文件层级、返回上一级与可点击的路径导航。起点保留Download，能够上行至共享存储和根目录，再进入其他目录。浏览器文件夹、U盘挂载名和权限拒绝均为场景数据，不访问真实电视。
+
+- iPhone深色：从Download返回`/sdcard`，进入Pictures/旅行相册，显示海边日落文件；详情位置为`/sdcard/Pictures/旅行相册/海边日落.jpg`，其他目录文件仅展示信息。返回详情后保留目录，点击“电视根目录”到达根，根目录没有向上入口。
+- 点击data场景目录显示无权限提示，根目录与原列表保留；随后进入storage/9C33-6B12成功，提示清除。
+- U盘场景的家庭视频为空目录，仍可返回上一级；进入传输记录再返回后，路径仍为storage/9C33-6B12/家庭视频，继续向上能看到U盘文件列表。
+- Pixel 10浅色目视核对U盘路径、层级、目录/文件列表、标题右侧记录和发送目标提示，没有横向溢出；面包屑CSS触控区最小48px，机框整体缩放后的屏幕读数约39.55px，不将缩放读数当成Android原生触控实测。
+- 截图在忽略目录`evidence/directory-browser/`：`nested-dark.png`、`denied-dark.png`和`usb-light-pixel.png`。本机5193端口继续提供预览，未公开部署。
+
+原型运行时28文件检查、TypeScript/Vite构建与Git空白检查通过；既有主JS体积提示保留。原生编译和相关JVM18项通过，其中目录专项3项覆盖根/多级/中文/引号路径、U盘、权限拒绝后继续使用同连接、Sync拒绝、挂载消失、真实空目录和Download写入边界。协议对照[AOSP目录服务实现](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/main/daemon/file_sync_service.cpp)：目录打开失败也可能以DONE结束，因此原生读取前检查目录、空结果后再次核对，不单凭空LIST认定目录为空。
+
+新增其他目录仅支持只读浏览/文件信息；发送及原有保存到手机、APK与单文件删除继续限Download直接普通文件。未生成或安装新APK，未运行手机原生目录界面或系统返回键测试；没有电视连接、权限变更、真实U盘或OEM验收。

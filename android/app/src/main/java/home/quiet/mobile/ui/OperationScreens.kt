@@ -4,6 +4,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun FilesScreen(state: AssistantState, model: AssistantViewModel, history: () -> Unit, open: (RemoteFile, String) -> Unit) {
     val c = LocalPrototypeColors.current
     val context = LocalContext.current
@@ -53,17 +55,32 @@ import java.io.File
             Text("传输记录", color = c.accent, fontSize = 14.sp)
         }
     }
-    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { QtIcon(Glyph.Home, color = c.muted, size = 16.dp); Text("共享存储 / Download", color = c.muted, fontSize = 12.sp) }
+    val canBrowse = state.device != null && !state.busy
+    val parent = RemotePaths.parent(state.fileDirectory)
+    BackHandler(canBrowse && parent != null) { parent?.let { model.readFiles(it) } }
+    val parts = state.fileDirectory.split('/').filter { it.isNotEmpty() }
+    FlowRow(Modifier.fillMaxWidth().padding(bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        (listOf("电视根目录" to "/") + parts.mapIndexed { i, part -> part to "/${parts.take(i + 1).joinToString("/")}" }).forEachIndexed { i, (label, path) ->
+            if (i > 0) Text("/", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp))
+            Box(Modifier.heightIn(min = 48.dp).clickable(enabled = canBrowse, role = Role.Button) { model.readFiles(path) }.padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                Text(label, color = if (path == state.fileDirectory) c.muted else c.accent, fontSize = 12.sp)
+            }
+        }
+    }
     if (state.device == null) QtEmpty("连接电视后查看文件")
     else {
-        QtButton(if (state.busy) state.phase else "读取电视目录", secondary = true, enabled = !state.busy, onClick = model::readFiles)
+        QtButton(if (state.busy) state.phase else "读取电视目录", secondary = true, enabled = !state.busy, onClick = { model.readFiles() })
         Spacer(Modifier.height(12.dp))
-        if (state.filesRead && state.files.isEmpty()) QtEmpty("此目录下暂无文件", "发送后可在这里查看。")
-        QtGroup { state.files.forEachIndexed { i, file -> QtRow(file.name, formatSize(file.bytes), value = if (file.directory) "文件夹" else if (!file.regular) "只读" else null,
-            icon = if (file.directory) Glyph.Files else if (file.name.endsWith(".apk", true)) Glyph.Package else if (file.name.substringAfterLast('.').lowercase() in listOf("jpg", "jpeg", "png", "webp")) Glyph.Image else Glyph.Record,
-            minHeight = 68.dp, last = i == state.files.lastIndex, onClick = if (file.regular && !state.busy) ({ open(file, state.device.key) }) else null) } }
+        parent?.let { QtRow("返回上一级", it, icon = Glyph.Up, last = true, enabled = canBrowse, onClick = { model.readFiles(it) }) }
+        if (state.filesRead && state.files.isEmpty()) QtEmpty("此目录下暂无文件")
+        QtGroup { state.files.forEachIndexed { i, file -> QtRow(file.name, if (file.directory || file.symbolicLink) null else formatSize(file.bytes), value = if (file.directory) "文件夹" else if (file.symbolicLink) "链接" else if (!file.regular) "只读" else null,
+            icon = if (file.directory || file.symbolicLink) Glyph.Files else if (file.name.endsWith(".apk", true)) Glyph.Package else if (file.name.substringAfterLast('.').lowercase() in listOf("jpg", "jpeg", "png", "webp")) Glyph.Image else Glyph.Record,
+            minHeight = 68.dp, last = i == state.files.lastIndex, onClick = if (canBrowse) ({
+                if (file.directory || file.symbolicLink) model.readFiles(file.path) else open(file, state.device.key)
+            }) else null) } }
     }
     QtButton(if (preparing) "正在读取手机文件" else "发到电视", enabled = state.device?.uniqueIdentity == true && !state.busy && !preparing) { pickerKey = state.device!!.key; send.launch(arrayOf("*/*")) }
+    if (state.fileDirectory != RemotePaths.DOWNLOAD) Text("文件发送至 /sdcard/Download", color = c.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
     if (state.busy) QtTextButton("停止任务并断开连接") { model.disconnect("文件任务已停止，请重新连接后核对结果") }
     FileTransferNotice(state)
     if (state.device?.uniqueIdentity == false) QtNotice("缺少稳定设备标识，当前保持只读。")
@@ -88,12 +105,14 @@ import java.io.File
         if (uri != null && file != null) model.pullFile(file, uri, deviceKey)
     }
     if (file == null) { QtEmpty("文件信息不可用", "返回目录，重新读取当前设备。"); QtButton("返回文件列表", onClick = back); return }
-    val enabled = state.device?.key == deviceKey && !state.busy
+    val supported = RemotePaths.isDownloadFile(file.path) && file.regular
+    val enabled = state.device?.key == deviceKey && !state.busy && supported
     val canDelete = enabled && state.device?.uniqueIdentity == true
     Box(Modifier.padding(top = 10.dp, bottom = 25.dp).size(72.dp).clip(RoundedCornerShape(20.dp)).background(c.surface), contentAlignment = Alignment.Center) { QtIcon(Glyph.File, size = 38.dp) }
     Text(file.name, color = c.ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
     Text(formatSize(file.bytes), color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 9.dp, bottom = 22.dp))
     QtRow("位置", detail = file.path, last = true)
+    if (!supported) { QtNotice("此位置仅支持浏览和查看文件信息。"); return }
     QtButton(if (state.busy) state.phase else "保存到手机", enabled = enabled) { save.launch(file.name) }
     if (file.name.endsWith(".apk", true)) {
         QtButton("安装此 APK", enabled = enabled && file.regular) { model.prepareRemoteApk(file, deviceKey); install() }

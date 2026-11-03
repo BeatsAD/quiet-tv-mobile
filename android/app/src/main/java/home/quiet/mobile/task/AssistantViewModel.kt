@@ -50,6 +50,7 @@ data class AssistantState(
     val searchMessage: String = "搜索真实广播的 ADB 服务",
     val files: List<RemoteFile> = emptyList(),
     val filesRead: Boolean = false,
+    val fileDirectory: String = RemotePaths.DOWNLOAD,
     val capture: Capture? = null,
     val feedback: String? = null,
     val identityConflict: IdentityConflict? = null,
@@ -500,7 +501,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } catch (e: IllegalArgumentException) { mutable.update { it.copy(error = e.message) }; return }
         stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
-        mutable.update { it.copy(busy = true, device = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视", personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
+        mutable.update { it.copy(busy = true, device = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视", personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
         val bridge = remote?.let { RemoteBindingClient(it, SecretStore(app), RemoteNodeService.core(app)) }; remoteClient = bridge
         val session = AdbClient(AdbTls::upgrade, if(bridge != null) ({ _: Endpoint -> bridge.openAdb { operation?.ensureActive() } }) else null); client = session
         operation = viewModelScope.launch {
@@ -1029,7 +1030,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     if (media > 0) message = "已确认 $media 个素材加入电视资料库  $message"
                     dao.updateTask(it, if (sent && !confirmedNoChange) "UNKNOWN" else if (media > 0 && confirmedNoChange) "PARTIAL" else "FAILED", message, sent, device.key, System.currentTimeMillis())
                 }; finished = true }
-                if (confirmedNoChange) {
+                if (kind == "LIST_FILES" && e is DirectoryAccessException) {
+                    if (client === session) mutable.update { it.copy(busy = false, error = message, phase = if (it.remoteConnected) "远程已连接" else "局域网已连接", activeTask = null, progress = null) }
+                } else if (confirmedNoChange) {
                     if (client === session) mutable.update { it.copy(busy = false, error = message, phase = if(it.remoteConnected) "远程已连接" else "局域网已连接", activeTask = null, progress = null,
                         personalLink = it.personalLink.copy(status = if (e is SettingsConflict) "CONFLICT" else "REJECTED", loaded = false, snapshot = (e as? SettingsConflict)?.snapshot ?: it.personalLink.snapshot, message = message)) }
                 } else {
@@ -1046,8 +1049,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
     }
-    fun readFiles() = execute("LIST_FILES", "读取电视目录", summary = "已读取 Download 单层目录  未修改文件",
-        work = { session, device, _ -> require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }; session.listDownload() }, apply = { result -> mutable.update { it.copy(files = result, filesRead = true) } })
+    fun readFiles(path: String = mutable.value.fileDirectory) {
+        runCatching { RemotePaths.directory(path) }.onFailure { mutable.update { s -> s.copy(error = "电视目录路径无效") }; return }
+        execute("LIST_FILES", "读取电视目录", summary = "已读取电视目录 $path  未修改文件",
+            work = { session, device, _ -> require(device.user == 0) { "非零用户的共享存储映射尚未适配，保持只读" }; session.listDirectory(path) },
+            apply = { result -> mutable.update { it.copy(files = result, filesRead = true, fileDirectory = path) } })
+    }
     fun checkConnection() = execute("CHECK_CONNECTION", "检查管理连接", summary = "握手后的设备身份与当前用户已重新读回  未修改电视",
         work = { session, device, _ -> session.inspect(device.endpoint).also { require(it.key == device.key) { "当前会话的设备身份已变化，请重新连接核对" } } },
         apply = { device -> mutable.update { it.copy(device = device) } })
@@ -1115,7 +1122,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 val count = session.pullDownload(path, sink, length) {}
                 require(count == length && MessageDigest.isEqual(expected, actual.digest())) { "电视文件校验未通过，保留为结果待核对" }
                 session.listDownload()
-            }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true) } })
+            }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true, fileDirectory = RemotePaths.DOWNLOAD) } })
     }
     fun deleteFile(file: RemoteFile, expectedDeviceKey: String) {
         if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新核对删除目标") }; return }
@@ -1125,14 +1132,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 val current = session.listDownload().firstOrNull { it.path == file.path }
                 require(file.regular && current == file) { "文件状态已变化，请刷新后重新核对" }
                 sent(file.path, "mode=${file.mode} bytes=${file.bytes} mtime=${file.modified}", "目标单文件不存在  无数据恢复"); session.deleteDownload(file); session.listDownload()
-            }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true) } })
+            }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true, fileDirectory = RemotePaths.DOWNLOAD) } })
     }
     fun disconnect(reason: String = "已断开手机连接") {
         phoneEpoch++
         personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(device = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
+        mutable.update { it.copy(device = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
             mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }

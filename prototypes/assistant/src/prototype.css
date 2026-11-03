@@ -141,6 +141,10 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-empty.compact { padding: 25px 10px; }
 .qt-path { display: flex; align-items: center; gap: 8px; color: var(--qt-muted); font-size: 12px; padding: 10px 0; margin-bottom: 7px; }
 .qt-path svg { width: 16px; height: 16px; }
+.qt-breadcrumbs { flex-wrap: wrap; gap: 0; padding: 0; }
+.qt-breadcrumbs > span { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
+.qt-app .qt-breadcrumbs button { min-height: 48px; min-width: 48px; max-width: 100%; border: 0; padding: 8px 6px; background: none; color: var(--qt-accent); font-size: 12px; overflow-wrap: anywhere; }
+.qt-app .qt-breadcrumbs button[aria-current="location"] { color: var(--qt-muted); }
 .qt-file-list .qt-row { min-height: 68px; }
 .qt-file-preview { display: block; width: 100%; max-height: 250px; object-fit: contain; margin: 20px 0 24px; }
 .qt-file-name { font-size: 23px !important; overflow-wrap: anywhere; }

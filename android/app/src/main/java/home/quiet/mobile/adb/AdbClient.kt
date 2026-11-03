@@ -90,9 +90,24 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         if (code != 0) throw CommandRejectedException(code)
         return raw.substring(0, result.range.first).trim()
     }
-    @Synchronized fun listDownload(): List<RemoteFile> {
-        checked("test -d /sdcard/Download && test -r /sdcard/Download")
-        return openService("sync:").use { SyncProtocol(it.input, it.output).list("/sdcard/Download") }
+    @Synchronized fun listDirectory(path: String): List<RemoteFile> {
+        RemotePaths.directory(path)
+        checkDirectory(path)
+        val files = openService("sync:").use { SyncProtocol(it.input, it.output).list(path) }
+        // Legacy LIST can end without entries when a mount disappears. Recheck before showing empty.
+        if (files.isEmpty()) checkDirectory(path)
+        return files
+    }
+    @Synchronized fun listDownload(): List<RemoteFile> = listDirectory(RemotePaths.DOWNLOAD)
+    private fun checkDirectory(path: String) {
+        val quoted = RemotePaths.quote(path)
+        val status = checked("if test ! -d $quoted; then echo QT_DIR_UNAVAILABLE; elif test ! -r $quoted || test ! -x $quoted; then echo QT_DIR_DENIED; elif (cd $quoted && ls -a . >/dev/null 2>&1); then echo QT_DIR_OK; else echo QT_DIR_DENIED; fi")
+        when (status) {
+            "QT_DIR_OK" -> Unit
+            "QT_DIR_DENIED" -> throw DirectoryAccessException("无权限读取此目录，请选择其他目录")
+            "QT_DIR_UNAVAILABLE" -> throw DirectoryAccessException("目录不存在、未挂载或不可访问，请返回上一级核对")
+            else -> throw IOException("目录可读状态无法核对，未将其显示为空目录")
+        }
     }
     @Synchronized fun pullDownload(path: String, output: OutputStream, limit: Long, progress: (Long) -> Unit): Long {
         RemotePaths.download(path)
