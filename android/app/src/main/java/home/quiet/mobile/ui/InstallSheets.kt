@@ -44,10 +44,15 @@ import home.quiet.mobile.task.*
             Text(state.phase, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 16.dp))
             androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), color = c.accent, trackColor = c.soft)
         }
-        if (plan != null) { QtGap(); QtButton("确认安装", enabled = !state.busy && device?.uniqueIdentity == true) { model.installPrepared(); if (sheet == "home-plan") show("home-progress") else close() } }
+        if (plan != null) { QtGap(); QtButton("确认安装", enabled = !state.busy && device?.uniqueIdentity == true && !state.hasPendingDesktopWrite()) { model.installPrepared(); if (sheet == "home-plan") show("home-progress") else close() } }
         else {
             if (artifact != null) { QtGap(); QtButton("核对安装条件", enabled = !state.busy && device != null && !artifact.splitRequired, onClick = model::prepareInstall) }
             if (sheet == "home-plan" && artifact == null) { QtGap(); QtButton("获取官方适配包", enabled = !state.busy && device != null, onClick = model::prepareRecommended) }
+        }
+        if(state.hasPendingDesktopWrite()) {
+            QtGap(QtSpacing.Related)
+            QtNotice("有结果未知的写入。先读取实际结果，不会重复安装。",true)
+            QtTextButton("重新核对安装与桌面",enabled=!state.busy,onClick=model::readInstallation)
         }
         QtGap(QtSpacing.Related)
         QtButton("选择本地 APK", secondary = true, enabled = !state.busy, onClick = pick)
@@ -63,6 +68,7 @@ import home.quiet.mobile.task.*
             } ?: androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 16.dp), color = c.accent, trackColor = c.soft)
         }
         state.device?.let { QtRow(it.model, "当前用户 ${it.user}", icon = Glyph.Tv, last = true) }
+        if(!state.busy && state.hasPendingDesktopWrite()) QtNotice("现场尚未与原记录匹配。保留待核对状态，请勿重复安装或更改桌面。",true)
         state.error?.let { QtNotice(it, true) }
         QtGap()
         if (!state.busy && state.device == null) QtButton("重新连接并核对") { show("home-connect") }
@@ -84,7 +90,7 @@ import home.quiet.mobile.task.*
         if (state.busy) Text(state.phase, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
         state.error?.let { QtNotice(it, true) }
         QtGap()
-        QtButton("保存并继续", enabled = !state.busy && state.setup != null && (!defaultHome || state.homeSupported)) {
+        QtButton("保存并继续", enabled = !state.busy && state.setup != null && !state.hasPendingDesktopWrite() && (!defaultHome || state.homeSupported)) {
             val setup = state.setup ?: return@QtButton
             val choice = defaultHome
             val nextHome = if (choice) setup.desiredHome else setup.originalHome

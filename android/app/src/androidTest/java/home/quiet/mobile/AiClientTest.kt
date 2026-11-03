@@ -63,4 +63,38 @@ class AiClientTest {
         Peer{delta("第一段")+delta("后续")+end()}.use{peer->client(peer).use{c->var calls=0;try{c.ask("问题","无设备资料",{}){calls++;c.close()};fail("cancelled")}catch(_:Exception){};assertEquals(1,calls)}}
         Peer{"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"function\":{\"name\":\"shell\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"}.use{peer->client(peer).use{c->try{c.ask("问题","无设备资料");fail("No text")}catch(e:IllegalArgumentException){assertTrue(e.message.orEmpty().contains("未执行"))}}}
     }
+    private fun toolDelta(id:String?=null,name:String?=null,args:String="",index:Int=0):String {
+        val function=JSONObject().put("arguments",args)
+        if(name!=null)function.put("name",name)
+        val call=JSONObject().put("index",index).put("function",function)
+        if(id!=null)call.put("id",id).put("type","function")
+        return "data: "+JSONObject().put("choices",JSONArray().put(JSONObject().put("index",0).put("delta",JSONObject().put("tool_calls",JSONArray().put(call))))).toString()+"\n\n"
+    }
+    @Test fun toolModeAssemblesFragmentsAndAdvertisesOnlyArgumentFreeInstallActions(){
+        Peer{toolDelta("call_1","read_installation","{")+toolDelta(args="}")+end("tool_calls")}.use{peer->client(peer).use{c->
+            val result=c.askTurn("帮我安装","已预览资料",true)
+            assertEquals(InstallTool.ReadInstallation,result.toolCall?.tool)
+            assertTrue(result.complete)
+        };val body=peer.body!!;assertFalse(body.getBoolean("parallel_tool_calls"));assertEquals(7,body.getJSONArray("tools").length());assertFalse(body.toString().contains(peer.key))}
+    }
+    @Test fun incompleteAndMismatchedToolStreamsNeverBecomeExecutable(){
+        val cases=listOf(
+            toolDelta("call_1","read_installation","{}"),
+            toolDelta("call_1","read_installation","{}")+end("stop"),
+            toolDelta("call_1","read_installation","{}",1)+end("tool_calls"),
+            toolDelta("call_1","shell","{}")+end("tool_calls"),
+            toolDelta("call_1","install_quiet_tv","{\"package\":\"vendor.home\"}")+end("tool_calls"),
+            toolDelta("call_1","verify_usage","{\"result\":\"PASS\"}")+end("tool_calls")
+        )
+        for(stream in cases)Peer{stream}.use{peer->client(peer).use{c->assertThrows(Exception::class.java){c.askTurn("问题","已预览资料",true)}}}
+    }
+    @Test fun nativeToolsNeverAcceptCommandsDeviceAddressesOrProviderChosenRoutes(){
+        for(tool in InstallTool.entries) {
+            assertEquals(tool,InstallTools.parse("call_1",tool.wireName," {} ").tool)
+            for(args in listOf("{\"command\":\"reboot\"}","{\"host\":\"192.0.2.1\"}","{\"route\":\"delete\"}","[]","{} trailing"))
+                assertThrows(Exception::class.java){InstallTools.parse("call_1",tool.wireName,args)}
+        }
+        assertThrows(Exception::class.java){InstallTools.parse("call_1","disable_launcher","{}")}
+    }
+
 }

@@ -22,6 +22,8 @@ public interface AssistantDao {
     @Query("UPDATE tasks SET deviceKey=:deviceKey, androidUser=:user WHERE id=:id")
     void identifyTask(long id, String deviceKey, int user);
     @Query("SELECT * FROM tasks ORDER BY id DESC LIMIT 100") List<TaskEntry> tasks();
+    @Query("SELECT * FROM tasks WHERE deviceKey=:deviceKey AND androidUser=:user AND sent=1 AND writeOperation=1 AND kind IN ('INSTALL_APK','CONFIGURE_HOME','RESTORE_HOME') AND state IN ('UNKNOWN','SENT','READING','PREPARING','RUNNING') ORDER BY id DESC")
+    List<TaskEntry> pendingDesktopWrites(String deviceKey, int user);
     @Query("SELECT * FROM devices ORDER BY readAt DESC LIMIT 10") List<DeviceEntry> devices();
     @Insert(onConflict = OnConflictStrategy.REPLACE) void saveDevice(DeviceEntry device);
     @Query("UPDATE tasks SET state = CASE WHEN writeOperation AND sent THEN 'UNKNOWN' ELSE 'INTERRUPTED' END, detail='上次任务已中断，重新连接后核对', updatedAt=:now WHERE state IN ('PREPARING','CONNECTING','AUTHORIZING','READING','RUNNING')")

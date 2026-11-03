@@ -173,5 +173,40 @@ class ProtocolTest {
             } finally { executor.shutdownNow() }
         }
     }
+    @Test fun unsupportedHomeLookupRemainsReadOnlyAndKeepsOtherQueriesUsable() {
+        ServerSocket(0).use { listener ->
+            val executor=Executors.newSingleThreadExecutor()
+            try {
+                val server=executor.submit { listener.accept().use { socket ->
+                    socket.soTimeout=5000
+                    val input=socket.getInputStream();val output=socket.getOutputStream()
+                    AdbPacket.readFrom(input);AdbPacket(AdbPacket.CNXN,0x01000000,4096).writeTo(output)
+                    repeat(4) { index ->
+                        val open=AdbPacket.readFrom(input);assertEquals(AdbPacket.OPEN,open.command)
+                        val command=open.payload.toString(Charsets.UTF_8)
+                        assertFalse(command.contains("set-home-activity --user"))
+                        val response=when(index) {
+                            0 -> {assertEquals("shell:cmd package help\u0000",command);"unknown command set-home-activity"}
+                            1 -> {assertEquals("shell:cmd package help\u0000",command);"  set-home-activity [--user USER_ID] TARGET"}
+                            2 -> {assertTrue(command.contains("resolve-activity --brief --user 10"));"rejected\n"+Regex("QT[a-f0-9]{32}").find(command)!!.value+":1"}
+                            else -> {assertEquals("shell:getprop ro.product.cpu.abilist\u0000",command);"arm64-v8a,armeabi-v7a"}
+                        }
+                        AdbPacket(AdbPacket.OKAY,99,open.arg0).writeTo(output)
+                        AdbPacket(AdbPacket.WRTE,99,open.arg0,(response+"\n").toByteArray()).writeTo(output)
+                        assertEquals(AdbPacket.OKAY,AdbPacket.readFrom(input).command)
+                        AdbPacket(AdbPacket.CLSE,99,open.arg0).writeTo(output)
+                    }
+                } }
+                AdbClient().use { client ->
+                    client.connect(Endpoint("127.0.0.1",listener.localPort),identity()){}
+                    assertFalse(client.canSetHome(19))
+                    assertFalse(client.canSetHome(28));assertTrue(client.canSetHome(28))
+                    assertNull(client.defaultHome(10,28))
+                    assertEquals(listOf("arm64-v8a","armeabi-v7a"),client.supportedAbis())
+                }
+                server.get(10,TimeUnit.SECONDS)
+            } finally {executor.shutdownNow()}
+        }
+    }
     private fun identity() = AdbIdentity(KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair())
 }

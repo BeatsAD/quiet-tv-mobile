@@ -61,6 +61,10 @@ ANDROID_SERIAL=<手机序列号> ./gradlew :app:connectedDebugAndroidTest
 
 该命令只用于授权的手机；测试安装仅涉及手机助手及其测试包，不包含电视APK。测试结果和截图保留在本仓库忽略的`output/`及本工程`build/`。
 
+## 安装流程与AI工具更新（独立分支）
+
+构建41来自本地main `138079a`上的`codex/ai-install-workflow`，仅在手机模拟器测试，不覆盖实体手机或包含主工作目录尚未提交的多电视修改。首页可自动核对并准备官方适配包，AI协助默认为关闭；开启后可读取当前安装状态、准备包并转入原有写入确认。厂商接管与ADB保持未解锁。详见[安装闭环记录](../docs/AI_INSTALL_WORKFLOW.zh-CN.md)。
+
 ## 已实现的职责
 
 - Compose五入口、深浅色、真实系统Insets、返回、文件选择器和明确的不可用状态。

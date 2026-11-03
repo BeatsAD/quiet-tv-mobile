@@ -205,11 +205,12 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     @Synchronized fun defaultHome(user: Int, api: Int): String? {
         require(user >= 0)
         if (api < 24) return null // older default-HOME routes require firmware-specific evidence.
-        val output = checked("cmd package resolve-activity --brief --user $user -a android.intent.action.MAIN -c android.intent.category.HOME")
+        val output = try { checked("cmd package resolve-activity --brief --user $user -a android.intent.action.MAIN -c android.intent.category.HOME") }
+            catch (_: CommandRejectedException) { return null }
         val components = output.lineSequence().map { it.trim() }.filter { '/' in it && it.none(Char::isWhitespace) }.toList()
         return components.singleOrNull()?.let(PackageState::component)?.takeUnless { it.contains("ResolverActivity") }
     }
-    @Synchronized fun canSetHome(api: Int): Boolean = api >= 24 && readShell("cmd package help").contains("set-home-activity")
+    @Synchronized fun canSetHome(api: Int): Boolean = api >= 24 && Regex("(?m)^\\s*set-home-activity(?:\\s|$)").containsMatchIn(readShell("cmd package help"))
     @Synchronized fun setHome(component: String, user: Int) {
         PackageState.component(component); require(user >= 0)
         checked("cmd package set-home-activity --user $user " + RemotePaths.quote(component))
