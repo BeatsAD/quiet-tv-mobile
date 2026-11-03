@@ -40,6 +40,7 @@ class ConfirmationUiTest {
     private fun capture(name: String) {
         val directory = requireNotNull(ui.activity.getExternalFilesDir("confirmation"))
         ui.waitForIdle()
+        android.os.SystemClock.sleep(350)
         File(directory, "$name.png").outputStream().use { InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     private val device = DeviceSnapshot("a".repeat(64), "qa", "受控设备", 28, "9", "arm64-v8a", 0, Endpoint.parse("127.0.0.1", "5555"), 1, true)

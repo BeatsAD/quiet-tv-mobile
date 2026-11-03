@@ -120,7 +120,7 @@ internal fun confirmationDevice(state: AssistantState): List<Pair<String, String
                                 Text(label, color = muted, fontSize = 13.sp, lineHeight = 20.sp)
                                 Text(value, color = c.ink, fontSize = 13.sp, lineHeight = 20.sp)
                             } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(label, Modifier.width(56.dp), color = muted, fontSize = 13.sp, lineHeight = 20.sp)
+                                Text(label, Modifier.width(56.dp * density.fontScale), color = muted, fontSize = 13.sp, lineHeight = 20.sp)
                                 Text(value, Modifier.weight(1f), color = c.ink, fontSize = 13.sp, lineHeight = 20.sp)
                             }
                         }
