@@ -32,7 +32,7 @@ internal fun connectionGlyph(status: ConnectionStatus) = when (status.tone) {
     ConnectionTone.Neutral -> Glyph.Link
 }
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun ConnectionSummary(status: ConnectionStatus, method: ConnectionMethod, modifier: Modifier = Modifier, details: String? = null) {
+@Composable fun ConnectionSummary(status: ConnectionStatus, method: ConnectionMethod, modifier: Modifier = Modifier, details: String? = null, showMethod: Boolean = true) {
     val color = connectionColor(status)
     val muted = connectionColor(ConnectionStatus.Disconnected)
     FlowRow(modifier.semantics { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -40,7 +40,7 @@ internal fun connectionGlyph(status: ConnectionStatus) = when (status.tone) {
             QtIcon(connectionGlyph(status), color = color, size = 16.dp)
             Text(status.label, color = color, fontSize = 14.sp)
         }
-        Text("方式  ${method.label}", color = muted, fontSize = 14.sp)
+        if (showMethod) Text("方式  ${method.label}", color = muted, fontSize = 14.sp)
         if (details != null) Text(details, color = muted, fontSize = 12.sp)
     }
 }

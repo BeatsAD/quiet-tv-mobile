@@ -152,7 +152,7 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
             sheet = null
         }
         val connectionContent: @Composable () -> Unit = {
-            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(vertical = 16.dp))
+            if (state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)) QtNotice(state.connectionStatus.hint, true)
             CompositionLocalProvider(LocalPrototypeColors provides c.copy(muted = if (c.ink == Color.Black) Color(0xFF63636B) else c.muted)) {
                 ProvideTextStyle(LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold)) {
                     QtSegments(listOf("自动搜索", "IP 连接"), if (auto) "自动搜索" else "IP 连接") { auto = it == "自动搜索"; pairing = false; pairCode = ""; if (!auto) model.stopSearch() }
@@ -182,13 +182,16 @@ internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
                 if (state.cached != null) QtTextButton("使用上次连接地址") { state.cached?.let { host = it.host; port = it.port.toString() } }
             }
             state.error?.let { QtNotice(it, true) }
-            QtTextButton("如何开启电视 ADB") { go("adb-guide") }
+            if ((auto && !state.searching && state.discoveries.isEmpty()) || state.connectionStatus == ConnectionStatus.Failed || state.error != null) {
+                QtTextButton("如何开启电视 ADB") { go("adb-guide") }
+            }
         }
         val authorizationContent: @Composable () -> Unit = {
-            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(vertical = 16.dp))
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(vertical = 16.dp), showMethod = false)
             Text(state.connectionStatus.hint, color = c.muted, fontSize = 14.sp)
             QtRow("目标地址", value = "$host:$port", last = true)
             state.error?.let { QtNotice(it, true) }
+            if (state.connectionStatus == ConnectionStatus.Failed || state.error != null) QtTextButton("如何开启电视 ADB") { go("adb-guide") }
             if (!state.busy) QtButton(if (pairing) "返回核对配对信息" else "重新连接") { if (pairing) go("connect") else networkAction("connect") }
             QtTextButton("取消连接") { model.disconnect(); pairCode = ""; if (route == "home") sheet = "home-connect" else back() }
         }

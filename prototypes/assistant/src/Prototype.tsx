@@ -136,11 +136,11 @@ const connectionStates: Record<ConnectionStatus, { label: string; tone: string; 
   pending: { label: "结果待核对", tone: "warning", icon: ExclamationTriangleIcon, hint: "先重新连接并核对上次操作结果" },
 };
 const connectionInProgress = (status: ConnectionStatus) => ["connecting", "pairing", "verifying", "authorization"].includes(status);
-function ConnectionSummary({ status, method, children }: { status: ConnectionStatus; method: "lan" | "remote"; children?: ReactNode }) {
+function ConnectionSummary({ status, method, children, showMethod = true }: { status: ConnectionStatus; method: "lan" | "remote"; children?: ReactNode; showMethod?: boolean }) {
   const value = connectionStates[status]; const Icon = value.icon;
   return <div className="qt-connection-summary" role="status" aria-live="polite" data-connection-status={status}>
     <span className="qt-connection-state" data-tone={value.tone} aria-label="连接状态"><Icon aria-hidden="true" />{value.label}</span>
-    <span className="qt-connection-method" aria-label="连接方式">方式  {method === "lan" ? "局域网" : "远程"}</span>{children}
+    {showMethod && <span className="qt-connection-method" aria-label="连接方式">方式  {method === "lan" ? "局域网" : "远程"}</span>}{children}
   </div>;
 }
 type Tab = "home" | "personal" | "apps" | "files" | "tools";
@@ -619,7 +619,7 @@ export default function Prototype() {
 
   function connectionContent() {
     return <div className="qt-connection-compact">
-      <ConnectionSummary status={status} method={connection} />
+      {(status === "interrupted" || status === "pending") && <Notice warning>{connectionView.hint}</Notice>}
       <div className="qt-segment" aria-label="查找设备方式">{["自动搜索", "IP 连接"].map(value => <button key={value} aria-pressed={connectionMode === value} onClick={() => { keyboard.hide(); setConnectionMode(value); setPairingRequired(false); setError(""); if (!connected) setConnectionStatus("disconnected"); }}>{value}</button>)}</div>
       {connectionMode === "自动搜索" ? <>
         {discovering ? <p className="qt-caption" role="status">正在搜索附近的电视…</p> : <div className="qt-group"><Row icon={DesktopIcon} title="客厅索尼电视" detail="192.168.124.10:5555" onClick={connectDiscoveredTv} /></div>}
@@ -632,15 +632,16 @@ export default function Prototype() {
         <Primary onClick={submitConnection}>{pairingRequired ? "配对并连接" : "连接电视"}</Primary>
       </>}
       {error && <p className="qt-error" role="alert">{error}</p>}
-      <button className="qt-text-button" onClick={() => openAdbGuide("enable")}>如何开启电视 ADB</button>
+      {(status === "failed" || !!error) && <button className="qt-text-button" onClick={() => openAdbGuide("enable")}>如何开启电视 ADB</button>}
     </div>;
   }
 
   function authorizationContent() {
-    return <div className="qt-connection-compact"><ConnectionSummary status={status} method={connection} />
+    return <div className="qt-connection-compact"><ConnectionSummary status={status} method={connection} showMethod={false} />
       <p className="qt-caption">{connectionView.hint}</p>
       <Row title={connectViaRemote ? "目标电视" : "目标地址"} value={connectViaRemote ? "客厅索尼电视" : `${ip}:${port}`} />
       {error && <p className="qt-error" role="alert">{error}</p>}
+      {(status === "failed" || !!error) && <button className="qt-text-button" onClick={() => openAdbGuide("enable")}>如何开启电视 ADB</button>}
       {status === "authorization" && <Primary onClick={completeConnection}>已在电视允许，继续连接</Primary>}
       <button className="qt-text-button" onClick={() => { disconnectConnection(pairingRequired && connectionInProgress(status) ? "pending" : "disconnected"); setPairCode(""); if (sheet === "home-authorize") setSheet("home-connect"); else setPage(connectViaRemote ? "remote-status" : "connect"); setConnectViaRemote(false); }}>取消连接</button>
     </div>;
