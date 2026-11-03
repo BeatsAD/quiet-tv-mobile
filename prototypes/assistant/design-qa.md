@@ -267,3 +267,17 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 证据位于本地忽略目录 `evidence/completion-tv/iphone-dark.png`、`iphone-light.png`、`pixel-light.png`。本轮只检查成功态与大图入口，未重复安装与中断流程。
 
 `npm run build`（含运行时完整性检查）与Git空白检查通过，28个受保护文件保持完整。此轮没有接入ADB或读取实时电视；所用画面是历史截图，不代表此刻电视状态。功能方案已明确正式实现读取新截图及失败/断连/过期画面的边界。
+
+## 2026-11-03 ADB 开启指引按品牌整理
+
+将开启页原来的四项通用说明改为 12 个横向 Tab：通用、索尼、小米 / Redmi、TCL / 雷鸟、海信 / Vidda、创维 / 酷开、海尔 / 模卡、长虹 / CHiQ、康佳 / KKTV、乐视、OPPO、极米。每项展示适用系统 / 机型、编号步骤与差异说明。连接和授权、固定提交的 GitHub 来源按需展开，关闭与现场确认页面保留原交互。
+
+- 浏览器逐项点击 12 个品牌，单一选中状态与对应文案均正确；End / Home 键切至最后 / 第一项。
+- 横向真实拖动让品牌 Carousel 的 scrollLeft 从 0 变为约 334px，未误触选中；从标签区域纵向拖动让父级 mobile-scroll 滚动约 62px。
+- 展开连接及来源说明后，配对端口 / 连接端口文案和来源链接可见；主按钮实际返回现有连接页，未自动创建连接成功状态。
+- 已查看 iPhone 深浅色、Pixel 10 浅色 / 深色品牌页面。Pixel 正文 clientWidth / scrollWidth 均为 395px；12 个标签最小高度均为 48px。
+- 原型和 Android 的品牌、步骤、注意项、来源及连接文案通过一次性字符串核对，内容一致。
+- `npm run check:runtime`、`npm run build` 与 Git 空白检查通过，28 个受保护文件保持完整；既有 JS 体积提示保留。Android `:app:compileDebugKotlin` 通过。
+- 截图在本仓库忽略目录 `output/adb-brand-guide/pixel-light.png`、`pixel-dark.png`。来源与不确定性见[整理记录](../../docs/ADB_GUIDE_SOURCES.zh-CN.md)。
+
+本次验证是浏览器交互、内容核对和 Android 源码编译；未构建交付 APK、安装手机或验证电视，不把社区机型记录写成本项目真机验收。

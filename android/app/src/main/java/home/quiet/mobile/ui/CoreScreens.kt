@@ -76,7 +76,6 @@ import home.quiet.mobile.task.*
     QtButton(if (d == null) "连接电视" else "查看安装与配置", onClick = action)
 }
 @Composable fun AdbScreens(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
-    val c = LocalPrototypeColors.current
     var diagnostics by rememberSaveable { mutableStateOf(false) }
     when (route) {
         "adb" -> {
@@ -111,17 +110,7 @@ import home.quiet.mobile.task.*
             QtButton("请求关闭网络 ADB", danger = true, enabled = false) {}
             QtButton("在电视上手动关闭", secondary = true) { go("adb-guide") }
         }
-        "adb-guide" -> {
-            QtHeading("在电视上开启 ADB", "使用实体遥控器操作，入口以型号和固件为准。")
-            listOf("找到开发者选项" to "在电视设置中查找；部分品牌使用独立调试入口。", "开启对应调试通道" to "网络调试、USB 调试与无线配对不是同一开关。仅开启 USB 调试不保证 IP 可连接。", "记下地址与端口" to "支持无线配对的电视分别提供配对端口和连接端口，不能固定写成 5555。", "返回手机连接并授权" to "连接后在电视上允许本手机，再核对设备身份。").forEachIndexed { i, (title, detail) ->
-                Row(Modifier.heightIn(min = 85.dp).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Box(Modifier.size(30.dp).border(1.dp, c.line, RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) { Text("${i + 1}", color = c.muted, fontSize = 14.sp) }
-                    Column { Text(title, color = c.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium); Text(detail, color = c.muted, fontSize = 12.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 5.dp)) }
-                }
-            }
-            QtNotice("没有已授权的 ADB、系统权限或厂商管理接口时，手机不能远程开启电视 ADB。")
-            QtButton("已在电视开启，去连接") { go("connect") }
-        }
+        "adb-guide" -> AdbGuideScreen { go("connect") }
     }
 }
 @Composable fun RecoveryScreen(route: String, state: AssistantState, go: (String) -> Unit, restore: () -> Unit, openApp: (String) -> Unit) {

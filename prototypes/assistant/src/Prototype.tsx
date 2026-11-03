@@ -12,6 +12,114 @@ import {
 } from "@radix-ui/react-icons";
 import { BottomSheet, Carousel, KeyboardInput, KeyboardTextarea, MobileScroll, useKeyboard, useKeyboardInsets } from "./mobile";
 
+type AdbBrandGuide = { id: string; brand: string; scope: string; steps: [string, string][]; note: string; sources: { name: string; url: string }[] };
+// Curated GitHub documentation, reviewed 2026-11-03. See docs/ADB_GUIDE_SOURCES.zh-CN.md.
+const adbBrandGuides: AdbBrandGuide[] = [
+  { id: "generic", brand: "通用", scope: "原生 Android TV / Google TV",
+    steps: [
+      ["进入关于页面", "打开「设置 → 系统 → 关于」；部分电视为「设置 → 设备偏好设置 → 关于」。"],
+      ["解锁开发者选项", "选中「内部版本号 / Android TV OS build」，连续按确认键 7 次，直到提示已成为开发者。不要点击「Android 版本」。"],
+      ["开启调试", "返回上一级，进入「开发者选项」，开启电视提供的「ADB 调试」「网络调试」或「USB 调试」。仅有无线调试时，按下方配对说明操作。"],
+    ], note: "仅适用于安卓系统。三星 Tizen、LG webOS、Roku 和海外 VIDAA Linux 不能使用这套 ADB 方法。",
+    sources: [{"name":"Aerial 分品牌指引","url":"https://github.com/pengchujin/aerial-tv/blob/d8c8ef57a1ef4fe80f536156122d46358b99ef35/docs/devices/adb-by-brand.md"}] },
+  { id: "sony", brand: "索尼", scope: "BRAVIA 安卓电视及 Google TV",
+    steps: [
+      ["找到内部版本号", "打开「设置 → 系统 → 关于」；较早系统为「设备偏好设置 → 关于」。选中「内部版本号 / Android TV OS build」。"],
+      ["开启开发者选项", "连续按确认键 7 次，出现开发者提示后，返回「系统」或「设备偏好设置」。"],
+      ["选择调试方式", "进入「开发者选项」，开启「ADB 调试」或「网络调试」；有些固件显示「USB 调试」。若只有「无线调试」，打开后使用配对码连接。"],
+    ], note: "部分升级至 Android 14 的 BRAVIA 仅提供无线配对。以实际开关为准，不能沿用旧系统的 5555 直连方式。",
+    sources: [{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/sony.json"},{"name":"Aerial 分品牌指引","url":"https://github.com/pengchujin/aerial-tv/blob/d8c8ef57a1ef4fe80f536156122d46358b99ef35/docs/devices/adb-by-brand.md"}] },
+  { id: "xiaomi", brand: "小米 / Redmi", scope: "国行 MIUI TV、澎湃 OS 电视与小米盒子",
+    steps: [
+      ["解锁开发者模式", "打开「设置 → 关于 / 关于电视」，选中「产品型号」或「版本号」，连续按确认键，直到出现开发者模式提示。"],
+      ["允许 ADB 调试", "返回「设置 → 账号与安全」，将「ADB 调试」设为允许。"],
+      ["找不到开关时", "先确认已解锁开发者模式，再查看「设置 → 更多设置 → 开发者选项」中的「USB 调试」和「网络调试 / ADB 调试」。"],
+    ], note: "海外 Android TV / Google TV 机型可查看「通用」Tab。允许安装未知来源应用与开启 ADB 是不同设置，本页只需处理调试。",
+    sources: [{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/xiaomi.json"},{"name":"Aerial 分品牌指引","url":"https://github.com/pengchujin/aerial-tv/blob/d8c8ef57a1ef4fe80f536156122d46358b99ef35/docs/devices/adb-by-brand.md"}] },
+  { id: "tcl", brand: "TCL / 雷鸟", scope: "国行 TCL、雷鸟及部分灵控系统",
+    steps: [
+      ["进入本机信息", "打开「设置 → 系统 → 关于本机 → 本机信息」；部分固件为「设置 → 关于 → 本机信息」。"],
+      ["显示隐藏入口", "停留在本机信息页面，快速依次按遥控器「上、下、左、右」，查看页面底部出现的「更多」或调试选项。"],
+      ["打开 ADB", "在「更多」或新增选项中打开「ADB」。部分灵控固件需先开启「商场模式」才能看到开关；先记录原状态，用后恢复并核对。"],
+    ], note: "海外 Google TV 可按「通用」步骤。Q10M、Q10L、鹤 6 Ultra 等部分固件可能没有配对码入口，不能套用 5555；这类有线前置流程需另按具体型号核对。",
+    sources: [{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/tcl.json"},{"name":"Aerial 分品牌指引","url":"https://github.com/pengchujin/aerial-tv/blob/d8c8ef57a1ef4fe80f536156122d46358b99ef35/docs/devices/adb-by-brand.md"}] },
+  { id: "hisense", brand: "海信 / Vidda", scope: "国行安卓 VIDAA 的部分老款机型",
+    steps: [
+      ["打开声音平衡", "进入「设置 → 声音 → 声音平衡」。若该项因杜比音效而置灰，先记录音效原状态，再临时关闭对应音效。"],
+      ["进入工厂菜单", "带数字键的遥控器：焦点停在「声音平衡」，输入 1969。无数字键的部分机型：交替按「确认」与「菜单」数轮，再按菜单键。"],
+      ["显示安卓设置", "仅在菜单与机型匹配时，记录「选项 → To Fac」原值，再由 U 改为 M。按该机型要求重启后，到「关于 → 本机信息」连按菜单键 3～5 次，进入安卓设置。"],
+      ["开启 USB 调试", "在安卓设置的「关于」中连按「版本号」7 次，返回「开发者选项」开启「USB 调试」。调试完成后核对先前记录的设置。"],
+    ], note: "此路径涉及工厂设置，仅供相符机型参考；菜单不同就停止。海外 Android TV / Google TV 使用「通用」步骤；海外 VIDAA Linux 不支持 Android ADB。",
+    sources: [{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/hisense.json"}] },
+  { id: "skyworth", brand: "创维 / 酷开", scope: "酷开 5.x、6.x、8.x 的部分安卓机型",
+    steps: [
+      ["停在本机信息页", "进入「设置 → 关于本机 / 版本信息 → 本机信息」，保持在这一页。"],
+      ["进入工程菜单", "依次按遥控器「上、上、下、下、左、右、左、右」。注意后半段是「左右左右」。"],
+      ["打开 ADB 开关", "在「通用设置」「常用开关」或「高级设置」中查找「ADB / Adbd Enable」，开启后用返回键退出。"],
+    ], note: "不修改工程菜单中的其他项目。酷开 7.x 的独立证据较少，AIOS / Coolita 不能按品牌套用；找不到相同菜单时先核对型号与系统。",
+    sources: [{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/skyworth.json"}] },
+  { id: "haier", brand: "海尔 / 模卡", scope: "部分非 YunOS 的安卓电视",
+    steps: [
+      ["打开信号源菜单", "按电视机身上的「信号源」键，停留在信号源选择界面。"],
+      ["进入隐藏菜单", "用遥控器依次按「左、左、上、右」。出现工厂菜单后继续。"],
+      ["只开启 ADB", "找到「ADB 调试开关」并开启；部分机型位于第二页「Other Option → adb debug」。随后按返回键退出。"],
+    ], note: "只修改 ADB 开关，不选择工厂复位。不同机型可能使用遥控器信源键；阿里 YunOS 版本不套用本流程。",
+    sources: [{"name":"Aerial 分品牌指引","url":"https://github.com/pengchujin/aerial-tv/blob/d8c8ef57a1ef4fe80f536156122d46358b99ef35/docs/devices/adb-by-brand.md"},{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/haier.json"}] },
+  { id: "changhong", brand: "长虹 / CHiQ", scope: "部分带 0816 工程入口的安卓机型",
+    steps: [
+      ["带数字键的遥控器", "切到一个信号源，按「菜单」，在菜单仍显示时输入 0816，查看是否出现工厂菜单。"],
+      ["无数字键的部分机型", "若菜单里有「情景模式 → 标准模式」，把焦点停在标准模式上，依次按「上、右、右」，在出现的软键盘中输入 0816。此步骤与上一步二选一。"],
+      ["打开调试", "只查找并开启「ADB / USB 调试」，随后退出工厂菜单。若机型已有正常的开发者选项，优先使用「通用」步骤。"],
+    ], note: "软键盘路径仅适用于具有相同菜单的 CHiQ 机型。不要改动工程菜单中的面板、校准或复位项目。",
+    sources: [{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/changhong.json"}] },
+  { id: "konka", brand: "康佳 / KKTV", scope: "部分易柚 YIUI 安卓电视",
+    steps: [
+      ["进入模拟电视信源", "将信号源切到「模拟电视 / TV」，按遥控器菜单键。"],
+      ["打开工厂菜单", "在普通菜单显示时，用遥控器数字键输入 2008。"],
+      ["查找调试开关", "早期易柚在工厂菜单中查找「ADB」；部分 YIUI 7 / 8 机型进入「远程调试」，开启「ADB 调试」和「ADBD 调试」。"],
+    ], note: "菜单位置依机型而异。易 AI 等系统没有可靠的统一入口；无数字键且无法输入时，不反复试码，也不额外开启 root 调试。",
+    sources: [{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/konka.json"}] },
+  { id: "letv", brand: "乐视", scope: "仅 Q85 / CV560 同代板卡的已记录路径",
+    steps: [
+      ["保留信号源浮层", "按「信号源」键，停在浮动选择菜单，不切入全屏信号源。"],
+      ["输入工程入口", "在浮层仍显示时，用数字键依次输入 2580，进入工厂菜单。"],
+      ["开启 ADB", "进入「其他选项」或「常用选项」，将「ADB / ADB 调试」设为开启，然后退出。来源记录的该板卡还需关机断电后重新开机生效。"],
+    ], note: "这条记录不代表老款 EUI 或其他乐视电视均可用。型号、板卡或菜单不符时停止，先查找对应固件资料。",
+    sources: [{"name":"sansheng-tv-adb","url":"https://github.com/sanshengai/sansheng-tv-adb/blob/f2058714d1cd3beb9b0a99e851836d09c392c509/data/brands/letv.json"}] },
+  { id: "oppo", brand: "OPPO", scope: "ColorOS TV 的部分机型，含 S1",
+    steps: [
+      ["选中设备型号", "打开「设置 → 系统 → 关于本机 → 设备型号」。"],
+      ["解锁开发者选项", "依次按遥控器「上、上、右、右」，再按确认，观察页面的剩余步骤提示。"],
+      ["开启调试", "返回「设置 → 系统 → 开发者选项」，打开「USB 调试」或该机显示的「ADB 调试」。"],
+    ], note: "IP 地址可在「设置 → 网络 → 已连接的网络」底部查看。仅有 USB 调试开关并不保证网络端口已经开放。",
+    sources: [{"name":"Aerial 分品牌指引","url":"https://github.com/pengchujin/aerial-tv/blob/d8c8ef57a1ef4fe80f536156122d46358b99ef35/docs/devices/adb-by-brand.md"}] },
+  { id: "xgimi", brand: "极米", scope: "仅 H3、Z7X 有所引来源的用户记录",
+    steps: [
+      ["核对具体型号", "先确认是 H3 或 Z7X；不能用这两款的记录推断其他极米或当贝投影的开启方法。"],
+      ["查看对应工具说明", "Aerial 的机型记录使用开源工具 z7x-adb。H3 通过极米手机 App 传入并安装，Z7X 通过 U 盘安装；由用户在投影端打开工具。"],
+      ["再核对连接", "工具运行后回到手机尝试连接。若没有可用调试端口，保留失败状态，继续查找该型号资料。"],
+    ], note: "系统设置中连按版本号可能无效。第三方工具需自行核对源码与安装来源，本助手不自动下载或安装。",
+    sources: [{"name":"Aerial 分品牌指引","url":"https://github.com/pengchujin/aerial-tv/blob/d8c8ef57a1ef4fe80f536156122d46358b99ef35/docs/devices/adb-by-brand.md"},{"name":"z7x-adb 开源工具","url":"https://github.com/code-ant/z7x-adb"}] },
+];
+const adbConnectionSteps: [string, string][] = [
+  [
+    "找到电视 IP",
+    "手机和电视接入同一可互通网络。在「设置 → 网络 → 已连接网络」查找电视的 IPv4 地址。"
+  ],
+  [
+    "按实际调试方式连接",
+    "网络 ADB 常见端口为 5555，以电视实际设置为准。若仅有 USB 调试且无法通过 IP 连接，可能需要机型专用的有线前置步骤。"
+  ],
+  [
+    "需要配对码时",
+    "打开「无线调试 → 使用配对码配对设备」，填写配对地址、配对端口和六位码。成功后再用无线调试主页面的连接端口；两个端口分别读取。"
+  ],
+  [
+    "确认本手机授权",
+    "回到手机连接；电视若出现调试授权提示，核对后允许本手机。已有电脑授权不能代替本手机授权。"
+  ]
+];
+
 type Theme = "dark" | "light";
 type Tab = "home" | "personal" | "apps" | "files" | "tools";
 type Page = Tab | "personal-wallpaper" | "personal-saver" | "personal-display" | "personal-greeting" | "connect" | "authorize" | "device" | "app-detail" | "file-detail" | "recovery" | "restore" | "restored" | "remote" | "remote-login" | "remote-bind" | "remote-tv-auth" | "remote-status" | "remote-check" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
@@ -124,6 +232,8 @@ export default function Prototype() {
   const [adbCloseResult, setAdbCloseResult] = useState<"idle" | "pending" | "confirmed">("idle");
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [adbGuideMode, setAdbGuideMode] = useState<"enable" | "disable">("enable");
+  const [adbGuideBrand, setAdbGuideBrand] = useState(0);
+  const adbGuide = adbBrandGuides[adbGuideBrand];
   const [installStage, setInstallStage] = useState(0);
   const [homeInstalling, setHomeInstalling] = useState(false);
   const [homeInterrupted, setHomeInterrupted] = useState(false);
@@ -605,18 +715,33 @@ export default function Prototype() {
         {!connected && adbCloseResult === "pending" && <Notice>请求已发送，连接已中断。结果保持待确认，不自动重试或显示成功。</Notice>}
       </div>;
       case "adb-guide": return <div className="qt-page-body">
-        <div className="qt-heading"><h1>{adbGuideMode === "enable" ? "在电视上开启 ADB" : "在电视上关闭与核对"}</h1><p>使用实体遥控器操作，入口以型号和固件为准。</p></div>
-        <div className="qt-step-list">{(adbGuideMode === "enable" ? [
-          ["找到开发者选项", "在电视设置中查找；部分品牌使用独立调试入口。"],
-          ["开启对应调试通道", "网络调试、USB 调试与无线配对不是同一开关。仅开启 USB 调试不保证 IP 可连接。"],
-          ["记下地址与端口", "支持无线配对的电视分别提供配对端口和连接端口，不能固定写成 5555。"],
-          ["返回手机连接并授权", "连接后在电视上允许本手机，再核对设备身份。"],
-        ] : [
+        <div className="qt-heading"><h1>{adbGuideMode === "enable" ? "在电视上开启 ADB" : "在电视上关闭与核对"}</h1><p>{adbGuideMode === "enable" ? "选择电视品牌，使用实体遥控器操作。入口以型号和固件为准。" : "使用实体遥控器操作，入口以型号和固件为准。"}</p></div>
+        {adbGuideMode === "enable" ? <>
+          <Carousel className="qt-adb-brand-carousel" ariaLabel="电视品牌">
+            <div className="qt-adb-brand-tabs" role="tablist" aria-label="电视品牌">
+              {adbBrandGuides.map((guide, index) => <button key={guide.id} id={`adb-tab-${guide.id}`} role="tab" className="qt-filter" aria-selected={adbGuideBrand === index} aria-controls="adb-brand-panel" tabIndex={adbGuideBrand === index ? 0 : -1} onClick={() => setAdbGuideBrand(index)} onKeyDown={event => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const next = event.key === "Home" ? 0 : event.key === "End" ? adbBrandGuides.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + adbBrandGuides.length) % adbBrandGuides.length;
+                setAdbGuideBrand(next);
+                const target = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
+                target?.focus(); target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+              }}>{guide.brand}</button>)}
+            </div>
+          </Carousel>
+          <section id="adb-brand-panel" role="tabpanel" aria-labelledby={`adb-tab-${adbGuide.id}`}>
+            <h2 className="qt-adb-scope">{adbGuide.scope}</h2>
+            <div className="qt-step-list">{adbGuide.steps.map(([title, detail], index) => <div key={title}><span className="qt-step-number">{index + 1}</span><div><strong>{title}</strong><small>{detail}</small></div></div>)}</div>
+            <Notice>{adbGuide.note}</Notice>
+          </section>
+          <details className="qt-adb-disclosure"><summary>连接与授权</summary><div className="qt-step-list">{adbConnectionSteps.map(([title, detail], index) => <div key={title}><span className="qt-step-number">{index + 1}</span><div><strong>{title}</strong><small>{detail}</small></div></div>)}</div><Notice>首次开启需在电视端操作，手机不能仅凭 IP 远程打开 ADB。</Notice></details>
+          <details className="qt-adb-disclosure"><summary>参考来源</summary><p className="qt-caption">按 GitHub 开源项目资料整理，未逐机型验证。菜单不一致时，先核对型号和固件。</p>{adbGuide.sources.map(source => <a key={source.url} href={source.url} target="_blank" rel="noreferrer">{source.name}<ChevronRightIcon /></a>)}</details>
+        </> : <div className="qt-step-list">{[
           ["进入电视调试设置", "请使用实体遥控器，已关闭的 ADB 无法用于再次开启自身。"],
           ["关闭网络调试通道", "按实际固件关闭网络调试或无线调试；如需停用 USB 调试，须另行关闭。"],
           ["核对电视显示的开关", "连接超时或手机断连不能单独作为已关闭的证据；撤销调试授权是另一项操作。"],
-        ]).map(([title, detail], index) => <div key={title}><span className="qt-step-number">{index + 1}</span><div><strong>{title}</strong><small>{detail}</small></div></div>)}</div>
-        <Notice>{adbGuideMode === "enable" ? "没有已授权的 ADB、系统权限或厂商管理接口时，手机不能远程开启电视 ADB。" : "请在电视上核对调试开关，再记录现场确认结果。"}</Notice>
+        ].map(([title, detail], index) => <div key={title}><span className="qt-step-number">{index + 1}</span><div><strong>{title}</strong><small>{detail}</small></div></div>)}</div>}
+        {adbGuideMode === "disable" && <Notice>请在电视上核对调试开关，再记录现场确认结果。</Notice>}
         {adbGuideMode === "enable" ? <Primary onClick={() => go("connect", connectViaRemote)}>已在电视开启，去连接</Primary> : <Primary onClick={() => { setConnected(false); setKeepAdb(false); setAdbCloseResult("confirmed"); addRecord("现场确认网络 ADB 关闭", "用户在电视端确认  非手机自动读回", "info"); go("adb"); }}>记录电视已关闭</Primary>}
       </div>;
       case "connect": return <div className="qt-page-body">
