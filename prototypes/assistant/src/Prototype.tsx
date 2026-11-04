@@ -350,6 +350,9 @@ export default function Prototype() {
   const [aiQuestion, setAiQuestion] = useState("");
   const [aiPlan, setAiPlan] = useState(false);
   const [aiTools, setAiTools] = useState(false);
+  const [searchKey, setSearchKey] = useState("");
+  const [searchConfigured, setSearchConfigured] = useState(false);
+  const [skillTask, setSkillTask] = useState<{ title: string; target: string; phase: "paused" | "waiting" } | null>(null);
   const [floating, setFloating] = useState(false);
   const [aiConfigured, setAiConfigured] = useState(false);
   const [model, setModel] = useState("");
@@ -396,8 +399,8 @@ export default function Prototype() {
   const remoteReturn = useRef<{ page: Page; tab: Tab; history: Page[] } | null>(null);
   const pendingConfirmation = useRef<Confirm | null>(null);
   pendingConfirmation.current = confirm;
-  const live = useRef({ homeInstalling, personal, personalConfirmed, page, greetingDraft, apiUrl, model });
-  live.current = { homeInstalling, personal, personalConfirmed, page, greetingDraft, apiUrl, model };
+  const live = useRef({ homeInstalling, personal, personalConfirmed, page, greetingDraft, apiUrl, model, activeTelevision, selectedApp });
+  live.current = { homeInstalling, personal, personalConfirmed, page, greetingDraft, apiUrl, model, activeTelevision, selectedApp };
   useEffect(() => { if (confirm?.valid && !confirm.valid()) setConfirm(null); });
   const feedbackReport = `QuietTV 助手反馈\n助手版本：${assistantVersion}\n\n问题描述：\n${feedback.trim()}${includeDevice ? "\n\n电视信息（上次读取）：\nSony KD-65X9000H\nBRAVIA VH1  Android 12 / API 31" : ""}`;
 
@@ -928,6 +931,21 @@ export default function Prototype() {
     </div>;
   }
 
+  function skillPanel(title: string) {
+    const taskTarget = `${activeTelevision}:${title === "应用评估" ? currentApp.pkg : "home"}`;
+    const task = skillTask?.target === taskTarget ? skillTask : null;
+    const begin = (resume = false) => ask({ title: resume ? "继续本次研究" : `AI ${title}`, label: resume ? "核对现场并继续" : "开始本次研究",
+      facts: [["目标电视", `${deviceName}  用户 0`], ["模型", model], ["联网检索", searchConfigured ? "已配置" : "未配置"]],
+      detail: "最多十二轮模型请求，可能产生服务费用。写入仍通过当前步骤确认；可随时暂停。",
+      valid: () => !live.current.homeInstalling && live.current.activeTelevision === activeTelevision && (title !== "应用评估" || live.current.selectedApp === selectedApp),
+      action: () => setSkillTask({ title, target: taskTarget, phase: "waiting" }) });
+    return <div className="qt-skill-task">
+      {!aiConfigured ? <Notice>AI 为可选能力，可在工具页配置模型。当前安装与管理流程无需 AI。</Notice> : <button className="qt-text-button" disabled={!connected || busy} onClick={() => begin()}>AI {title}</button>}
+      {task && <><p className="qt-caption">{task.phase === "paused" ? "研究已暂停，进度与资料保留。" : "方案等待核对，实际安装与使用效果以操作记录为准。"}</p>
+        <button className="qt-text-button" onClick={() => setSkillTask({ ...task, phase: "paused" })}>暂停 AI 研究</button>
+        <button className="qt-text-button" disabled={!connected || busy} onClick={() => begin(true)}>核对并继续本次研究</button></>}
+    </div>;
+  }
   function content(view: Page = page): ReactNode {
     switch (view) {
       case "home": return homeScreen();
@@ -1039,7 +1057,7 @@ export default function Prototype() {
           {currentApp.state === "removed" && (currentApp.source === "预装应用" ? <><Notice>可从系统保留包恢复安装。已删除的数据不在恢复范围内。</Notice><Primary onClick={() => requireConnection(() => restoreApp(currentApp.id))}>恢复当前用户安装</Primary></> : <><Notice warning>重新安装不会找回卸载前的数据。</Notice><Primary disabled={!currentApp.exported} onClick={() => requireConnection(() => { restoreApp(currentApp.id); setToast("已从 APK 副本重新安装，原应用数据未恢复"); })}>{currentApp.exported ? "从 APK 副本重新安装" : "没有已保存的 APK 副本"}</Primary><Primary secondary onClick={() => setSheet("package")}>选择安装包重新安装</Primary></>)}
           {currentApp.state !== "removed" && <Row icon={DownloadIcon} title="导出 APK 副本" detail={currentApp.exported ? "手机安装包中已有副本" : "仅安装包，不含账号、进度或私有数据"} onClick={() => requireConnection(() => { setApps(previous => previous.map(item => item.id === selectedApp ? { ...item, exported: true } : item)); setTransfers(previous => [`${currentApp.name}.apk  已导出到手机`, ...previous]); addRecord("导出 APK", `${currentApp.name}  不包含应用数据`, "info"); setToast("已保存 APK 副本，不包含应用数据"); })} />}
         </div>}
-        <Row icon={StarIcon} title="询问这个应用" detail="AI 解释用途、影响与恢复条件" onClick={() => { setAiQuestion(`${currentApp.name}可以停用吗？`); setAiPlan(true); go("ai"); }} /></div>;
+        {skillPanel("应用评估")}<Row icon={StarIcon} title="询问这个应用" detail="AI 解释用途、影响与恢复条件" onClick={() => { setAiQuestion(`${currentApp.name}可以停用吗？`); setAiPlan(true); go("ai"); }} /></div>;
       case "files": return <div className="qt-page-body">
         <div className="qt-title-line"><div><h1>文件</h1><p>当前电视目录</p></div><button type="button" className="qt-title-action" onClick={() => go("file-transfers")}>传输记录</button></div>
         <nav className="qt-path qt-breadcrumbs" aria-label="当前电视目录路径">
@@ -1122,8 +1140,8 @@ export default function Prototype() {
         {remoteConnected ? <Primary disabled={remoteCheck === "checking"} onClick={() => { if (remoteCheck === "done") { go("remote-status"); return; } setRemoteCheck("checking"); }}>{remoteCheck === "done" ? "返回远程状态" : remoteCheck === "checking" ? "正在检查" : "已切换移动网络，开始检查"}</Primary> : <Primary disabled={!remoteReady} onClick={startRemoteConnection}>先连接电视</Primary>}
         <Primary secondary onClick={() => { setRemoteCheck("idle"); back(); }}>{remoteCheck === "checking" ? "取消检查" : "稍后检查"}</Primary>
       </div>;
-      case "ai": return <div className="qt-page-body"><div className="qt-ai-heading"><IconBox icon={StarIcon} /><div><h1>一起把电视设置好</h1><p>客厅索尼电视  {aiConfigured ? model : "AI 助手"}</p></div></div><Notice>可协助核对并准备安装。安装、桌面变更和恢复仍需你确认。</Notice><div className="qt-ai-answer"><StarIcon /><div><strong>{aiPlan ? "这是我的建议" : "你想先做什么？"}</strong><p>{aiPlan ? aiQuestion.includes("停用") ? "先查看应用来源与适配资格。已保护或未知的系统组件保持只读；允许停用时保存原启用状态。" : aiQuestion.includes("失败") ? "先检查目标地址与网络互通，再确认电视是否允许调试授权，最后核对设备身份。若内置通道已就绪但 ADB 不可达，继续核对设备绑定、本机接口和手机授权。" : homeInterrupted ? "安装任务已中断。先重新核对结果，再继续未完成的步骤。" : !connected ? "先连接电视并核对身份，再查看这台电视的安装与配置进度。" : configured && !desktop ? "QuietTV 已安装，接下来设为默认桌面，再逐项验证使用效果。" : setupComplete ? "QuietTV 设置已完成，已设为默认桌面，四项使用验证均已通过。可以查看已记录的结果。" : configured ? "配置已经保存，无需重复安装。接下来逐项确认 HOME、重启、待机和重连。" : installed ? "QuietTV 已安装，无需重复安装。继续选择桌面与连接配置，再验证使用效果。" : "先核对电视身份与安装包，再安装和配置，最后逐项验证使用效果。" : "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。"}</p></div></div><div className="qt-ai-prompts">{[configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证 QuietTV" : installed ? "继续配置 QuietTV" : "帮我安装 QuietTV", "这个应用可以停用吗？", "分析连接失败"].map(value => <button key={value} onClick={() => { setAiQuestion(value); setAiPlan(true); }}>{value}<ArrowRightIcon /></button>)}</div><label className="qt-field">你的问题<KeyboardInput aria-label="向 AI 提问" value={aiQuestion} placeholder="例如：帮我配置电视桌面" onChange={event => setAiQuestion(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="协助安装配置" detail="允许读取安装状态并准备官方包"><button type="button" className="qt-switch" role="switch" aria-checked={aiTools} aria-label="协助安装配置" onClick={() => setAiTools(!aiTools)}><span /></button></Row><Primary disabled={!aiQuestion.trim()} onClick={() => { keyboard.hide(); setAiPlan(true); }}>{aiTools ? "生成并准备方案" : "生成建议"}</Primary>{aiPlan && <Primary secondary onClick={() => aiQuestion.includes("停用") ? root("apps") : aiQuestion.includes("失败") ? openConnectionDiagnostics() : openHomeTask()}>{aiQuestion.includes("停用") ? "查看应用" : aiQuestion.includes("失败") ? "打开连接诊断" : homeInterrupted ? "核对安装任务" : !connected ? "返回首页连接电视" : configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证" : installed ? "继续配置" : "查看安装计划"}</Primary>}<Row icon={GearIcon} title="模型设置" onClick={() => go("ai-settings")} /><button className="qt-text-button" onClick={() => { setFloating(true); root("home"); }}>收为应用内小浮窗</button></div>;
-      case "ai-settings": return <div className="qt-page-body"><div className="qt-heading"><h1>你的模型，你来选择</h1><p>基础功能无需 AI，可按需添加模型服务。</p></div><label className="qt-field">服务地址<KeyboardInput aria-label="模型 API 服务地址" value={apiUrl} placeholder="请输入 HTTPS 服务地址" onChange={event => setApiUrl(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">模型名称<KeyboardInput aria-label="模型名称" placeholder="请输入模型名称" value={model} onChange={event => setModel(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="API Key" detail="用于连接模型服务的访问凭据" value="未设置" /><Notice>填写服务地址和模型名称。调用模型前还需完成密钥配置。</Notice>{error && <p className="qt-error" role="alert">{error}</p>}<Primary onClick={() => { keyboard.hide(); if (!/^https:\/\/.+/.test(apiUrl) || !model.trim()) { setError("请填写 HTTPS 服务地址和模型名称"); return; } setError(""); setAiConfigured(true); setSavedAi({apiUrl,model}); setToast("模型设置已保存"); }}>保存配置</Primary></div>;
+      case "ai": return <div className="qt-page-body"><div className="qt-ai-heading"><IconBox icon={StarIcon} /><div><h1>一起把电视设置好</h1><p>客厅索尼电视  {aiConfigured ? model : "AI 助手"}</p></div></div><Notice>可协助核对并准备安装。安装、桌面变更和恢复仍需你确认。</Notice><div className="qt-ai-answer"><StarIcon /><div><strong>{aiPlan ? "这是我的建议" : "你想先做什么？"}</strong><p>{aiPlan ? aiQuestion.includes("停用") ? "先查看应用来源与适配资格。已保护或未知的系统组件保持只读；允许停用时保存原启用状态。" : aiQuestion.includes("失败") ? "先检查目标地址与网络互通，再确认电视是否允许调试授权，最后核对设备身份。若内置通道已就绪但 ADB 不可达，继续核对设备绑定、本机接口和手机授权。" : homeInterrupted ? "安装任务已中断。先重新核对结果，再继续未完成的步骤。" : !connected ? "先连接电视并核对身份，再查看这台电视的安装与配置进度。" : configured && !desktop ? "QuietTV 已安装，接下来设为默认桌面，再逐项验证使用效果。" : setupComplete ? "QuietTV 设置已完成，已设为默认桌面，四项使用验证均已通过。可以查看已记录的结果。" : configured ? "配置已经保存，无需重复安装。接下来逐项确认 HOME、重启、待机和重连。" : installed ? "QuietTV 已安装，无需重复安装。继续选择桌面与连接配置，再验证使用效果。" : "先核对电视身份与安装包，再安装和配置，最后逐项验证使用效果。" : "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。"}</p></div></div><div className="qt-ai-prompts">{[configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证 QuietTV" : installed ? "继续配置 QuietTV" : "帮我安装 QuietTV", "这个应用可以停用吗？", "分析连接失败"].map(value => <button key={value} onClick={() => { setAiQuestion(value); setAiPlan(true); }}>{value}<ArrowRightIcon /></button>)}</div><label className="qt-field">你的问题<KeyboardInput aria-label="向 AI 提问" value={aiQuestion} placeholder="例如：帮我配置电视桌面" onChange={event => setAiQuestion(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="协助安装配置" detail="允许读取安装状态并准备官方包"><button type="button" className="qt-switch" role="switch" aria-checked={aiTools} aria-label="协助安装配置" onClick={() => setAiTools(!aiTools)}><span /></button></Row><Primary disabled={!aiQuestion.trim()} onClick={() => { keyboard.hide(); setAiPlan(true); }}>{aiTools ? "生成并准备方案" : "生成建议"}</Primary>{aiPlan && <Primary secondary onClick={() => aiQuestion.includes("停用") ? root("apps") : aiQuestion.includes("失败") ? openConnectionDiagnostics() : openHomeTask()}>{aiQuestion.includes("停用") ? "查看应用" : aiQuestion.includes("失败") ? "打开连接诊断" : homeInterrupted ? "核对安装任务" : !connected ? "返回首页连接电视" : configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证" : installed ? "继续配置" : "查看安装计划"}</Primary>}{skillPanel("安装配置")}<Row icon={GearIcon} title="模型设置" onClick={() => go("ai-settings")} /><button className="qt-text-button" onClick={() => { setFloating(true); root("home"); }}>收为应用内小浮窗</button></div>;
+      case "ai-settings": return <div className="qt-page-body"><div className="qt-heading"><h1>你的模型，你来选择</h1><p>基础功能无需 AI，可按需添加模型服务。</p></div><label className="qt-field">服务地址<KeyboardInput aria-label="模型 API 服务地址" value={apiUrl} placeholder="请输入 HTTPS 服务地址" onChange={event => setApiUrl(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">模型名称<KeyboardInput aria-label="模型名称" placeholder="请输入模型名称" value={model} onChange={event => setModel(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="API Key" detail="用于连接模型服务的访问凭据" value="未设置" /><Notice>填写服务地址和模型名称。调用模型前还需完成密钥配置。</Notice>{error && <p className="qt-error" role="alert">{error}</p>}<Primary onClick={() => { keyboard.hide(); if (!/^https:\/\/.+/.test(apiUrl) || !model.trim()) { setError("请填写 HTTPS 服务地址和模型名称"); return; } setError(""); setAiConfigured(true); setSavedAi({apiUrl,model}); setToast("模型设置已保存"); }}>保存配置</Primary><label className="qt-field">Brave Search API Key（选填）<KeyboardInput type="password" aria-label="Brave Search API Key" value={searchKey} placeholder={searchConfigured ? "已保存，填写可更换" : "联网检索需单独配置"} onChange={event => setSearchKey(event.target.value)} onBlur={() => keyboard.hide()} /></label><Notice>搜索凭据仅发送给 Brave Search，模型与搜索均不影响基础安装。</Notice><Primary secondary disabled={!searchKey.trim()} onClick={() => { setSearchConfigured(true); setSearchKey(""); setToast("联网检索凭据已保存"); }}>保存搜索凭据</Primary>{searchConfigured && <button className="qt-text-button" onClick={() => { setSearchConfigured(false); setToast("此手机的联网检索凭据已移除"); }}>移除此手机的搜索凭据</button>}</div>;
       case "remote-control": return <div className="qt-page-body"><div className="qt-heading"><h1>手机就是遥控器</h1><p>客厅索尼电视  按键控制</p></div><p className="qt-remote-feedback" role="status">{remoteKey}</p><div className="qt-dpad">{[{ name: "上", icon: ArrowUpIcon, pos: "up" }, { name: "左", icon: ArrowLeftIcon, pos: "left" }, { name: "确定", icon: CheckIcon, pos: "center" }, { name: "右", icon: ArrowRightIcon, pos: "right" }, { name: "下", icon: ArrowDownIcon, pos: "down" }].map(({ name, icon: Icon, pos }) => <button className={pos} aria-label={name} key={name} onClick={() => setRemoteKey(`已发送：${name}`)}><Icon /></button>)}</div><div className="qt-remote-buttons">{[{ name: "返回", icon: ArrowLeftIcon }, { name: "HOME", icon: HomeIcon }, { name: "菜单", icon: HamburgerMenuIcon }].map(({ name, icon: Icon }) => <button key={name} onClick={() => setRemoteKey(`已发送：${name}`)}><Icon /><span>{name}</span></button>)}</div><label className="qt-field">发送文字<KeyboardInput aria-label="遥控器文字" placeholder="输入要发送的文字" onBlur={() => keyboard.hide()} onKeyDown={event => { if (event.key === "Enter") { keyboard.hide(); setRemoteKey("文字已发送"); } }} /></label><Primary secondary onClick={() => { keyboard.hide(); setRemoteKey("文字已发送"); }}>发送文字</Primary><Notice>手机注入 HOME 不代替实体遥控器的验收结果。</Notice></div>;
       case "screenshot": return <div className="qt-page-body"><div className="qt-heading"><h1>电视画面预览</h1><p>索尼电视  1920 × 1080</p></div><img className="qt-file-preview" src="/assets/quiettv/sony-home.png" alt="索尼电视桌面截图" /><Primary onClick={() => setToast("电视画面已刷新")}><ReloadIcon />刷新画面</Primary><Primary secondary onClick={() => { setTransfers(previous => ["电视截图.png  保存到手机", ...previous]); setToast("电视截图已保存到手机"); }}><DownloadIcon />保存到手机</Primary></div>;
       case "records": {
@@ -1215,7 +1233,7 @@ export default function Prototype() {
           <Row icon={BoxIcon} title="QuietTV 适配安装包" detail="安卓 5 及以上  支持 32 位系统" />
           <details className="qt-disclosure"><summary>安装详情</summary><p className="qt-caption">签名与版本匹配，安装前保存原桌面状态。</p></details>
           <Primary onClick={() => requireConnection(() => { setInstallStage(0); setHomeInterrupted(false); setHomeInstalling(true); setSheet("home-progress"); })}>确认安装</Primary>
-          <button className="qt-text-button" onClick={() => setSheet(null)}>取消</button>
+          {skillPanel("安装配置")}<button className="qt-text-button" onClick={() => setSheet(null)}>取消</button>
         </>}
         {sheet === "home-progress" && <>
           <p className="qt-flow-phase" role="status">{homeInterrupted ? "结果待核对" : homeInstalling ? installSteps[installStage] : "安装已完成"}</p>
@@ -1232,7 +1250,7 @@ export default function Prototype() {
             <Row icon={Link2Icon} title="ADB 保持"><button className="qt-switch" role="switch" aria-label="ADB 保持" aria-checked={keepAdb} onClick={() => setKeepAdb(!keepAdb)}><span /></button></Row>
           </div><p className="qt-caption">保留原桌面与恢复记录。ADB 保持不等于开启电视 ADB。</p></details>
           <Primary onClick={() => requireConnection(saveHomeConfiguration)}>保存并继续</Primary>
-          <button className="qt-text-button" onClick={() => setSheet(null)}>稍后配置</button>
+          {skillPanel("桌面接管")}<button className="qt-text-button" onClick={() => setSheet(null)}>稍后配置</button>
         </>}
         {sheet === "home-verify" && (checking !== null ? <>
           <p className="qt-caption">{checking === 0 ? "用实体遥控器按 HOME，观察是否进入预期桌面。" : checking === 1 ? "实际重启并重连后，核对前台桌面与配置。" : checking === 2 ? "实际进入待机，再唤醒并观察桌面与网络。" : "断开并恢复网络后，重新核对同一设备。"}</p>
@@ -1240,7 +1258,7 @@ export default function Prototype() {
         </> : <>
           <p className="qt-caption">{setupComplete ? "QuietTV 已设为默认桌面，四项验证均已通过。" : "按实际观察逐项记录，可稍后继续。"}</p>
           <div className="qt-group">{checkNames.map((value,index) => <Row key={value} icon={checks[index] === "已通过" ? CheckCircledIcon : DesktopIcon} title={value} value={checks[index]} onClick={() => setChecking(index)} />)}</div>
-          <button className="qt-text-button" onClick={() => setSheet(null)}>{setupComplete ? "完成" : "稍后验证"}</button>
+          {skillPanel("异常研究")}<button className="qt-text-button" onClick={() => setSheet(null)}>{setupComplete ? "完成" : "稍后验证"}</button>
         </>)}
       </div>
     </BottomSheet>

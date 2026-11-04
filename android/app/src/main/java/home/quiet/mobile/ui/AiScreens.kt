@@ -32,10 +32,11 @@ import home.quiet.mobile.task.*
         var name by rememberSaveable(ai.config?.model) { mutableStateOf(ai.config?.model.orEmpty()) }
         // Intentionally not saveable: never put an API credential in instance state.
         var key by remember { mutableStateOf("") }
+        var searchKey by remember { mutableStateOf("") }
         DisposableEffect(route, ai.config) {
             val editor=EditorExit("模型配置") {
                 val current=model.state.value.ai
-                !current.saving && (endpoint.trim()!=current.config?.endpoint.orEmpty() || name.trim()!=current.config?.model.orEmpty() || key.isNotEmpty())
+                !current.saving && (endpoint.trim()!=current.config?.endpoint.orEmpty() || name.trim()!=current.config?.model.orEmpty() || key.isNotEmpty() || searchKey.isNotEmpty())
             }
             editorExit.editor=editor
             onDispose { editorExit.clear(editor) }
@@ -59,6 +60,15 @@ import home.quiet.mobile.task.*
                 "仅移除本机凭据，不撤销服务商密钥。", "移除凭据", "保留凭据", ConfirmationTone.Danger, Glyph.Lock),
                 {!it.ai.busy && !it.ai.saving && it.ai.hasKey && it.ai.config==ai.config}) {model.clearAiKey()}
         } }
+        QtGap()
+        QtField("Brave Search API Key（选填）",searchKey,{searchKey=it},if(ai.hasSearchKey)"已保存，填写可更换" else "联网检索需单独配置",transformation=PasswordVisualTransformation())
+        QtGap(QtSpacing.Related)
+        QtNotice("搜索凭据仅发送给 Brave Search，模型与搜索均不影响基础安装。保存不会发起付费请求。")
+        QtGap(QtSpacing.Related)
+        QtButton("保存搜索凭据",secondary=true,enabled=searchKey.isNotEmpty() && !ai.busy && !ai.saving) {
+            val submitted=searchKey;model.saveSearchKey(submitted){if(searchKey==submitted)searchKey=""}
+        }
+        if(ai.hasSearchKey)QtTextButton("移除此手机的搜索凭据",enabled=!ai.busy && !ai.saving,onClick=model::clearSearchKey)
         if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=12.dp))
     } else {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -66,7 +76,8 @@ import home.quiet.mobile.task.*
             Column { Text("一起把电视设置好",color=c.ink,fontSize=23.sp,lineHeight=30.sp,fontWeight=FontWeight.Bold);ai.config?.model?.let { Text(it,color=c.muted,fontSize=12.sp,lineHeight=18.sp,modifier=Modifier.padding(top=8.dp)) } }
         }
         QtGap()
-        QtNotice("可协助核对并准备安装。安装、桌面变更和恢复仍需你确认。")
+        QtNotice("AI 为可选能力，可通过内置任务直接研究安装、接管和应用问题。写入仍需确认。")
+        AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Installation,onHandoff)
         QtGap()
         Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             QtIcon(Glyph.Ai);Column { Text(if(ai.answer.isEmpty()) "你想先做什么？" else "这是模型的建议",color=c.ink,fontWeight=FontWeight.SemiBold,fontSize=16.sp,lineHeight=24.sp)
@@ -86,7 +97,7 @@ import home.quiet.mobile.task.*
         QtField("你的问题",question,{question=it.take(2000)},"例如：帮我配置电视桌面")
         if(state.appDetails!=null) { QtGap(QtSpacing.Related); QtRow("附上当前应用状态","仅含所选包、版本与启用状态",last=true) {QtSwitch(includeApp,"附上当前应用状态"){includeApp=it}} }
         QtGap()
-        QtRow("协助安装配置","允许读取安装状态并准备官方包",last=true) { QtSwitch(allowTools,"协助安装配置",enabled=!ai.busy){allowTools=it} }
+        QtRow("协助安装配置","允许研究现场、查找资料并生成候选方案",last=true) { QtSwitch(allowTools,"协助安装配置",enabled=!ai.busy){allowTools=it} }
         QtGap(QtSpacing.Related)
         QtButton(if(ai.busy) "正在处理" else if(allowTools) "生成并准备方案" else "生成建议",enabled=question.isNotBlank() && !ai.busy && !ai.saving && (!allowTools || !state.busy)) {
             if(ai.config==null || !ai.hasKey) go("ai-settings") else {context=model.aiContext(includeApp);requestKey=state.device?.key;requestRevision=state.operationRevision;requestTools=allowTools;prompt=question}
@@ -118,7 +129,7 @@ import home.quiet.mobile.task.*
         Text("$prompt\n\n${context.orEmpty()}",color=c.ink,fontSize=14.sp,lineHeight=22.sp)
         QtGap(QtSpacing.Related)
         QtNotice("未附加截图、文件、完整应用列表或设备地址。请勿在问题中输入访问凭据。")
-        if(requestTools) { QtGap(QtSpacing.Related); QtNotice("本次最多请求五轮模型，可读取此电视的安装状态并下载官方适配包。核对结果会发送给同一模型服务；电视写入与使用验证由你确认。") }
+        if(requestTools) { QtGap(QtSpacing.Related); QtNotice("本次最多十二轮模型，可读取当前任务现场、按已配置能力联网检索并准备方案。核对结果会发送给同一模型服务；电视写入与实际观察由你确认。") }
         QtGap()
         QtButton("发送本次请求") {val data=context.orEmpty();context=null;model.askAi(prompt,data,requestKey,requestTools,requestRevision)}
     }

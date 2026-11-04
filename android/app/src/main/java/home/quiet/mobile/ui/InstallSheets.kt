@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
 
-@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit) {
+@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}) {
     val c = LocalPrototypeColors.current
     val confirmation = LocalConfirmation.current
     val stage = if (sheet == "home-configuring") "home-configure" else sheet
@@ -57,6 +57,7 @@ import home.quiet.mobile.task.*
         QtGap(QtSpacing.Related)
         QtButton("选择本地 APK", secondary = true, enabled = !state.busy, onClick = pick)
         state.error?.let { QtGap(QtSpacing.Related); QtNotice(it, true) }
+        AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Installation,onAgentHandoff)
         QtTextButton("取消", onClick = close)
     }
     if (sheet == "home-progress") QtSheet("安装 QuietTV", "", close) {
@@ -73,6 +74,7 @@ import home.quiet.mobile.task.*
         QtGap()
         if (!state.busy && state.device == null) QtButton("重新连接并核对") { show("home-connect") }
         else if (!state.busy) QtButton("核对安装状态") { model.readInstallation() }
+        if(!state.busy)AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Diagnosis,onAgentHandoff)
         QtTextButton("收起", onClick = close)
         if (state.busy) QtTextButton("停止后续步骤") { confirmation.stopTask(state, model) }
     }
@@ -104,6 +106,14 @@ import home.quiet.mobile.task.*
                 { it.matchesConfirmation(state) && it.setup == setup }, run)
         }
         QtTextButton("重新核对安装与桌面", enabled = !state.busy, onClick = model::readInstallation)
+        val proposal=state.ai.proposal
+        if(proposal?.route=="system_settings" && proposal.available) {
+            QtButton("打开电视桌面设置",secondary=true,enabled=!state.busy && !state.hasPendingDesktopWrite()) {
+                confirmation.ask(ConfirmationContent("打开电视桌面设置？",confirmationDevice(state),"请在电视上选择 QuietTV，返回后重新核对。","打开设置",icon=Glyph.Settings),
+                    {it.matchesConfirmation(state) && it.ai.proposal==proposal}){model.openDesktopSettings()}
+            }
+        }
+        AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Desktop,onAgentHandoff)
         QtTextButton("稍后配置", onClick = close)
     }
     if (sheet == "home-verify") QtSheet(checking?.let { checkNames[it] } ?: if (state.setup?.complete == true) "设置已完成" else "验证使用效果", "", { if (checking != null) checking = null else close() }) {
@@ -122,6 +132,7 @@ import home.quiet.mobile.task.*
                 QtRow(name, value = checkLabel(check?.value), icon = if (check?.value == "PASS") Glyph.Success else Glyph.Tv, last = i == 3,
                     enabled = state.setup?.configured == true && !state.busy, onClick = { checking = i })
             } }
+            AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Diagnosis,onAgentHandoff)
             QtTextButton(if (state.setup?.complete == true) "完成" else "稍后验证", onClick = close)
         }
     }

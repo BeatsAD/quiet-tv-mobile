@@ -102,6 +102,7 @@ class ConnectionFlowPhoneTest {
             ui.runOnUiThread { flow.value = original.copy(selectedDevice = target()) }
             tab("文件"); open()
             ui.onNodeWithContentDescription("连接端口").performTextReplacement("5556")
+            ui.waitForIdle()
             ui.activityRule.scenario.recreate(); ui.waitForIdle()
             ui.onNodeWithContentDescription("连接端口").assertTextContains("5556")
             ui.runOnUiThread { flow.value = flow.value.copy(busy = true, connectionStatus = ConnectionStatus.AwaitingAuthorization) }

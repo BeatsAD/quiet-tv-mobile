@@ -4,11 +4,16 @@ import androidx.room.Dao;
 import androidx.room.Insert;
 import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
+import androidx.room.Transaction;
 import java.util.List;
 
 @Dao
 public interface AssistantDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) void saveItem(SavedItem item);
+    @Transaction default void saveAgentCheckpoint(SavedItem current, SavedItem history) {
+        saveItem(history);
+        saveItem(current);
+    }
     @Query("SELECT * FROM saved_items WHERE kind=:kind ORDER BY updatedAt DESC LIMIT 100") List<SavedItem> items(String kind);
     @Query("SELECT * FROM saved_items WHERE `key`=:key LIMIT 1") SavedItem item(String key);
     @Insert long insertTask(TaskEntry task);

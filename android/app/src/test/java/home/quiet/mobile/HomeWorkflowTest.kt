@@ -45,15 +45,15 @@ class HomeWorkflowTest {
         assertFalse(pendingDesktopWrite(task,device.key,0))
     }
 
-    @Test fun modelToolRequestsAreBoundedAndNeverRepeated() {
-        val budget=InstallToolBudget()
-        assertTrue(budget.accept(InstallToolCall("one",InstallTool.ReadInstallation)))
-        assertFalse(budget.accept(InstallToolCall("two",InstallTool.ReadInstallation)))
-        assertFalse(budget.accept(InstallToolCall("one",InstallTool.PrepareOfficial)))
-        assertTrue(budget.accept(InstallToolCall("two",InstallTool.PrepareOfficial)))
-        assertTrue(budget.accept(InstallToolCall("three",InstallTool.Install)))
-        assertTrue(budget.accept(InstallToolCall("four",InstallTool.Configure)))
-        assertFalse(budget.accept(InstallToolCall("five",InstallTool.Verify)))
+    @Test fun agentBudgetAllowsFreshReadsButRejectsDuplicateIdsAndUnchangedAttempts() {
+        var session=AgentSession(deviceKey=device.key,user=0,config="config",skill=BuiltInSkill.Installation,question="安装",context="现场",history="[]")
+        session=session.admit(InstallToolCall("one",InstallTool.ReadInstallation),7)
+        assertTrue(runCatching{session.admit(InstallToolCall("two",InstallTool.ReadInstallation),7)}.isFailure)
+        assertTrue(runCatching{session.admit(InstallToolCall("one",InstallTool.PrepareOfficial),8)}.isFailure)
+        session=session.admit(InstallToolCall("two",InstallTool.ReadInstallation),8)
+        assertEquals(2,session.attempts.size)
+        for(i in 3..12)session=session.admit(InstallToolCall("call$i",InstallTool.ReadInstallation),8L+i)
+        assertTrue(runCatching{session.admit(InstallToolCall("extra",InstallTool.ReadInstallation),100)}.isFailure)
     }
 
     @Test fun oldModelActionsCannotSurviveReconnectOrAnotherOperation() {

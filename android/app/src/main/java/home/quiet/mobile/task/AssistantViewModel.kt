@@ -107,7 +107,8 @@ internal class TaskExecution(private val context: kotlin.coroutines.CoroutineCon
     operator fun invoke(target: String, baseline: String, expected: String) { checkActive(); send(target, baseline, expected) }
 }
 
-class AssistantViewModel(application: Application) : AndroidViewModel(application) {
+class AssistantViewModel internal constructor(application: Application, private val createAiClient:(AiConfig,SecretStore)->AiClient) : AndroidViewModel(application) {
+    constructor(application:Application):this(application,{config,vault->AiClient(config,vault)})
     private val app = application as QuietApplication
     private val dao = app.database.assistantDao()
     private val mutable = MutableStateFlow(AssistantState())
@@ -122,6 +123,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     @Volatile private var remoteClient: RemoteBindingClient? = null
     @Volatile private var aiClient: AiClient? = null
     private var aiJob: Job? = null
+    @Volatile private var webResearch: WebResearch? = null
+    private val agentStoreLock = Mutex()
+    private var agentEpoch = 0L
     private var personalBaseline: PersonalSettings? = null
     private val personalFields = linkedMapOf<String, Long>()
     private var personalSequence = 0L
@@ -161,15 +165,15 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val names = withContext(Dispatchers.IO) { dao.items("DEVICE_NAME").mapNotNull { item ->
                 runCatching { JSONObject(item.json).let { it.getString("deviceKey") to it.getString("name") } }.getOrNull()
             }.toMap() }
-            mutable.update { it.copy(ready = true, records = stored.first, cached = stored.second.firstOrNull(), devices = stored.second,
+            mutable.update { it.copy(ready = false, records = stored.first, cached = stored.second.firstOrNull(), devices = stored.second,
                 selectedDevice = selected, deviceNames = names,
                 connectionStatus = if (stored.first.any { r -> r.state == "UNKNOWN" && r.writeOperation && r.deviceKey == selected?.identityKey }) ConnectionStatus.Pending else it.connectionStatus) }
             val changes = withContext(Dispatchers.IO) { dao.items("APP_CHANGE").mapNotNull { runCatching { AppChange.parse(it.json) }.getOrNull() } }
             mutable.update { it.copy(appChanges = changes) }
             val remote = withContext(Dispatchers.IO) { selected?.let { remoteForDevice(it.identityKey) } }
             mutable.update { if (it.selectedDevice?.identityKey == selected?.identityKey) it.copy(remoteBinding = remote) else it }
-            val ai = withContext(Dispatchers.IO) { val config = dao.item("ai-config")?.json?.let { runCatching { AiConfig.parse(it) }.getOrNull() }; val key = config?.let { runCatching { SecretStore(app).read(it.credentialName) }.getOrNull() }; val has = key!=null; key?.fill(0); AiState(config=config,hasKey=has) }
-            mutable.update { it.copy(ai=ai) }
+            val ai = withContext(Dispatchers.IO) { val config = dao.item("ai-config")?.json?.let { runCatching { AiConfig.parse(it) }.getOrNull() }; val key = config?.let { runCatching { SecretStore(app).read(it.credentialName) }.getOrNull() }; val has = key!=null; key?.fill(0); val search=runCatching{SecretStore(app).read(WebResearch.CREDENTIAL)}.getOrNull();val hasSearch=search!=null;search?.fill(0); AiState(config=config,hasKey=has,hasSearchKey=hasSearch,session=selected?.let{loadAgent(it.identityKey)}) }
+            mutable.update { it.copy(ready=true,ai=ai.copy(answer=ai.session?.lastAnswer().orEmpty())) }
             finishMobileUpdate(false)
         }
     }
@@ -209,9 +213,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     Triple(restored.first, restored.second, key?.let(::remoteForDevice))
                 }
                 mutable.update { it.copy(selectedDevice = selected, remoteBinding = result.third, setup = null, artifact = null, appDetails = null,
-                    personalLink = PersonalLink(), ai = it.ai.copy(answer = "", targetKey = null),
+                    personalLink = PersonalLink(), ai = it.ai.copy(answer = "", targetKey = null, session = null, proposal = null, routes = null, handoff = null),
                     preferences = it.preferences.copy(personal = result.first ?: PersonalSettings(), personalPreviewAvailable = true,
                         personalDirty = result.second, personalReadAt = 0, personalSource = ""), deviceListBusy = false) }
+                val agent=withContext(Dispatchers.IO){key?.let(::loadAgent)}
+                mutable.update{it.copy(ai=it.ai.copy(session=agent,answer=agent?.lastAnswer().orEmpty()))}
                 after()
             } catch (e: Exception) { mutable.update { it.copy(deviceListBusy = false, error = "设备切换未完成，原记录保留，请重试") } }
         }
@@ -570,85 +576,216 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             appendLine("安装状态：${if(!s.installRead) "未读取" else s.setup?.let { "QuietTV ${it.versionCode}  已读取，配置${if(it.configured) "已保存" else "尚未完成"}  使用观察${it.checks.count { c->c.value=="PASS" }}/4" } ?: "当前用户未安装"}")
             appendLine("默认桌面配置资格：${if(s.homeSupported) "现场接口已核对，实际使用需另验" else "尚未核对或不支持"}")
             if(includeApp) s.appDetails?.let { appendLine("用户选择的应用：${it.state.packageName}  版本 ${it.state.versionCode}  当前用户已安装 ${it.state.installed}  启用状态 ${it.state.enabled}") }
-            appendLine("系统组件资格来自本机精确规则，模型不能新增规则或改变资格。没有截图、IP、设备序列号、密钥、完整应用列表或文件内容。")
+            appendLine("没有机型规则时可以调查并提出候选方案，系统组件执行资格由本机校验。没有截图、IP、设备序列号、密钥、完整应用列表或文件内容。")
         }.take(8000)
     }
     fun askAi(question:String,context:String,expectedKey:String?,allowTools:Boolean=false,expectedRevision:Long=mutable.value.operationRevision) {
-        val start=mutable.value;val current=start.ai;val config=current.config ?: return
-        if(current.busy || current.saving || !current.hasKey || start.device?.key!=expectedKey || allowTools && (start.busy || start.operationRevision!=expectedRevision)) {
-            mutable.update{it.copy(ai=it.ai.copy(message="目标或模型状态已变化，请重新预览请求"))};return
-        }
-        if(question.isBlank() || question.length>2000 || context.length>8000)return
-        val modelClient=AiClient(config,SecretStore(app));aiClient=modelClient
-        mutable.update{it.copy(ai=it.ai.copy(busy=true,question=question,answer="",message="正在请求 ${config.destination}",usage="",targetKey=expectedKey,sourceContext=context,handoff=null))}
+        if(allowTools) { startAgent(BuiltInSkill.Installation,question,context,expectedKey,expectedRevision);return }
+        val start=mutable.value;val config=start.ai.config ?: return
+        if(start.ai.busy || start.ai.saving || !start.ai.hasKey || start.device?.key!=expectedKey)return
+        val modelClient=createAiClient(config,SecretStore(app));aiClient=modelClient
+        mutable.update{it.copy(ai=it.ai.copy(busy=true,question=question,answer="",message="正在请求 ${config.destination}",targetKey=expectedKey,handoff=null))}
         aiJob=viewModelScope.launch {
-            var expectedRevision=start.operationRevision
-            fun checkTarget() {
-                check(aiClient===modelClient && mutable.value.device === start.device && mutable.value.operationRevision==expectedRevision) { "当前会话或任务已变化，请重新预览请求" }
+            try {
+                val result=withContext(Dispatchers.IO){modelClient.ask(question,context,{ensureActive();check(aiClient===modelClient && mutable.value.device===start.device)}) { text->mutable.update{it.copy(ai=it.ai.copy(answer=text))} }}
+                mutable.update{it.copy(ai=it.ai.copy(answer=result.text,message=result.outcome,usage=result.usage))}
+            } catch(e:Exception) { if(e is CancellationException)throw e;mutable.update{it.copy(ai=it.ai.copy(message="模型请求未完成，现场与进度保留"))} }
+            finally {modelClient.close();if(aiClient===modelClient){aiClient=null;mutable.update{it.copy(ai=it.ai.copy(busy=false))}}}
+        }
+    }
+    fun startSkill(skill:BuiltInSkill,expected:AssistantState) {
+        if(!mutable.value.matchesAgentPreview(expected,skill))return
+        startAgent(skill,skill.goal,aiContext(skill==BuiltInSkill.Application),expected.device?.key,expected.operationRevision)
+    }
+    private fun startAgent(skill:BuiltInSkill,question:String,context:String,key:String?,revision:Long) {
+        val s=mutable.value;val d=s.device;val config=s.ai.config
+        if(d==null || config==null || !s.ai.hasKey || s.ai.busy || s.ai.saving || s.busy || d.key!=key || s.operationRevision!=revision) {
+            mutable.update{it.copy(ai=it.ai.copy(message="请先连接并核对同一电视，配置可选模型后再开始"))};return
+        }
+        if(skill==BuiltInSkill.Application && s.appDetails==null)return
+        val history=AiClient.messages(question,context,true)
+        history.getJSONObject(0).put("content",history.getJSONObject(0).getString("content")+"\n内置 skill：${skill.title}\n${skill.instructions}")
+        val session=AgentSession(deviceKey=d.key,user=d.user,config=config.json(),skill=skill,question=question,context=context,
+            history=history.toString(),appPackage=if(skill==BuiltInSkill.Application)s.appDetails?.state?.packageName else null,
+            appVersion=if(skill==BuiltInSkill.Application)s.appDetails?.state?.versionCode else null)
+        mutable.update{it.copy(ai=it.ai.copy(session=session,proposal=null,handoff=null,answer="",targetKey=d.key))}
+        runAgent(session)
+    }
+    private fun loadAgent(key:String):AgentSession?=dao.item("agent-session:$key")?.json?.let{raw->runCatching{AgentSession.parse(raw).let{if(it.phase=="FINISHED")it else it.copy(phase="PAUSED",message="上次研究已暂停，连接并核对后继续")}}.getOrNull()}
+    private fun persistAgent(session:AgentSession) {
+        val raw=session.json();val now=System.currentTimeMillis()
+        dao.saveAgentCheckpoint(SavedItem().apply{key="agent-session:${session.deviceKey}";kind="AGENT_SESSION";json=raw;updatedAt=now},
+            SavedItem().apply{key="agent-history:${session.id}";kind="AGENT_HISTORY";json=raw;updatedAt=now})
+    }
+    private suspend fun checkpoint(session:AgentSession) {
+        if(mutable.value.ai.session?.let{it.deviceKey==session.deviceKey && it.id!=session.id}==true)return
+        val updated=session.copy(updatedAt=System.currentTimeMillis())
+        require(updated.json().length<=200000)
+        agentStoreLock.withLock {
+            withContext(Dispatchers.IO){persistAgent(updated)}
+        }
+        mutable.update { if(it.ai.session?.id==updated.id)it.copy(ai=it.ai.copy(session=updated,message=updated.message)) else it }
+    }
+    fun resumeAgent() {
+        val s=mutable.value;val session=s.ai.session ?: return
+        if(!session.canResume(s.device?.key,s.device?.user,s.ai.config?.json(),s.appDetails?.state?.packageName,s.appDetails?.state?.versionCode) || s.busy || s.ai.busy || s.ai.saving || !s.ai.hasKey)return
+        runAgent(session)
+    }
+    private fun runAgent(initial:AgentSession) {
+        val config=mutable.value.ai.config ?: return
+        val modelClient=createAiClient(config,SecretStore(app));val research=WebResearch(SecretStore(app));aiClient=modelClient;webResearch=research
+        mutable.update{it.copy(ai=it.ai.copy(busy=true,handoff=null,proposal=null,message="正在继续${initial.skill.title}"))}
+        aiJob=viewModelScope.launch {
+            var session=initial;var revision=mutable.value.operationRevision
+            fun active(){ensureActive();val s=mutable.value;check(aiClient===modelClient && s.ai.session?.id==session.id && s.device?.key==session.deviceKey && s.device?.user==session.user && s.operationRevision==revision && s.ai.config==config){"任务现场已变化"}}
+            fun facts():JSONObject {
+                val s=mutable.value;val record=s.records.firstOrNull{it.deviceKey==session.deviceKey && it.androidUser==session.user && it.kind in setOf("READ_SETUP","CONFIGURE_HOME","RESTORE_HOME","INSTALL_APK","PREPARE_INSTALL","INSPECT_HOME_ROUTES","OPEN_HOME_SETTINGS","READ_APP")}
+                return JSONObject().put("installed",s.installRead && s.setup!=null).put("installationRead",s.installRead).put("planReady",s.installPlan!=null)
+                    .put("nextStep",s.homeStep().name).put("pendingWrite",s.hasPendingDesktopWrite()).put("actualHome",s.setup?.observedHome)
+                    .put("desiredHome",s.setup?.desiredHome).put("physicalChecks",JSONArray(s.setup?.checks?.map{it.value}.orEmpty()))
+                    .put("error",s.error?.take(1000)).put("lastTask",record?.let{JSONObject().put("kind",it.kind).put("state",it.state).put("sent",it.sent).put("detail",it.detail.take(1000))})
+                    .put("application",s.appDetails?.takeIf{it.state.packageName==session.appPackage}?.let { JSONObject().put("package",it.state.packageName)
+                        .put("version",it.state.versionCode).put("enabled",it.state.enabled).put("allowed",JSONArray(it.eligibility.allowed.map{a->a.name})).put("protection",JSONArray(it.eligibility.reasons)) })
             }
             try {
-                val history=AiClient.messages(question,context,allowTools)
-                val budget=InstallToolBudget()
-                for(round in 0..4) {
-                    ensureActive();checkTarget()
-                    val result=withContext(Dispatchers.IO){ modelClient.askTurn(question,context,allowTools,history,{
-                        coroutineContext.ensureActive();checkTarget()
-                    }) { text->mutable.update { old->if(aiClient===modelClient) old.copy(ai=old.ai.copy(answer=text)) else old } } }
-                    ensureActive();checkTarget()
+                active()
+                if(session.pending!=null) {
+                    val previous=session.pending!!
+                    val task=withContext(Dispatchers.IO){if(session.nativeTaskId>=0)dao.task(session.nativeTaskId)?.takeIf{it.deviceKey==session.deviceKey && it.androidUser==session.user && session.acceptsNative(it.kind)} else null}
+                    val result=JSONObject().put("status",task?.state ?: "NOT_SENT_OR_UNCONFIRMED").put("sent",task?.sent ?: false)
+                        .put("message","先核对当前现场，不重放上次请求").put("facts",facts())
+                    val history=JSONArray(session.history).put(JSONObject().put("role","tool").put("tool_call_id",previous.id).put("content",result.toString()))
+                    session=session.copy(history=history.toString(),pending=null,nativeTaskId=-1)
+                }
+                session=session.copy(phase="RUNNING",message="正在读取现场与研究方案");checkpoint(session)
+                while(session.rounds<AgentSession.MAX_ROUNDS) {
+                    active()
+                    val history=JSONArray(session.history)
+                    require(history.toString().length<=100000){"本次上下文已达预算"}
+                    session=session.copy(rounds=session.rounds+1);checkpoint(session)
+                    val result=withContext(Dispatchers.IO){modelClient.askTurn(session.question,session.context,true,history,{active()}) { text->mutable.update{it.copy(ai=it.ai.copy(answer=text))} }}
+                    active();mutable.update{it.copy(ai=it.ai.copy(usage=result.usage))}
                     val call=result.toolCall
-                    if(call==null) {
-                        mutable.update{it.copy(ai=it.ai.copy(busy=false,answer=result.text,message=result.outcome,usage=result.usage))};break
-                    }
-                    check(round<4 && budget.accept(call)){"本次工具次数已达上限或请求重复，未重试操作"}
-                    val tool=call.tool
-                    if(tool in setOf(InstallTool.ReadInstallation,InstallTool.PrepareOfficial)) {
-                        check(start.device!=null && !mutable.value.busy){"请先连接电视，或等待当前任务结束"}
-                        if(tool==InstallTool.PrepareOfficial)check(!mutable.value.hasPendingDesktopWrite()){ "有结果未知的写入，请先核对安装与桌面" }
-                        mutable.update{it.copy(ai=it.ai.copy(message=tool.title,answer=""))}
+                    if(call==null) {history.put(JSONObject().put("role","assistant").put("content",result.text));session=session.copy(history=history.toString(),phase=if(result.complete)"FINISHED" else "PAUSED",message=if(result.complete)"研究已结束，安装与实体验证以实际记录为准" else result.outcome);checkpoint(session);break}
+                    session=session.admit(call,revision)
+                    history.put(JSONObject().put("role","assistant").put("content",result.text.ifBlank{null}).put("tool_calls",JSONArray().put(call.json())))
+                    session=session.copy(history=history.toString());checkpoint(session)
+                    val args=JSONObject(call.arguments)
+                    var reply=JSONObject()
+                    if(call.tool in setOf(InstallTool.ReadInstallation,InstallTool.PrepareOfficial,InstallTool.InspectApp,InstallTool.InspectRoutes)) {
                         val before=mutable.value.operationRevision
-                        val job=if(tool==InstallTool.ReadInstallation) readInstallation() else prepareRecommended()
-                        check(job!=null && mutable.value.operationRevision==before+1){"安装工具没有开始，未重试"}
-                        expectedRevision=before+1
-                        job.join();ensureActive();checkTarget()
-                        // Only fields covered by the request preview may return to the provider.
-                        val now=mutable.value
-                        val facts=JSONObject().put("status",if(now.error==null) "READ_BACK" else "FAILED")
-                            .put("installed",now.installRead && now.setup!=null).put("installationRead",now.installRead)
-                            .put("defaultHomeAvailable",now.homeSupported).put("planReady",now.installPlan!=null)
-                            .put("pendingWrite",now.hasPendingDesktopWrite()).put("nextStep",now.homeStep().name)
-                            .put("deviceWritePerformed",false)
-                        history.put(JSONObject().put("role","assistant").put("content",result.text.ifBlank{null}).put("tool_calls",JSONArray().put(call.json())))
-                        history.put(JSONObject().put("role","tool").put("tool_call_id",call.id).put("content",facts.toString()))
-                        if(now.error!=null) { mutable.update{it.copy(ai=it.ai.copy(busy=false,message="安装准备未完成，请在首页查看原因。没有重试或安装。"))};break }
+                        val job=when(call.tool){InstallTool.ReadInstallation->readInstallation();InstallTool.PrepareOfficial->if(!mutable.value.hasPendingDesktopWrite())prepareRecommended() else null
+                            InstallTool.InspectApp->session.appPackage?.let(::readApp);else->inspectDesktopRoutes()}
+                        require(job!=null && mutable.value.operationRevision==before+1){"此工具当前没有执行资格"}
+                        revision=before+1;job.join();ensureActive()
+                        reply=facts().put("status",if(mutable.value.error==null)"READ_BACK" else "FAILED")
+                        if(call.tool==InstallTool.InspectRoutes)reply.put("routes",mutable.value.ai.routes?.json())
+                        if(mutable.value.device?.key!=session.deviceKey || mutable.value.device?.user!=session.user) {
+                            history.put(JSONObject().put("role","tool").put("tool_call_id",call.id).put("content",reply.toString()))
+                            session=session.copy(history=history.toString(),pending=null,phase="PAUSED",message="读取结果已保存，重新连接核对后继续研究")
+                            checkpoint(session);break
+                        }
+                        active()
+                    } else if(call.tool==InstallTool.Search || call.tool==InstallTool.ReadSource) {
+                        reply=try{withContext(Dispatchers.IO){if(call.tool==InstallTool.Search) {if(mutable.value.ai.hasSearchKey)research.search(args.getString("query"),::active) else JSONObject().put("status","SEARCH_NOT_CONFIGURED").put("message","联网检索尚未配置，继续本地诊断")} else research.source(args.getString("url"),session.sources,::active)}}
+                            catch(e:Exception){if(e is CancellationException)throw e;JSONObject().put("status","REFERENCE_UNAVAILABLE").put("message","检索或正文读取未完成，可改用其他来源或继续本地诊断")}
+                        reply.optJSONArray("results")?.let{a->session=session.copy(sources=(session.sources+(0 until a.length()).map{a.getJSONObject(it).getString("url")}).distinct().take(20))}
                     } else {
                         val now=mutable.value
-                        check(!now.busy && (tool==InstallTool.Connect || !now.hasPendingDesktopWrite())){ "请先核对结果未知的写入" }
-                        when(tool) {
-                            InstallTool.Connect -> check(now.device==null){"当前已有目标电视，请继续同一个任务"}
-                            InstallTool.Install -> check(now.installPlan?.let{it.deviceKey==expectedKey && it.artifact.packageName in setOf("home.quiet.tv","com.coocaa.quiettv") && System.currentTimeMillis()-it.createdAt in 0..300000}==true){"请先准备此电视的有效QuietTV安装计划"}
-                            InstallTool.Configure -> check(now.installRead && now.setup!=null){"请先核对QuietTV安装状态"}
-                            InstallTool.Verify -> check(now.setup?.configured==true){"请先完成桌面配置，再记录实际观察"}
-                            InstallTool.Restore -> check(now.setup?.let{it.originalHome!=null && it.recoveryTaskId>=0}==true){"没有此手机可核对的原桌面变更记录"}
-                            else -> error("未开放的安装工具")
+                        require(!now.busy && !now.hasPendingDesktopWrite()){"有未核对的写入，先读取现场"}
+                        var allowed=true
+                        when(call.tool) {
+                            InstallTool.Install->require(now.installPlan?.let{it.deviceKey==session.deviceKey && System.currentTimeMillis()-it.createdAt in 0..300000}==true){"请先准备此电视的有效安装计划"}
+                            InstallTool.Configure->require(now.installRead && now.setup!=null){"请先核对安装状态"}
+                            InstallTool.Restore->require(now.setup?.let{it.originalHome!=null && it.recoveryTaskId>=0}==true){"没有匹配的桌面恢复记录"}
+                            InstallTool.Verify->require(now.setup?.configured==true){"请先配置桌面"}
+                            InstallTool.Connect->allowed=false
+                            InstallTool.ProposeDesktop,InstallTool.ProposeApp->{
+                                val sources=args.getJSONArray("sources").let{a->(0 until a.length()).map{a.getString(it)}}
+                                require(sources.all{it in session.sources}){"来源不属于本次调查"}
+                                var proposal=if(call.tool==InstallTool.ProposeDesktop)(now.ai.routes ?: DesktopRoutes(null,false,null)).proposal(args.getString("route"),args.getString("reason"),sources)
+                                    else AgentProposal("app_disable",args.getString("reason"),sources,now.appDetails?.let{it.state.packageName==session.appPackage && it.state.versionCode==session.appVersion && AppAction.DISABLE in it.eligibility.allowed && now.appChanges.none{c->c.deviceKey==session.deviceKey && c.pkg==session.appPackage && c.status=="PLANNED"}}==true,
+                                        now.appDetails?.eligibility?.reasons?.joinToString("  ").orEmpty().ifBlank{"仅作用于当前已核对应用，保留数据与恢复记录"})
+                                if(call.tool==InstallTool.ProposeDesktop && (now.setup==null || !now.installRead || proposal.route=="standard_home" && now.setup.desiredHome==null))
+                                    proposal=proposal.copy(available=false,limitation="请先核对此电视的QuietTV安装与桌面组件")
+                                allowed=proposal.available
+                                mutable.update{it.copy(ai=it.ai.copy(proposal=proposal))}
+                                withContext(Dispatchers.IO){saveDocument("agent-candidate:${session.id}:${session.rounds}","AGENT_CANDIDATE",JSONObject().put("deviceKey",session.deviceKey).put("user",session.user)
+                                    .put("route",proposal.route).put("reason",proposal.reason).put("sources",JSONArray(sources)).put("eligible",allowed).put("evidenceLevel","CANDIDATE_ONLY").put("limitation",proposal.limitation).toString())}
+                                if(!allowed)reply.put("status","UNSUPPORTED_OR_PROTECTED").put("reason",proposal.limitation)
+                            }
+                            else->error("此工具没有原生执行路线")
                         }
-                        mutable.update{it.copy(ai=it.ai.copy(busy=false,answer=result.text,message="等待你确认下一步  尚未执行电视写入",usage=result.usage,handoff=AiHomeHandoff(tool,now)))}
-                        break
+                        if(allowed) {
+                            session=session.copy(phase="WAITING_ACTION",waitRevision=revision,message="方案已保存，等待在当前步骤确认");checkpoint(session)
+                            mutable.update{it.copy(ai=it.ai.copy(handoff=AiHomeHandoff(call.tool,it)))}
+                            break
+                        }
+                        if(call.tool==InstallTool.Connect)reply.put("status","TARGET_ALREADY_BOUND")
                     }
+                    history.put(JSONObject().put("role","tool").put("tool_call_id",call.id).put("content",reply.toString()))
+                    session=session.copy(history=history.toString(),pending=null,phase="RUNNING",message="已取得结果，继续判断下一步");checkpoint(session)
                 }
-            } catch(e:Exception){
+                if(session.phase=="RUNNING")checkpoint(session.copy(phase="PAUSED",message="已达十二轮预算，进度与资料已保留"))
+            } catch(e:Exception) {
                 if(e is CancellationException)throw e
-                if(aiClient===modelClient)mutable.update{it.copy(ai=it.ai.copy(busy=false,handoff=null,message=if(e is IllegalStateException || e is IllegalArgumentException) e.message ?: "安装工具未执行" else "模型请求未完成。已收到内容保留，未重试请求或电视操作。"))}
-            } finally {modelClient.close();if(aiClient===modelClient)aiClient=null}
+                val safe=mutable.value.ai.session?.takeIf{it.id==session.id} ?: initial
+                withContext(NonCancellable){checkpoint(safe.copy(phase="PAUSED",message=if(e.message.orEmpty().contains("预算"))"已达本次研究预算，进度保留" else "研究已暂停，先核对现场再继续"))}
+            } finally {
+                modelClient.close();research.close()
+                if(aiClient===modelClient){aiClient=null;webResearch=null;mutable.update{it.copy(ai=it.ai.copy(busy=false))}}
+            }
         }
     }
     fun consumeAiHandoff(request:AiHomeHandoff):Boolean {
-        val current=mutable.value
-        val valid=current.ai.handoff===request && request.matches(current)
-        mutable.update{it.copy(ai=it.ai.copy(handoff=null,message=if(valid) "请在当前任务中核对目标并确认操作" else "现场已变化，请重新读取并生成方案"))}
+        val current=mutable.value;val valid=current.ai.handoff===request && request.matches(current)
+        mutable.update{it.copy(ai=it.ai.copy(handoff=null,message=if(valid)"请在当前任务中核对并确认" else "现场已变化，请重新读取"))}
         return valid
     }
-
-    fun stopAi() { aiClient?.close();aiClient=null;aiJob?.cancel();aiJob=null;mutable.update{it.copy(ai=it.ai.copy(busy=false,message=if(it.ai.busy) "已停止后续模型与工具请求  已发起的核对保留记录" else it.ai.message,handoff=null))} }
+    fun stopAi() {
+        agentEpoch++
+        aiClient?.close();webResearch?.close();aiClient=null;webResearch=null;aiJob?.cancel()
+        val saved=mutable.value.ai.session?.takeUnless{it.phase=="FINISHED"}?.copy(phase="PAUSED",message="已暂停后续研究，已发出的操作需核对")
+        mutable.update{it.copy(ai=it.ai.copy(busy=false,handoff=null,session=saved ?: it.ai.session,message="已停止后续请求，进度保留"))}
+        if(saved!=null)viewModelScope.launch {
+            agentStoreLock.withLock {
+                val selected=mutable.value.ai.session
+                if(selected!=null && selected.deviceKey==saved.deviceKey && selected.id!=saved.id)return@withLock
+                val latest=selected?.takeIf{it.id==saved.id}?.copy(phase="PAUSED",message=saved.message) ?: saved
+                withContext(Dispatchers.IO){persistAgent(latest)}
+                mutable.update{if(it.ai.session?.id==latest.id)it.copy(ai=it.ai.copy(session=latest)) else it}
+            }
+        }
+    }
+    fun inspectDesktopRoutes()=execute("INSPECT_HOME_ROUTES","检查桌面接管路线",summary="已核对系统HOME与设置入口，未改变桌面",
+        work={s,d,_->val home=s.defaultHome(d.user,d.api);DesktopRoutes(home,home!=null && s.canSetHome(d.api),s.homeSettings(d.user,d.api),s.firmwareBuild())},
+        apply={routes->mutable.update{it.copy(ai=it.ai.copy(routes=routes))}})
+    fun openDesktopSettings() {
+        execute("OPEN_HOME_SETTINGS","打开电视桌面设置",write=true,summary="设置入口已打开，选择结果需重新读取，未记录为配置成功",
+            work={s,d,c->val component=s.homeSettings(d.user,d.api) ?: throw TaskPreconditionException("此固件没有已核对的桌面设置入口")
+                c(component,"HOME=${s.defaultHome(d.user,d.api)}","仅打开系统页面，用户选择后需核对HOME")
+                s.startApplication(component,d.user,d.api)})
+    }
+    fun saveSearchKey(key:String,onSaved:()->Unit={}) {
+        if(mutable.value.ai.busy || mutable.value.ai.saving)return
+        mutable.update{it.copy(ai=it.ai.copy(saving=true))}
+        viewModelScope.launch {
+            try {
+                require(key.length in 8..4096 && key.all{it.code in 33..126})
+                withContext(Dispatchers.IO){val bytes=key.toByteArray();try{SecretStore(app).put(WebResearch.CREDENTIAL,bytes)}finally{bytes.fill(0)}}
+                mutable.update{it.copy(ai=it.ai.copy(hasSearchKey=true,message="联网检索凭据已保存，尚未发起请求"))};onSaved()
+            } catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(ai=it.ai.copy(message="搜索凭据保存未完成"))}}
+            finally{mutable.update{it.copy(ai=it.ai.copy(saving=false))}}
+        }
+    }
+    fun clearSearchKey() {
+        if(mutable.value.ai.busy || mutable.value.ai.saving)return
+        mutable.update{it.copy(ai=it.ai.copy(saving=true))}
+        viewModelScope.launch {
+            try{withContext(Dispatchers.IO){SecretStore(app).revoke(WebResearch.CREDENTIAL)};mutable.update{it.copy(ai=it.ai.copy(hasSearchKey=false,message="此手机的联网检索凭据已移除"))}}
+            finally{mutable.update{it.copy(ai=it.ai.copy(saving=false))}}
+        }
+    }
 
     fun bindRemote(raw: String) {
         if(raw.toByteArray().size !in 1..8192) return
@@ -825,6 +962,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }) }
         })
     fun changeApp(action: AppAction, restorationId: String? = null) {
+        if(mutable.value.ai.session?.pending?.tool==InstallTool.ProposeApp && action!=AppAction.DISABLE)stopAi()
         val details = mutable.value.appDetails ?: return
         execute("PACKAGE_ACTION", when (action) { AppAction.OPEN -> "打开应用"; AppAction.STOP -> "停止应用运行"; AppAction.DISABLE -> "停用当前用户应用"; AppAction.ENABLE -> "启用当前用户应用";
             AppAction.UNINSTALL -> "卸载当前用户应用"; else -> "按记录恢复应用" }, write = true,
@@ -1174,9 +1312,11 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 val validTarget=validSource && (settingHome || restoringHome)
                 unchanged=validTarget && home!=null && task.baseline=="HOME=$home"
                 val match=validTarget && home!=null && task.expected=="HOME=$home" && task.target==home
-                if(match && setup?.packageName==source?.packageName)setup=setup?.copy(
-                    originalHome=source.originalHome,originalHomeState=source.originalHomeState,originalHomeSigners=source.originalHomeSigners,
-                    recoveryTaskId=source.recoveryTaskId,configured=settingHome,checks=List(4){UsageCheck()})
+                if(match && setup?.packageName==source?.packageName) {
+                    setup=setup?.copy(
+                        originalHome=source.originalHome,originalHomeState=source.originalHomeState,originalHomeSigners=source.originalHomeSigners,
+                        recoveryTaskId=source.recoveryTaskId,configured=settingHome,checks=List(4){UsageCheck()})
+                }
                 match
             }
             if(matched || unchanged)dao.updateTask(task.id,if(matched) "COMPLETED" else "FAILED",
@@ -1287,6 +1427,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         summary: String, work: (AdbClient, DeviceSnapshot, TaskExecution) -> T, apply: (T) -> Unit = {}): Job? {
         val device = mutable.value.device ?: return null
         val session = client ?: return null
+        val agent = mutable.value.ai.session?.takeIf{it.phase=="WAITING_ACTION" && it.waitRevision==mutable.value.operationRevision && it.deviceKey==device.key && it.user==device.user && it.acceptsNative(kind)}
         if (mutable.value.busy || !mutable.value.ready) return null
         if (write && !device.uniqueIdentity) { mutable.update { it.copy(error = "设备缺少唯一标识，保持只读") }; return null }
         mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, error = null, feedback = null, phase = title, activeTask = kind, progress = null) }
@@ -1302,6 +1443,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                         this.kind = kind; this.title = title; deviceKey = device.key; writeOperation = write; androidUser = device.user
                         createdAt = System.currentTimeMillis(); updatedAt = createdAt
                     })
+                    if(agent!=null)agentStoreLock.withLock {
+                        val latest=mutable.value.ai.session?.takeIf{it.id==agent.id} ?: agent
+                        val waiting=latest.copy(nativeTaskId=id!!,phase=if(latest.phase=="PAUSED")"PAUSED" else "WAITING_NATIVE",message="正在执行已确认步骤")
+                        persistAgent(waiting)
+                        mutable.update{if(it.ai.session?.id==agent.id)it.copy(ai=it.ai.copy(session=waiting)) else it}
+                    }
                     session.assertCurrentUser(device.user)
                     if(write && kind in setOf("INSTALL_APK","CONFIGURE_HOME","RESTORE_HOME") && dao.pendingDesktopWrites(device.key,device.user).isNotEmpty())
                         throw TaskPreconditionException("有结果未知的安装或桌面写入，请先重新核对，不会重复发送")
@@ -1350,9 +1497,28 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     mutable.update { it.copy(records = records,pendingDesktopTasks=if(it.device==null || it.device.key==device.key)pending else it.pendingDesktopTasks,appChanges = changes,
                         connectionStatus = if (sent && !finished && it.device == null && it.connectionStatus in setOf(ConnectionStatus.Disconnected, ConnectionStatus.Interrupted)) ConnectionStatus.Pending else it.connectionStatus) }
                 }
+                if(agent!=null && id!=null)viewModelScope.launch { finishAgentNative(agent,id!!) }
             }
         }
         return operation
+    }
+    private suspend fun finishAgentNative(before:AgentSession,taskId:Long) {
+        val epoch=agentEpoch
+        val current=mutable.value.ai.session ?: return
+        if(current.id!=before.id || current.pending?.id!=before.pending?.id || current.nativeTaskId!=taskId)return
+        val task=withContext(Dispatchers.IO){dao.task(taskId)} ?: return
+        if(task.deviceKey!=current.deviceKey || task.androidUser!=current.user || !current.acceptsNative(task.kind))return
+        val snapshot=mutable.value
+        val result=JSONObject().put("status",task.state).put("sent",task.sent).put("taskId",task.id).put("action",task.title).put("detail",task.detail.take(1000))
+            .put("observedHome",snapshot.setup?.takeIf{it.deviceKey==current.deviceKey}?.observedHome)
+            .put("application",snapshot.appDetails?.takeIf{it.deviceKey==current.deviceKey && it.state.packageName==current.appPackage}?.let{JSONObject().put("enabled",it.state.enabled).put("installed",it.state.installed)})
+            .put("message","仅记录本步骤回执，实际使用观察仍需用户验证")
+        val history=JSONArray(current.history).put(JSONObject().put("role","tool").put("tool_call_id",current.pending!!.id).put("content",result.toString()))
+        val next=current.copy(history=history.toString(),pending=null,nativeTaskId=-1,phase="PAUSED",message="操作结果已保存，可从当前现场继续研究")
+        checkpoint(next)
+        val s=mutable.value
+        if(epoch==agentEpoch && task.state=="COMPLETED" && task.kind!="OPEN_HOME_SETTINGS" && current.phase=="WAITING_NATIVE" && s.device?.key==next.deviceKey && s.device.user==next.user &&
+            s.operationRevision==before.waitRevision+1 && !s.busy && !s.ai.busy && next.canResume(s.device.key,s.device.user,s.ai.config?.json(),s.appDetails?.state?.packageName,s.appDetails?.state?.versionCode)) runAgent(next)
     }
     fun readFiles(path: String = mutable.value.fileDirectory) {
         runCatching { RemotePaths.directory(path) }.onFailure { mutable.update { s -> s.copy(error = "电视目录路径无效") }; return }
@@ -1442,6 +1608,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     fun foregroundTaskId(): String? = app.foregroundTransfer?.id
     fun disconnect(reason: String = "已断开手机连接", intentional: Boolean = true) {
         phoneEpoch++
+        stopAi()
         personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
@@ -1449,7 +1616,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }
-    override fun onCleared() { aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
+    override fun onCleared() { webResearch?.close();aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
     private fun errorMessage(failure: Exception): String = when (failure) {
         is SocketTimeoutException -> "连接或授权超时，请核对电视地址、调试端口和授权提示"
         is SecurityException -> "局域网访问被系统拒绝，请在手机设置中检查权限"

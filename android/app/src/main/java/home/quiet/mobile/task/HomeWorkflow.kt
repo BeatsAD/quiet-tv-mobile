@@ -27,3 +27,7 @@ data class AiHomeHandoff(val tool: home.quiet.mobile.ai.InstallTool, val expecte
         current.operationRevision == expected.operationRevision && current.installPlan == expected.installPlan &&
         current.setup == expected.setup && current.homeStep() == expected.homeStep()
 }
+
+fun AssistantState.matchesAgentPreview(expected:AssistantState,skill:home.quiet.mobile.ai.BuiltInSkill) =
+    !busy && !ai.busy && !ai.saving && ai.hasKey && expected.ai.hasKey && device===expected.device && device!=null && operationRevision==expected.operationRevision && ai.config==expected.ai.config &&
+        (skill!=home.quiet.mobile.ai.BuiltInSkill.Application || appDetails==expected.appDetails && appDetails!=null)

@@ -72,6 +72,8 @@ import kotlinx.coroutines.withContext
     }
     if (detail != null) {
         val actions = detail.eligibility.allowed
+        QtGap(QtSpacing.Related)
+        QtRow("停用建议",value=when {AppAction.DISABLE in actions->"可按需停用";detail.state.enabled in 2..4->"当前已停用";detail.state.system && detail.eligibility.reasons.any{it.contains("预装处理规则")}->"待调查";else->"保持保护"},last=true)
         if (detail.eligibility.reasons.isNotEmpty()) { QtGap(QtSpacing.Related); QtNotice(detail.eligibility.reasons.joinToString("\n"), true) }
         QtGap()
         Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
@@ -95,6 +97,7 @@ import kotlinx.coroutines.withContext
         QtButton("从 APK 副本重新安装", enabled = enabled) { model.prepareAppRecovery(last.id); install() }
     }
     QtGap(QtSpacing.Related)
+    AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Application,{})
     QtRow("询问这个应用", "AI 解释用途、影响与恢复条件", icon = Glyph.Ai, last = true, onClick = ask)
 }
 @Composable fun ArchiveIcon(path: String?, size: Dp = 29.dp) {

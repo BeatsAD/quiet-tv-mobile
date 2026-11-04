@@ -87,7 +87,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         val result = Regex("(?:^|\\r?\\n)" + marker + ":([0-9]{1,3})$").find(raw)
             ?: throw IOException("电视没有返回可核对的退出状态，结果待核对")
         val code = result.groupValues[1].toInt()
-        if (code != 0) throw CommandRejectedException(code)
+        if (code != 0) throw CommandRejectedException(code, diagnosticCode(raw.substring(0,result.range.first)))
         return raw.substring(0, result.range.first).trim()
     }
     @Synchronized fun listDirectory(path: String): List<RemoteFile> {
@@ -215,6 +215,16 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         PackageState.component(component); require(user >= 0)
         checked("cmd package set-home-activity --user $user " + RemotePaths.quote(component))
     }
+    @Synchronized fun homeSettings(user:Int,api:Int):String? {
+        require(user>=0)
+        if(api<24)return null
+        val raw=try { checked("cmd package resolve-activity --brief --user $user -a android.settings.HOME_SETTINGS") }
+            catch(_:CommandRejectedException){return null}
+        return raw.lineSequence().map{it.trim()}.filter{'/' in it && it.none(Char::isWhitespace)}.singleOrNull()
+            ?.let { runCatching { PackageState.component(it) }.getOrNull() }
+            ?.takeIf{it.substringBefore('/') in setOf("com.android.settings","com.android.tv.settings") && !it.contains("ResolverActivity")}
+    }
+    @Synchronized fun firmwareBuild():String = checked("getprop ro.build.display.id").filter{it.code in 32..126}.take(160)
     @Synchronized fun stageApk(id: String, input: InputStream, bytes: Long, progress: (Long) -> Unit): String {
         require(id.matches(Regex("[a-f0-9-]{36}")))
         val path = "/data/local/tmp/quiet-mobile-$id.apk"
@@ -346,5 +356,7 @@ data class DeviceSnapshot(
     val fingerprintHash: String = "",
 )
 
-class CommandRejectedException(val exitCode: Int) : IOException("电视拒绝本次操作  退出码 $exitCode")
+internal fun diagnosticCode(output:String):String = Regex("INSTALL_FAILED_[A-Z0-9_]{1,80}|SecurityException|Permission denied|Unknown command|Unknown option",RegexOption.IGNORE_CASE)
+    .find(output)?.value.orEmpty()
+class CommandRejectedException(val exitCode: Int,val diagnostic:String="") : IOException("电视拒绝本次操作  退出码 $exitCode"+if(diagnostic.isEmpty())"" else "  $diagnostic")
 class CaptureUnavailableException : IOException("电视当前未提供可用截图，请检查电视显示状态或当前内容")

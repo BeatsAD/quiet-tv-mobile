@@ -127,6 +127,16 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             else -> sheet="home-verify"
         }
     }
+    fun agentHandoff(request:AiHomeHandoff) {
+        if(!model.consumeAiHandoff(request))return
+        when(request.tool) {
+            InstallTool.Restore -> go("recovery")
+            InstallTool.ProposeApp -> go("app-detail")
+            else -> {go("home");sheet=when(request.tool){
+                InstallTool.Install->"home-plan";InstallTool.Configure,InstallTool.ProposeDesktop->"home-configure"
+                InstallTool.Verify->"home-verify";InstallTool.Connect->{initializeConnection("home");"home-connect"};else->null}}
+        }
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { if (pendingPermission == "search") model.search() else {
             pendingConnection?.let { command ->
@@ -334,20 +344,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "updates" -> UpdateScreen(state, model)
                         "help" -> HelpScreen(state, { value -> report = value; sheet = "feedback" })
                         "remote", "remote-login", "remote-bind", "remote-tv-auth", "remote-status", "remote-check" -> RemoteScreens(route, state, model, ::go)
-                        "ai", "ai-settings" -> AiScreens(route,state,model,::go,{ request ->
-                            if(model.consumeAiHandoff(request)) {
-                                if(request.tool==InstallTool.Restore)go("recovery") else {
-                                    go("home")
-                                    sheet=when(request.tool) {
-                                        InstallTool.Install -> "home-plan"
-                                        InstallTool.Configure -> "home-configure"
-                                        InstallTool.Verify -> "home-verify"
-                                        InstallTool.Connect -> { initializeConnection("home"); "home-connect" }
-                                        else -> null
-                                    }
-                                }
-                            }
-                        }) { floatingAi=true;go("home") }
+                        "ai", "ai-settings" -> AiScreens(route,state,model,::go,::agentHandoff) { floatingAi=true;go("home") }
                         "remote-control" -> RemoteControlScreen(state, model)
                         "screenshot" -> ScreenshotScreen(state, model) { go("connect") }
                     }
@@ -374,7 +371,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 }
             }
         }
-        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it })
+        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff)
         if (sheet == "devices") QtSheet("你的电视", "选择电视进行管理，左滑移除设备。", { sheet = null }) {
             fun choose(key: String?) {
                 val previousDirectory = state.fileDirectory
