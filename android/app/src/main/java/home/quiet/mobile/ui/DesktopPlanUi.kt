@@ -2,6 +2,7 @@ package home.quiet.mobile.ui
 
 import androidx.compose.runtime.*
 import home.quiet.mobile.desktop.*
+import home.quiet.mobile.adb.sameHome
 import home.quiet.mobile.task.*
 
 @Composable fun DesktopPlanPanel(state: AssistantState, model: AssistantViewModel) {
@@ -54,7 +55,7 @@ import home.quiet.mobile.task.*
     QtNotice(journal?.plan?.recovery ?: "仅恢复原默认桌面，保留应用和数据。")
     QtGap()
     val canRestore=state.device?.uniqueIdentity==true && !state.busy && !state.hasPendingDesktopWrite() &&
-        if(journal!=null) journal.status in setOf("APPLIED","PARTIAL","BASELINE") else state.setup?.let{it.originalHome!=null && it.originalHome!=it.desiredHome && it.observedHome==it.desiredHome}==true
+        if(journal!=null) journal.status in setOf("APPLIED","PARTIAL","BASELINE") else state.setup?.let{it.originalHome!=null && !sameHome(it.originalHome,it.desiredHome) && sameHome(it.observedHome,it.desiredHome)}==true
     QtButton("恢复原桌面",enabled=canRestore) {
         confirmation.ask(ConfirmationContent("恢复原桌面？",confirmationDevice(state)+("恢复目标" to home.orEmpty()),
             journal?.plan?.recovery ?: "QuietTV 与其他应用保留。","恢复桌面","暂不更改",icon=Glyph.Home),

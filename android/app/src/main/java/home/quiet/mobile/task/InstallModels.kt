@@ -1,6 +1,7 @@
 package home.quiet.mobile.task
 
 import home.quiet.mobile.adb.PackageState
+import home.quiet.mobile.adb.sameHome
 import home.quiet.mobile.release.ApkArtifact
 import home.quiet.mobile.desktop.BootEvidence
 import org.json.JSONArray
@@ -19,11 +20,21 @@ data class DesktopSetup(val deviceKey: String, val packageName: String, val vers
     val checks: List<UsageCheck> = List(4) { UsageCheck() }, val recoveryTaskId: Long = -1,
     val originalHomeState: String? = null, val originalHomeSigners: List<String> = emptyList(),
     val route: String = "standard_home", val coldBoot: UsageCheck = UsageCheck(), val bootEvidence: BootEvidence? = null) {
-    val routeMatched get() = route in setOf("standard_home", "original_disable") && desiredHome != null && observedHome == desiredHome
+    val routeMatched get() = route in setOf("standard_home", "original_disable") && desiredHome != null && sameHome(observedHome, desiredHome)
     val passedChecks get() = checks.indices.count { checks[it].value=="PASS" && (it!=1 || coldBoot.value=="PASS") }
     val complete get() = configured && routeMatched && checks.size==4 && passedChecks==4
-    fun withObservedHome(home: String?) = if(home==observedHome) this else copy(observedHome=home,revision=UUID.randomUUID().toString(),
+    fun withObservedHome(home: String?) = if(sameHome(home,observedHome)) this else copy(observedHome=home,revision=UUID.randomUUID().toString(),
         checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null)
+    fun refreshed(code: Long, desired: String?, observed: String?): DesktopSetup {
+        val sameTarget = sameHome(desiredHome, desired)
+        val changed = versionCode != code || !sameTarget || !sameHome(observedHome, observed)
+        val original = if (recoveryTaskId >= 0) originalHome else
+            originalHome?.takeUnless { sameHome(it, desired) } ?: observed?.takeUnless { sameHome(it, desired) }
+        return copy(versionCode=code, desiredHome=desired, observedHome=observed, originalHome=original,
+            configured=configured && sameTarget, revision=if(changed) UUID.randomUUID().toString() else revision,
+            checks=if(changed) List(4){UsageCheck()} else checks, coldBoot=if(changed) UsageCheck() else coldBoot,
+            bootEvidence=if(changed) null else bootEvidence)
+    }
     fun json() = JSONObject().apply {
         put("schema", 1); put("deviceKey", deviceKey); put("packageName", packageName); put("versionCode", versionCode); put("revision", revision)
         put("originalHome", originalHome ?: JSONObject.NULL); put("desiredHome", desiredHome ?: JSONObject.NULL); put("observedHome", observedHome ?: JSONObject.NULL)

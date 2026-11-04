@@ -17,6 +17,22 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ApkInspectionTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
+    @Test fun disabledBootHomeStaysProtectedButOnlyTheNormalHomeIsSelected() {
+        val fixture=File(requireNotNull(context.getExternalFilesDir("fixtures")),"default-home-regression.apk")
+        org.junit.Assume.assumeTrue("Copy the local two-HOME regression APK before running this check",fixture.isFile)
+        val artifact=ApkInspector(context).inspect(fixture,31)
+        val mainHome="home.quiet.tv/home.quiet.tv.HomeActivity"
+        assertEquals("home.quiet.tv",artifact.packageName)
+        assertEquals(setOf(mainHome,"home.quiet.tv/home.quiet.tv.BootHomeActivity"),artifact.homeComponents.toSet())
+        assertEquals(listOf(mainHome),artifact.defaultHomeComponents)
+        assertEquals(mainHome,artifact.defaultHome("home.quiet.tv/.HomeActivity"))
+        assertEquals(mainHome,artifact.defaultHome("vendor/.Home"))
+        assertEquals(artifact,home.quiet.mobile.release.ApkArtifact.parse(artifact.json()))
+        val old=org.json.JSONObject(artifact.json()).apply{remove("defaultHomeComponents")}
+        val legacy=home.quiet.mobile.release.ApkArtifact.parse(old.toString())
+        assertEquals(artifact.homeComponents,legacy.defaultHomeComponents)
+        assertNull(legacy.defaultHome("vendor/.Home"))
+    }
     @Test fun completeSignatureAndIdentityAreVerifiedOnAndroid() {
         val source = File(context.applicationInfo.sourceDir)
         val artifact = ApkInspector(context).inspect(source)

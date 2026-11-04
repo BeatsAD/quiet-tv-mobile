@@ -8,6 +8,17 @@ import org.junit.Test
 import java.io.IOException
 
 class DesktopTakeoverTest {
+    @Test fun fullComponentReadbacksMatchShortRecordedHomesWithoutReplayingWrites() {
+        val fullOriginal="vendor.home/vendor.home.Home";val fullQuiet="home.quiet.tv/home.quiet.tv.HomeActivity"
+        val port=Port().apply{current=fullOriginal;source=source.copy(homes=listOf(fullOriginal));target=target.copy(homes=listOf(fullQuiet))}
+        val engine=DesktopTakeover(port)
+        assertEquals(DesktopOutcome.RESTORED,engine.inspect(plan(),emptyList()))
+        engine.restore(plan(),emptyList(),{},{});assertTrue(port.writes.isEmpty())
+        port.source=port.source.copy(enabled=3);port.current=fullQuiet
+        assertEquals(DesktopOutcome.APPLIED,engine.inspect(plan(),listOf("disable_original","set_quiet_home")))
+        assertTrue(port.writes.isEmpty())
+        assertTrue(plans(source=original.copy(homes=listOf(fullOriginal)),target=quiet.copy(homes=listOf(fullQuiet))).single{it.route==DesktopRoute.ORIGINAL_DISABLE}.available)
+    }
     private val d=DeviceSnapshot("device-user10","fixture","fixture-model",28,"9","arm64-v8a",10,Endpoint("127.0.0.1",5555),1,true,"f".repeat(64))
     private val original=HomePackage("vendor.home",7,listOf("a".repeat(64)),true,0,listOf("vendor.home/.Home"),true,emptyList())
     private val quiet=HomePackage("home.quiet.tv",8,listOf("b".repeat(64)),true,0,listOf("home.quiet.tv/.HomeActivity"),true,emptyList())

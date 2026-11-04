@@ -139,10 +139,25 @@ class CompactDesktopSheetTest {
         val flow=flow();val before=flow.value
         try {
             val state=connected(before)
-            ui.runOnUiThread{flow.value=state.copy(homeSupported=false,setup=state.setup!!.copy(observedHome=state.setup.desiredHome))};open()
+            ui.runOnUiThread{flow.value=state.copy(homeSupported=false,setup=state.setup!!.copy(observedHome="home.quiet.tv/.HomeActivity",desiredHome="home.quiet.tv/home.quiet.tv.HomeActivity"))};open()
             ui.onNodeWithText("保存并继续").assertIsEnabled()
             ui.onNodeWithText("检查可用设置方式").assertDoesNotExist()
             ui.onNodeWithText("查找解决办法（AI）").assertDoesNotExist()
+        } finally {ui.runOnUiThread{flow.value=before}}
+    }
+    @Test fun unresolvedTargetAndUnknownHomeOfferRecheckingWithAccurateReasons() {
+        val flow=flow();val before=flow.value
+        try {
+            val state=connected(before)
+            ui.runOnUiThread{flow.value=state.copy(homeSupported=false,setup=state.setup!!.copy(desiredHome=null))};open()
+            ui.onNodeWithText("未能确定 QuietTV 的可用桌面入口，请重新检查。").assertIsDisplayed()
+            ui.onNodeWithText("重新检查").assertIsDisplayed();ui.onNodeWithText("保存并继续").assertIsNotEnabled()
+            ui.onNodeWithText("未检测到直接设置默认桌面的接口，请检查其他设置方式。").assertDoesNotExist()
+            ui.runOnUiThread{flow.value=state.copy(setup=state.setup!!.copy(observedHome=null))}
+            ui.onNodeWithText("尚未读到当前默认桌面，请重新检查。").assertIsDisplayed()
+            ui.onNodeWithText("保存并继续").assertIsNotEnabled()
+            ui.runOnUiThread{flow.value=state.copy(homeSupported=false)}
+            ui.onNodeWithText("未检测到直接设置默认桌面的接口，请检查其他设置方式。").assertIsDisplayed()
         } finally {ui.runOnUiThread{flow.value=before}}
     }
     @Test fun takeoverRecordLinksToExistingRecoveryWithoutWriting() {

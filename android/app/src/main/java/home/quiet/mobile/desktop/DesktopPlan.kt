@@ -1,6 +1,7 @@
 package home.quiet.mobile.desktop
 
 import home.quiet.mobile.adb.DeviceSnapshot
+import home.quiet.mobile.adb.sameHome
 import home.quiet.mobile.rules.FirmwareProfile
 import java.util.UUID
 
@@ -28,23 +29,23 @@ data class DesktopPlan(val id: String = UUID.randomUUID().toString(), val device
 object DesktopPlanner {
     fun plans(d: DeviceSnapshot, home: String?, originalHome: String?, desiredHome: String?, original: HomePackage?, quiet: HomePackage?,
         commands: Set<String>, canSetHome: Boolean, settings: String?, profile: FirmwareProfile?): List<DesktopPlan> {
-        val quietReady = quiet != null && quiet.installed && quiet.enabled in 0..1 && desiredHome in quiet.homes && quiet.signers.isNotEmpty()
-        val originalReady = original != null && original.installed && original.enabled in 0..1 && originalHome in original.homes && original.signers.isNotEmpty()
+        val quietReady = quiet != null && quiet.installed && quiet.enabled in 0..1 && quiet.homes.any { sameHome(it,desiredHome) } && quiet.signers.isNotEmpty()
+        val originalReady = original != null && original.installed && original.enabled in 0..1 && original.homes.any { sameHome(it,originalHome) } && original.signers.isNotEmpty()
         val base = d.uniqueIdentity && quietReady && home != null && canSetHome
-        val exact = profile?.takeIf { it.matches(d) && it.allowOriginalDisable && it.originalHome == originalHome && it.quietHome == desiredHome }
+        val exact = profile?.takeIf { it.matches(d) && it.allowOriginalDisable && sameHome(it.originalHome,originalHome) && sameHome(it.quietHome,desiredHome) }
         val identities = exact != null && listOfNotNull(original, quiet).size == 2 && listOfNotNull(original, quiet).all { pkg ->
             exact.packages.singleOrNull { it.matches(pkg.packageName, pkg.version, pkg.signers) } != null
         }
         val restoreCommand = if (original?.enabled == 0) "default-state" else "enable"
-        val disable = base && originalReady && originalHome != desiredHome && identities &&
-            home in setOf(originalHome, desiredHome) && original?.rolesComplete == true && original.protectedRoles.isEmpty() &&
+        val disable = base && originalReady && !sameHome(originalHome,desiredHome) && identities &&
+            listOf(originalHome,desiredHome).any { sameHome(it,home) } && original?.rolesComplete == true && original.protectedRoles.isEmpty() &&
             original.packageName !in criticalPackages && quiet?.rolesComplete == true && quiet.protectedRoles.isEmpty() &&
             setOf("disable-user", restoreCommand).all { it in commands }
         fun plan(route: DesktopRoute, available: Boolean, reason: String) = DesktopPlan(deviceKey = d.key, user = d.user, fingerprintHash = d.fingerprintHash,
             route = route, baselineHome = home, originalHome = originalHome, desiredHome = desiredHome, original = original, quiet = quiet,
             ruleRevision = if (route == DesktopRoute.ORIGINAL_DISABLE) exact?.revision.orEmpty() else "standard-home-v1", available = available, reason = reason)
         return listOf(
-            plan(DesktopRoute.STANDARD, base && (home == desiredHome || originalReady), "优先使用系统默认桌面，原桌面保持启用。"),
+            plan(DesktopRoute.STANDARD, base && (sameHome(home,desiredHome) || originalReady), "优先使用系统默认桌面，原桌面保持启用。"),
             plan(DesktopRoute.SYSTEM_SETTINGS, settings != null, "在电视上完成选择后重新核对，不自动视为已配置。"),
             plan(DesktopRoute.ORIGINAL_DISABLE, disable, if (disable) "当前固件、组件、签名与版本符合已审核规则。" else "缺少精确适配规则、依赖核对或恢复能力，保留原桌面。"),
             plan(DesktopRoute.RELAY, false, "需要匹配固件的电视端中转接口与验收依据。"),
@@ -67,12 +68,12 @@ enum class DesktopOutcome { APPLIED, BASELINE, RESTORED, PARTIAL, CONFLICT }
 class DesktopTakeover(private val port: DesktopPort) {
     private fun identities(plan: DesktopPlan): Pair<HomePackage, HomePackage> {
         port.assertTarget(plan.deviceKey, plan.user)
-        require(plan.available && plan.route == DesktopRoute.ORIGINAL_DISABLE && plan.originalHome != plan.desiredHome &&
+        require(plan.available && plan.route == DesktopRoute.ORIGINAL_DISABLE && !sameHome(plan.originalHome,plan.desiredHome) &&
             plan.originalHome != null && plan.desiredHome != null && plan.original != null && plan.original.enabled in 0..1 && plan.quiet != null &&
             plan.quiet.packageName in setOf("home.quiet.tv","com.coocaa.quiettv") && plan.ruleRevision.isNotBlank()) { "接管方案没有执行资格" }
         val original = port.readPackage(plan.original.packageName); val quiet = port.readPackage(plan.quiet.packageName)
         require(plan.original.sameIdentity(original) && plan.quiet.sameIdentity(quiet) && original.installed && quiet.installed &&
-            plan.originalHome in original.homes && plan.desiredHome in quiet.homes && quiet.enabled in 0..1 &&
+            original.homes.any { sameHome(it,plan.originalHome) } && quiet.homes.any { sameHome(it,plan.desiredHome) } && quiet.enabled in 0..1 &&
             original.rolesComplete && quiet.rolesComplete && original.protectedRoles.isEmpty() && quiet.protectedRoles.isEmpty() &&
             original.packageName !in DesktopPlanner.criticalPackages) { "桌面版本、身份、依赖或启用状态发生变化" }
         return original to quiet
@@ -80,10 +81,10 @@ class DesktopTakeover(private val port: DesktopPort) {
     fun inspect(plan: DesktopPlan, sentSteps: List<String>): DesktopOutcome = try {
         val original = identities(plan).first; val home = port.home()
         when {
-            original.enabled == plan.original!!.enabled && home == plan.originalHome -> DesktopOutcome.RESTORED
-            original.enabled == plan.original.enabled && home == plan.baselineHome -> DesktopOutcome.BASELINE
-            original.enabled == 3 && home == plan.desiredHome && "disable_original" in sentSteps -> DesktopOutcome.APPLIED
-            original.enabled in setOf(plan.original.enabled, 3) && home in setOf(plan.originalHome, plan.desiredHome, null) &&
+            original.enabled == plan.original!!.enabled && sameHome(home,plan.originalHome) -> DesktopOutcome.RESTORED
+            original.enabled == plan.original.enabled && sameHome(home,plan.baselineHome) -> DesktopOutcome.BASELINE
+            original.enabled == 3 && sameHome(home,plan.desiredHome) && "disable_original" in sentSteps -> DesktopOutcome.APPLIED
+            original.enabled in setOf(plan.original.enabled, 3) && listOf(plan.originalHome,plan.desiredHome,null).any { sameHome(it,home) } &&
                 ("disable_original" in sentSteps || original.enabled==plan.original.enabled && "try_quiet" in sentSteps) -> DesktopOutcome.PARTIAL
             else -> DesktopOutcome.CONFLICT
         }
@@ -91,14 +92,14 @@ class DesktopTakeover(private val port: DesktopPort) {
 
     fun apply(plan: DesktopPlan, beforeWrite: (String) -> Unit, afterRead: (String) -> Unit) {
         val original = identities(plan).first
-        require(original.enabled == plan.original!!.enabled && port.home() == plan.baselineHome) { "现场已变化，请重新准备接管方案" }
+        require(original.enabled == plan.original!!.enabled && sameHome(port.home(),plan.baselineHome)) { "现场已变化，请重新准备接管方案" }
         beforeWrite("try_quiet");port.launchQuiet(plan.desiredHome!!)
-        require(identities(plan).first.enabled==plan.original.enabled && port.home()==plan.baselineHome) { "试用期间桌面状态发生变化，停止接管" };afterRead("try_quiet")
+        require(identities(plan).first.enabled==plan.original.enabled && sameHome(port.home(),plan.baselineHome)) { "试用期间桌面状态发生变化，停止接管" };afterRead("try_quiet")
         beforeWrite("disable_original"); port.setEnabled(original.packageName, 3)
         require(identities(plan).first.enabled == 3) { "停用原桌面后读回未匹配" }; afterRead("disable_original")
-        require(port.home() in setOf(plan.baselineHome, plan.desiredHome, null)) { "默认桌面发生其他变化，停止后续设置" }
+        require(port.home().let { home -> listOf(plan.baselineHome,plan.desiredHome,null).any { sameHome(it,home) } }) { "默认桌面发生其他变化，停止后续设置" }
         beforeWrite("set_quiet_home"); port.setHome(plan.desiredHome!!)
-        require(identities(plan).first.enabled == 3 && port.home() == plan.desiredHome) { "接管后默认 HOME 或原桌面状态未匹配" }; afterRead("set_quiet_home")
+        require(identities(plan).first.enabled == 3 && sameHome(port.home(),plan.desiredHome)) { "接管后默认 HOME 或原桌面状态未匹配" }; afterRead("set_quiet_home")
     }
     fun restore(plan: DesktopPlan, sentSteps: List<String>, beforeWrite: (String) -> Unit, afterRead: (String) -> Unit) {
         require(inspect(plan, sentSteps) in setOf(DesktopOutcome.APPLIED, DesktopOutcome.PARTIAL, DesktopOutcome.BASELINE, DesktopOutcome.RESTORED)) { "现场不属于此接管记录，停止恢复" }
@@ -107,10 +108,10 @@ class DesktopTakeover(private val port: DesktopPort) {
             beforeWrite("restore_enabled"); port.setEnabled(original.packageName, plan.original.enabled)
             require(identities(plan).first.enabled == plan.original.enabled) { "原启用状态读回未匹配" }; afterRead("restore_enabled")
         }
-        require(port.home() in setOf(plan.originalHome, plan.desiredHome, null)) { "默认桌面已被其他操作改变，停止恢复" }
-        if (port.home() != plan.originalHome) {
+        require(port.home().let { home -> listOf(plan.originalHome,plan.desiredHome,null).any { sameHome(it,home) } }) { "默认桌面已被其他操作改变，停止恢复" }
+        if (!sameHome(port.home(),plan.originalHome)) {
             beforeWrite("restore_home"); port.setHome(plan.originalHome!!)
-            require(identities(plan).first.enabled == plan.original.enabled && port.home() == plan.originalHome) { "恢复原默认桌面后读回未匹配" }; afterRead("restore_home")
+            require(identities(plan).first.enabled == plan.original.enabled && sameHome(port.home(),plan.originalHome)) { "恢复原默认桌面后读回未匹配" }; afterRead("restore_home")
         }
     }
 }

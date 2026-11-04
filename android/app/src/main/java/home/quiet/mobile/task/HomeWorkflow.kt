@@ -1,12 +1,23 @@
 package home.quiet.mobile.task
 
 import home.quiet.mobile.data.TaskEntry
+import home.quiet.mobile.adb.sameHome
 
 enum class HomeStep { Connect, Inspect, Reconcile, Install, Configure, Verify, Complete }
 
 /** Keeping an observed selection needs no set-home command; changing it still does. */
 fun canConfigureDefaultHome(observed: String?, desired: String?, canSetHome: Boolean) =
-    observed != null && desired != null && (observed == desired || canSetHome)
+    defaultHomeIssue(observed, desired, canSetHome) == null
+
+fun defaultHomeIssue(observed: String?, desired: String?, canSetHome: Boolean): String? = when {
+    desired == null -> "未能确定 QuietTV 的可用桌面入口，请重新检查。"
+    observed == null -> "尚未读到当前默认桌面，请重新检查。"
+    sameHome(observed, desired) || canSetHome -> null
+    else -> "未检测到直接设置默认桌面的接口，请检查其他设置方式。"
+}
+
+fun matchesHomeReceipt(receipt: String, home: String?) = home != null && receipt.startsWith("HOME=") &&
+    sameHome(receipt.removePrefix("HOME="), home)
 
 /** One decision shared by the home button and model handoffs. No model-supplied routes. */
 fun AssistantState.homeStep(): HomeStep = when {

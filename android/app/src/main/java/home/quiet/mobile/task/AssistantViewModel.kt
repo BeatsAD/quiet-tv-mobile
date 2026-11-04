@@ -776,7 +776,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         val setup = dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
             ?: throw TaskPreconditionException("请先核对 QuietTV 安装与桌面")
         val home = s.defaultHome(d.user, d.api)
-        val originalHome = home?.takeUnless { it == setup.desiredHome } ?: setup.originalHome
+        val originalHome = home?.takeUnless { sameHome(it,setup.desiredHome) } ?: setup.originalHome
         val port = AdbDesktopPort( s, d, app.installedApks, c::checkActive)
         val original = originalHome?.let { port.readPackage(it.substringBefore('/')) }
         val quiet = setup.desiredHome?.let { port.readPackage(it.substringBefore('/')) }
@@ -1280,7 +1280,8 @@ class AssistantViewModel internal constructor(application: Application, private 
         val free = session.installSpace()
         require(free >= artifact.bytes * 3 + 64L * 1024 * 1024) { "可用空间不足，需预留传输、系统安装与解包空间" }
         val home = session.defaultHome(device.user, device.api)
-        return InstallPlan(artifact, device.key, device.user, existing, signers, home, home!=null && artifact.homeComponents.size==1 && session.canSetHome(device.api), free, abis, System.currentTimeMillis())
+        val inspected=verified.copy(id=artifact.id,origin=artifact.origin,revision=artifact.revision)
+        return InstallPlan(inspected, device.key, device.user, existing, signers, home, home!=null && inspected.defaultHome(home)!=null && session.canSetHome(device.api), free, abis, System.currentTimeMillis())
     }
     fun prepareInstall() {
         val artifact = mutable.value.artifact ?: return
@@ -1335,7 +1336,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         execute("INSTALL_APK", "安装并读回应用", write = true, summary = "系统安装成功  包名、版本与签名已读回  未清除旧版数据",
             work = { s, d, c ->
                 val fresh = buildInstallPlan(s, d, plan.artifact, c::checkActive)
-                require(fresh.existing?.json() == plan.existing?.json() && fresh.existingSigners == plan.existingSigners && fresh.originalHome == plan.originalHome) { "安装前状态已变化，请重新确认计划" }
+                require(fresh.existing?.json() == plan.existing?.json() && fresh.existingSigners == plan.existingSigners && sameHome(fresh.originalHome,plan.originalHome)) { "安装前状态已变化，请重新确认计划" }
                 val artifact = plan.artifact
                 c("${artifact.packageName}  ${artifact.sha256}", plan.baseline + "  HOME=" + plan.originalHome.orEmpty(), "versionCode=${artifact.versionCode}  signer=" + artifact.signers.joinToString(","))
                 val path = File(artifact.path).inputStream().use { input -> s.stageApk(UUID.randomUUID().toString(), input, artifact.bytes) { n -> c.checkActive(); mutable.update { it.copy(phase = "正在传输安装包  $n / ${artifact.bytes} 字节", progress = TransferProgress(n, artifact.bytes)) } } }
@@ -1353,12 +1354,13 @@ class AssistantViewModel internal constructor(application: Application, private 
                 }
                 if (artifact.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv")) {
                     val previous = dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
-                    val original = previous?.takeIf { it.packageName == artifact.packageName }?.originalHome ?: plan.originalHome?.takeUnless { it == artifact.homeComponents.singleOrNull() }
                     val observed=s.defaultHome(d.user,d.api)
-                    val previousHome=previous?.takeIf{it.packageName==artifact.packageName && it.desiredHome==artifact.homeComponents.singleOrNull()}
-                    val setup = previousHome?.copy(versionCode=artifact.versionCode,revision=UUID.randomUUID().toString(),observedHome=observed,
-                        configured=previousHome.configured && observed==previousHome.desiredHome,checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null)
-                        ?: DesktopSetup(d.key,artifact.packageName,artifact.versionCode,UUID.randomUUID().toString(),original,artifact.homeComponents.singleOrNull(),observed,false)
+                    val desired=artifact.defaultHome(observed)
+                    val original = previous?.takeIf { it.packageName == artifact.packageName }?.originalHome ?: plan.originalHome?.takeUnless { sameHome(it,desired) }
+                    val previousHome=previous?.takeIf{it.packageName==artifact.packageName}
+                    val setup = previousHome?.refreshed(artifact.versionCode,desired,observed)?.copy(revision=UUID.randomUUID().toString(),
+                        configured=previousHome.configured && sameHome(desired,previousHome.desiredHome) && sameHome(observed,desired),checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null)
+                        ?: DesktopSetup(d.key,artifact.packageName,artifact.versionCode,UUID.randomUUID().toString(),original,desired,observed,false)
                     saveDocument("setup:${d.key}", "SETUP", setup.json()); setup
                 } else null
             }, apply = { setup ->
@@ -1375,11 +1377,9 @@ class AssistantViewModel internal constructor(application: Application, private 
         val artifact=pkg?.let{installedArtifact(s,it,d,c::checkActive)}
         val previous=dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
         var setup=artifact?.let{
-            if(previous?.packageName==it.packageName && previous.desiredHome==it.homeComponents.singleOrNull()) {
-                val changed=previous.versionCode!=it.versionCode || previous.observedHome!=home
-                previous.copy(versionCode=it.versionCode,observedHome=home,revision=if(changed) UUID.randomUUID().toString() else previous.revision,
-                    checks=if(changed) List(4){UsageCheck()} else previous.checks,coldBoot=if(changed) UsageCheck() else previous.coldBoot,bootEvidence=if(changed) null else previous.bootEvidence)
-            } else DesktopSetup(d.key,it.packageName,it.versionCode,UUID.randomUUID().toString(),home?.takeUnless{h->h==it.homeComponents.singleOrNull()},it.homeComponents.singleOrNull(),home,false)
+            val desired=it.defaultHome(home)
+            if(previous?.packageName==it.packageName) previous.refreshed(it.versionCode,desired,home)
+            else DesktopSetup(d.key,it.packageName,it.versionCode,UUID.randomUUID().toString(),home?.takeUnless{h->sameHome(h,desired)},desired,home,false)
         }
         setup?.let{saveDocument("setup:${d.key}","SETUP",it.json())}
         val recovery=dao.item("home-recovery:${d.key}")?.json?.let(DesktopSetup::parse)
@@ -1400,18 +1400,18 @@ class AssistantViewModel internal constructor(application: Application, private 
             } else {
                 val source=recovery?.takeIf{it.deviceKey==d.key && it.recoveryTaskId>=0}
                 val change=source?.let{dao.task(it.recoveryTaskId)}
-                var validSource=change?.let{it.sent && it.kind=="CONFIGURE_HOME" && it.deviceKey==d.key && it.androidUser==d.user && it.target==source.desiredHome}==true
+                var validSource=change?.let{it.sent && it.kind=="CONFIGURE_HOME" && it.deviceKey==d.key && it.androidUser==d.user && sameHome(it.target,source.desiredHome)}==true
                 if(validSource && source!=null) {
                     val original=source.originalHome?.let{s.packageState(it.substringBefore('/'),d.user)}
                     validSource=original!=null && original.installed && original.enabled in 0..1 && original.json()==source.originalHomeState &&
                         source.originalHomeSigners.isNotEmpty() && installedArtifact(s,original,d,c::checkActive,identityOnly=true).signers==source.originalHomeSigners
                 }
-                val settingHome=task.kind=="CONFIGURE_HOME" && task.id==source?.recoveryTaskId && task.target==source.desiredHome
-                val restoringHome=task.target==source?.originalHome && task.baseline=="HOME=${source?.desiredHome}"
+                val settingHome=task.kind=="CONFIGURE_HOME" && task.id==source?.recoveryTaskId && sameHome(task.target,source.desiredHome)
+                val restoringHome=sameHome(task.target,source?.originalHome) && matchesHomeReceipt(task.baseline,source?.desiredHome)
                 val validTarget=validSource && (settingHome || restoringHome)
-                unchanged=validTarget && home!=null && task.baseline=="HOME=$home"
-                val match=validTarget && home!=null && task.expected=="HOME=$home" && task.target==home
-                if(match && setup?.packageName==source?.packageName) {
+                unchanged=validTarget && matchesHomeReceipt(task.baseline,home)
+                val match=validTarget && matchesHomeReceipt(task.expected,home) && sameHome(task.target,home)
+                if(match && source!=null && setup?.packageName==source.packageName) {
                     setup=setup?.copy(
                         originalHome=source.originalHome,originalHomeState=source.originalHomeState,originalHomeSigners=source.originalHomeSigners,
                         recoveryTaskId=source.recoveryTaskId,configured=settingHome,checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null)
@@ -1437,7 +1437,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     fun configureDesktop(setDefault: Boolean) {
         if(mutable.value.hasPendingDesktopWrite()){mutable.update{it.copy(error="请先核对结果未知的安装或桌面变更")};return}
         val setup = mutable.value.setup ?: return
-        execute("CONFIGURE_HOME", "保存 QuietTV 桌面配置", write = setDefault || setup.desiredHome != null && setup.observedHome == setup.desiredHome, summary = "桌面配置与默认值已读回  实体操作效果仍需逐项验证",
+        execute("CONFIGURE_HOME", "保存 QuietTV 桌面配置", write = setDefault || setup.desiredHome != null && sameHome(setup.observedHome,setup.desiredHome), summary = "桌面配置与默认值已读回  实体操作效果仍需逐项验证",
             work = { s, d, c ->
                 require(desktopJournal(d.key)?.status !in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN")) { "请先通过专项记录恢复原桌面" }
                 require(setup.deviceKey == d.key && s.packageState(setup.packageName, d.user)?.let { it.installed && it.versionCode == setup.versionCode } == true) { "QuietTV 安装状态已变化，请重新核对" }
@@ -1445,18 +1445,20 @@ class AssistantViewModel internal constructor(application: Application, private 
                 var originalHome = setup.originalHome
                 var originalState = setup.originalHomeState
                 var originalSigners = setup.originalHomeSigners
-                if (!setDefault && before != null && before == setup.desiredHome) {
+                if (!setDefault && before != null && sameHome(before,setup.desiredHome)) {
                     val recorded = dao.item("home-recovery:${d.key}")?.json?.let(DesktopSetup::parse) ?: error("没有此手机已发出的默认桌面变更记录")
                     requireHomeChangeSource(recorded, d)
                     val original = verifyOriginalHome(s, d, recorded, c)
                     require(s.canSetHome(d.api)) { "原桌面恢复路线尚未核对" }
                     c(original, "HOME=$before", "HOME=$original")
                     s.setHome(original, d.user); c.checkActive()
-                    require(s.defaultHome(d.user, d.api) == original) { "取消默认桌面后读回未匹配" }
+                    require(sameHome(s.defaultHome(d.user, d.api),original)) { "取消默认桌面后读回未匹配" }
                 }
                 if (setDefault) {
-                    if(before==null || setup.desiredHome==null || !canConfigureDefaultHome(before,setup.desiredHome,before==setup.desiredHome || s.canSetHome(d.api)))throw TaskPreconditionException("此固件缺少已核对的默认桌面配置路线，保留当前桌面")
-                    if (before != setup.desiredHome) {
+                    val issue=defaultHomeIssue(before,setup.desiredHome,sameHome(before,setup.desiredHome) || s.canSetHome(d.api))
+                    if(issue!=null)throw TaskPreconditionException(issue)
+                    require(before!=null && setup.desiredHome!=null)
+                    if (!sameHome(before,setup.desiredHome)) {
                         val originalPackage = s.packageState(before.substringBefore('/'), d.user) ?: error("原桌面应用身份无法核对")
                         require(originalPackage.installed && originalPackage.enabled in 0..1) { "原默认桌面当前不可用" }
                         val originalArchive = installedArtifact(s, originalPackage, d, c::checkActive, identityOnly = true)
@@ -1466,21 +1468,21 @@ class AssistantViewModel internal constructor(application: Application, private 
                         c(setup.desiredHome, "HOME=$before", "HOME=${setup.desiredHome}")
                         s.setHome(setup.desiredHome, d.user); c.checkActive()
                     }
-                    require(s.defaultHome(d.user, d.api) == setup.desiredHome) { "默认桌面读回未匹配，结果待核对" }
+                    require(sameHome(s.defaultHome(d.user, d.api),setup.desiredHome)) { "默认桌面读回未匹配，结果待核对" }
                 }
                 val home = s.defaultHome(d.user, d.api)
-                val changed = !setup.configured || setup.observedHome != home
+                val changed = !setup.configured || !sameHome(setup.observedHome,home)
                 val next = setup.copy(configured = true, originalHome = originalHome, originalHomeState = originalState, originalHomeSigners = originalSigners, observedHome = home, revision = if (changed) UUID.randomUUID().toString() else setup.revision, checks = if (changed) List(4) { UsageCheck() } else setup.checks, coldBoot = if(changed) UsageCheck() else setup.coldBoot, bootEvidence = if(changed) null else setup.bootEvidence,
-                    recoveryTaskId = if (setDefault && before != setup.desiredHome) c.taskId else setup.recoveryTaskId)
+                    recoveryTaskId = if (setDefault && !sameHome(before,setup.desiredHome)) c.taskId else setup.recoveryTaskId)
                 saveDocument("setup:${d.key}", "SETUP", next.json()); next
             }, apply = { setup -> mutable.update { it.copy(setup = setup) } })
     }
     private fun requireHomeChangeSource(baseline: DesktopSetup, device: DeviceSnapshot) {
         val task = dao.task(baseline.recoveryTaskId)
-        require(task != null && task.sent && task.writeOperation && task.kind == "CONFIGURE_HOME" && task.deviceKey == device.key && task.androidUser == device.user && task.target == baseline.desiredHome) { "缺少已发送的匹配桌面变更记录，停止恢复" }
+        require(task != null && task.sent && task.writeOperation && task.kind == "CONFIGURE_HOME" && task.deviceKey == device.key && task.androidUser == device.user && sameHome(task.target,baseline.desiredHome)) { "缺少已发送的匹配桌面变更记录，停止恢复" }
     }
     private fun verifyOriginalHome(session: AdbClient, device: DeviceSnapshot, baseline: DesktopSetup, controls: TaskExecution): String {
-        val original = baseline.originalHome?.takeUnless { it == baseline.desiredHome } ?: error("没有改变前的其他桌面记录，停止恢复")
+        val original = baseline.originalHome?.takeUnless { sameHome(it,baseline.desiredHome) } ?: error("没有改变前的其他桌面记录，停止恢复")
         require(baseline.originalHomeState != null && baseline.originalHomeSigners.isNotEmpty()) { "原桌面包身份记录不足，请在电视系统设置中手动选择桌面" }
         val pkg = session.packageState(original.substringBefore('/'), device.user) ?: error("原桌面应用已不存在")
         require(pkg.installed && pkg.enabled in 0..1 && pkg.json() == baseline.originalHomeState) { "原桌面的版本或用户状态与记录不同，停止恢复" }
@@ -1526,10 +1528,10 @@ class AssistantViewModel internal constructor(application: Application, private 
             val baseline = dao.item("home-recovery:${d.key}")?.json?.let(DesktopSetup::parse) ?: error("没有匹配此设备与固件的原桌面记录")
             requireHomeChangeSource(baseline, d)
             val original = verifyOriginalHome(s, d, baseline, c)
-            require(baseline.desiredHome != null && s.defaultHome(d.user, d.api) == baseline.desiredHome) { "现场默认桌面与本次变更结果不同，请重新核对" }
+            require(baseline.desiredHome != null && sameHome(s.defaultHome(d.user, d.api),baseline.desiredHome)) { "现场默认桌面与本次变更结果不同，请重新核对" }
             c(original, "HOME=${baseline.desiredHome}", "HOME=$original")
             s.setHome(original, d.user); c.checkActive()
-            require(s.defaultHome(d.user, d.api) == original) { "恢复默认桌面后读回未匹配" }
+            require(sameHome(s.defaultHome(d.user, d.api),original)) { "恢复默认桌面后读回未匹配" }
             val next = baseline.copy(configured = false, observedHome = original, revision = UUID.randomUUID().toString(), checks = List(4) { UsageCheck() }, coldBoot=UsageCheck(), bootEvidence=null)
             saveDocument("setup:${d.key}", "SETUP", next.json()); next
         }, apply = { setup -> mutable.update { it.copy(setup = setup) } })

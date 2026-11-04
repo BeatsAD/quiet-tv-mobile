@@ -8,6 +8,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeWorkflowTest {
+    @Test fun fullAndShortComponentsKeepTheSameSelectionAndReceipts() {
+        val short="home.quiet.tv/.HomeActivity";val full="home.quiet.tv/home.quiet.tv.HomeActivity"
+        assertTrue(sameHome(short,full));assertFalse(sameHome(short,"other.tv/.HomeActivity"))
+        assertFalse(sameHome(short,"home.quiet.tv/.BootHomeActivity"));assertFalse(sameHome("invalid",full))
+        assertTrue(canConfigureDefaultHome(short,full,false))
+        assertTrue(matchesHomeReceipt("HOME=$short",full))
+        assertFalse(matchesHomeReceipt("HOME=$short extra",full));assertFalse(matchesHomeReceipt(full,full))
+        val complete=setup.copy(configured=true,desiredHome=full,observedHome=short,checks=List(4){UsageCheck("PASS",1)},coldBoot=UsageCheck("PASS",1))
+        assertTrue(complete.complete);assertSame(complete,complete.withObservedHome(full))
+        assertEquals(complete.revision,complete.refreshed(complete.versionCode,short,full).revision)
+    }
+    @Test fun missingTargetAndUnknownHomeAreNotReportedAsMissingCommands() {
+        assertEquals("未能确定 QuietTV 的可用桌面入口，请重新检查。",defaultHomeIssue("vendor/.Home",null,true))
+        assertEquals("尚未读到当前默认桌面，请重新检查。",defaultHomeIssue(null,"quiet/.Home",true))
+        assertEquals("未检测到直接设置默认桌面的接口，请检查其他设置方式。",defaultHomeIssue("vendor/.Home","quiet/.Home",false))
+    }
+    @Test fun rereadingRepairsTheOldNullTargetWithoutInventingConfigurationOrRecovery() {
+        val old=setup.copy(versionCode=294,desiredHome=null,originalHome="home.quiet.tv/.HomeActivity",observedHome="home.quiet.tv/.HomeActivity")
+        val fixed=old.refreshed(294,"home.quiet.tv/home.quiet.tv.HomeActivity",old.observedHome)
+        assertNull(fixed.originalHome);assertEquals(-1L,fixed.recoveryTaskId);assertFalse(fixed.configured)
+        assertTrue(fixed.routeMatched);assertEquals(HomeStep.Configure,connected.copy(installRead=true,setup=fixed,homeSupported=false).homeStep())
+        assertTrue(canConfigureDefaultHome(fixed.observedHome,fixed.desiredHome,false));assertNotEquals(old.revision,fixed.revision)
+        val recorded=setup.copy(recoveryTaskId=42,originalHomeState="original receipt",originalHomeSigners=listOf("signer"))
+        val refreshed=recorded.refreshed(294,"home.quiet.tv/home.quiet.tv.HomeActivity","home.quiet.tv/.HomeActivity")
+        assertEquals(recorded.originalHome,refreshed.originalHome);assertEquals(recorded.originalHomeState,refreshed.originalHomeState)
+        assertEquals(recorded.originalHomeSigners,refreshed.originalHomeSigners);assertEquals(42L,refreshed.recoveryTaskId)
+    }
+    @Test fun multipleEnabledCandidatesNeedAnObservedMatchAndNeverPickTheFirstOne() {
+        val homes=listOf("home.quiet.tv/home.quiet.tv.HomeActivity","home.quiet.tv/home.quiet.tv.SecondHome")
+        val apk=home.quiet.mobile.release.ApkArtifact("id","path","name","home.quiet.tv","QuietTV","1",1,21,36,emptyList(),emptyList(),1,"hash",31,homes,false)
+        assertNull(apk.defaultHome("vendor/.Home"));assertEquals(homes[0],apk.defaultHome("home.quiet.tv/.HomeActivity"))
+        assertEquals(homes[0],apk.copy(defaultHomeComponents=homes.take(1)).defaultHome("vendor/.Home"))
+        assertNull(apk.copy(defaultHomeComponents=emptyList()).defaultHome(homes[0]))
+    }
     @Test fun manualSelectionCanBeKeptButChangingHomeStillRequiresCapability() {
         assertTrue(canConfigureDefaultHome("quiet/.Home","quiet/.Home",false))
         assertTrue(canConfigureDefaultHome("vendor/.Home","quiet/.Home",true))
