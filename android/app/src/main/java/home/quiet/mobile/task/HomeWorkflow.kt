@@ -11,13 +11,13 @@ fun AssistantState.homeStep(): HomeStep = when {
     !installRead -> HomeStep.Inspect
     setup == null -> HomeStep.Install
     setup.complete -> HomeStep.Complete
-    !setup.configured || setup.desiredHome==null || setup.observedHome != setup.desiredHome -> HomeStep.Configure
+    !setup.configured || !setup.routeMatched -> HomeStep.Configure
     else -> HomeStep.Verify
 }
 
 fun pendingDesktopWrite(task: TaskEntry, key: String, user: Int): Boolean =
     task.deviceKey == key && task.androidUser == user && task.sent && task.writeOperation &&
-        task.kind in setOf("INSTALL_APK", "CONFIGURE_HOME", "RESTORE_HOME") &&
+        task.kind in setOf("INSTALL_APK", "CONFIGURE_HOME", "RESTORE_HOME", "TAKEOVER_HOME", "RESTORE_TAKEOVER") &&
         task.state in setOf("UNKNOWN", "SENT", "READING", "PREPARING", "RUNNING")
 
 fun AssistantState.hasPendingDesktopWrite() = device?.let { d -> (pendingDesktopTasks+records).any { pendingDesktopWrite(it, d.key, d.user) } } == true

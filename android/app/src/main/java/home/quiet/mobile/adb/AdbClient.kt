@@ -225,6 +225,15 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
             ?.takeIf{it.substringBefore('/') in setOf("com.android.settings","com.android.tv.settings") && !it.contains("ResolverActivity")}
     }
     @Synchronized fun firmwareBuild():String = checked("getprop ro.build.display.id").filter{it.code in 32..126}.take(160)
+    @Synchronized fun bootSample(user: Int): Triple<String?, Long?, String?> {
+        require(user >= 0); assertCurrentUser(user)
+        val id = try { checked("cat /proc/sys/kernel/random/boot_id", 256).takeIf { it.matches(Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")) } } catch (_: CommandRejectedException) { null }
+        val uptime = try { checked("cat /proc/uptime", 256).substringBefore(' ').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }?.toLong() } catch (_: CommandRejectedException) { null }
+        val activities = checked("dumpsys activity activities")
+        val packages = Regex("(?m)^.*(?:mResumedActivity|mFocusedActivity):[^\\r\\n]*\\bu$user\\s+([A-Za-z_][A-Za-z0-9_.]*)/")
+            .findAll(activities).map { it.groupValues[1] }.distinct().toList()
+        return Triple(id, uptime, packages.singleOrNull())
+    }
     @Synchronized fun stageApk(id: String, input: InputStream, bytes: Long, progress: (Long) -> Unit): String {
         require(id.matches(Regex("[a-f0-9-]{36}")))
         val path = "/data/local/tmp/quiet-mobile-$id.apk"

@@ -313,9 +313,11 @@ import kotlinx.coroutines.withContext
         } }
     }
     if (connection) QtSheet("连接电视设置", "需要电视 QuietTV 支持手机连接，并在电视上确认设置访问。", { connection = false }) {
+        var desktopRead by rememberSaveable(state.device?.key) { mutableStateOf(false) }
         QtNotice(state.personalLink.message)
         QtGap()
-        QrCapture(state.device?.uniqueIdentity == true && !state.busy) { raw -> model.bindPersonal(raw) }
+        QtRow("读取桌面维护状态","可选  需电视单独批准，不更改接管设置",last=true,trailing={QtSwitch(desktopRead,"读取桌面维护状态",enabled=!state.busy,onChange={desktopRead=it})})
+        QrCapture(state.device?.uniqueIdentity == true && !state.busy) { raw -> model.bindPersonal(raw,desktopRead) }
         QtGap(QtSpacing.Related)
         QtButton("使用已保存授权重新核对", secondary = true, enabled = state.device != null && !state.busy, onClick = model::connectPersonal)
         if (state.personalLink.binding != null) {

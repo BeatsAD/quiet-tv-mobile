@@ -3,6 +3,7 @@ package home.quiet.mobile.ai
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import home.quiet.mobile.desktop.*
 
 enum class BuiltInSkill(val title:String,val goal:String,val instructions:String) {
     Installation("安装配置", "继续当前电视的QuietTV安装配置与验证", "先读取安装和HOME；已安装不重复安装。准备官方包后交给现有安装确认。配置后分别记录系统HOME与实际使用观察，保留原桌面。"),
@@ -55,10 +56,10 @@ data class AgentSession(val id:String=UUID.randomUUID().toString(), val deviceKe
 fun AgentSession.acceptsNative(kind:String):Boolean = when(pending?.tool) {
     InstallTool.Install -> kind=="INSTALL_APK"
     InstallTool.Configure -> kind=="CONFIGURE_HOME"
-    InstallTool.Restore -> kind=="RESTORE_HOME"
+    InstallTool.Restore -> kind in setOf("RESTORE_HOME","RESTORE_TAKEOVER")
     InstallTool.ProposeApp -> kind=="PACKAGE_ACTION"
     InstallTool.ProposeDesktop -> when(JSONObject(pending.arguments).getString("route")) {
-        "standard_home"->kind=="CONFIGURE_HOME";"system_settings"->kind=="OPEN_HOME_SETTINGS";else->false
+        "standard_home"->kind=="CONFIGURE_HOME";"system_settings"->kind=="OPEN_HOME_SETTINGS";"original_disable"->kind=="TAKEOVER_HOME";else->false
     }
     else->false
 }
@@ -66,8 +67,10 @@ fun AgentSession.acceptsNative(kind:String):Boolean = when(pending?.tool) {
 data class AgentProposal(val route:String,val reason:String,val sources:List<String>,val available:Boolean,val limitation:String)
 
 /** A successful command is not evidence of physical HOME, reboot or cold-start acceptance. */
-data class DesktopRoutes(val defaultHome:String?,val standard:Boolean,val settingsComponent:String?,val firmware:String="") {
-    fun proposal(route:String,reason:String,sources:List<String>) = AgentProposal(route,reason,sources,
+data class DesktopRoutes(val defaultHome:String?,val standard:Boolean,val settingsComponent:String?,val firmware:String="",val plans:List<DesktopPlan> = emptyList()) {
+    fun proposal(route:String,reason:String,sources:List<String>):AgentProposal {
+        plans.singleOrNull{it.route.wire==route}?.let { return AgentProposal(route,reason,sources,it.available,it.reason+"  "+it.recovery) }
+        return AgentProposal(route,reason,sources,
         when(route){"standard_home"->standard;"system_settings"->settingsComponent!=null;else->false},
         when(route){"standard_home"->if(standard)"保留原桌面，设置后读回HOME" else "此固件尚未提供已核对的标准HOME路线"
             "system_settings"->if(settingsComponent!=null)"打开电视系统入口，需在电视选择后重新核对" else "没有已核对的系统桌面设置入口"
@@ -75,6 +78,9 @@ data class DesktopRoutes(val defaultHome:String?,val standard:Boolean,val settin
             "vendor_relay"->"需要已适配并验收的电视端厂商中转接口"
             "guard"->"需要已适配并验收的电视端守护接口"
             else->"尚未实现此路线"})
+    }
     fun json()=JSONObject().put("defaultHome",defaultHome).put("standardHome",standard).put("systemSettings",settingsComponent!=null).put("firmwareBuild",firmware)
-        .put("originalLauncherRetained",true).put("vendorRelayAvailable",false).put("guardAvailable",false).put("originalDisableAvailable",false)
+        .put("originalLauncherRetained",true).put("vendorRelayAvailable",false).put("guardAvailable",false)
+        .put("originalDisableAvailable",plans.any{it.route==DesktopRoute.ORIGINAL_DISABLE && it.available})
+        .put("plans",JSONArray(plans.map{it.json().put("steps",JSONArray(it.steps)).put("recovery",it.recovery)}))
 }

@@ -196,7 +196,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             if (flowVisible) sheet = if (route == "home" && source == "home") "home-plan" else null
             if (route != source) return@LaunchedEffect
             when {
-                route == "apps" -> model.readApps()
+                route in setOf("apps","app-recommendations") -> model.readApps()
                 route == "files" -> model.readFiles(if (connectionTarget == state.device?.key) connectionDirectory else home.quiet.mobile.adb.RemotePaths.DOWNLOAD)
                 route == "home" -> model.prepareHomeInstallation()
                 route.startsWith("personal") -> model.readInstallation()
@@ -315,12 +315,13 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                     PersonalScreen(route, state, model, ::go, ::back, { editorExit.leave(confirmation) { sheet = "devices" } })
                 }
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
-                    if (route in setOf("apps", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
+                    if (route in setOf("apps", "app-recommendations", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
                         "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) })
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
-                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { if (state.device == null) go("connect") else sheet = "package" }, { go("connect") })
+                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { if (state.device == null) go("connect") else sheet = "package" }, { go("connect") }, {go("app-recommendations")})
+                        "app-recommendations" -> AppRecommendationsScreen(state,model,{appPackage=it;if(!state.busy)model.readApp(it);go("app-detail")},{go("connect")})
                         "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" })
                         "files" -> FilesScreen(state, model, { go("file-transfers") }, { go("connect") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
                         "file-transfers" -> FileTransfersScreen(state)
@@ -339,7 +340,8 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                             QtGap(if (state.records.isEmpty()) QtSpacing.Section else QtSpacing.Inline)
                             QtButton("保存记录文本", secondary = true, onClick = ::saveRecords)
                         }
-                        "recovery", "restore" -> RecoveryScreen(route, state, ::go, model::restoreDesktop) { pkg -> appPackage = pkg; if (!state.busy) model.readApp(pkg); go("app-detail") }
+                        "recovery" -> RecoveryScreen(route, state, ::go, model::restoreDesktop) { pkg -> appPackage = pkg; if (!state.busy) model.readApp(pkg); go("app-detail") }
+                        "restore" -> DesktopRecoveryScreen(state,model)
                         "about" -> AboutScreen()
                         "updates" -> UpdateScreen(state, model)
                         "help" -> HelpScreen(state, { value -> report = value; sheet = "feedback" })
@@ -477,7 +479,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
 }
 internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "authorize" to "连接进度", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
     "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "首页问候语", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
-    "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
+    "app-recommendations" to "停用建议", "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
 internal fun recordObject(record: TaskEntry): String? {
     val target = record.target.substringBefore('\n').trim()

@@ -73,7 +73,9 @@ import kotlinx.coroutines.withContext
     if (detail != null) {
         val actions = detail.eligibility.allowed
         QtGap(QtSpacing.Related)
-        QtRow("停用建议",value=when {AppAction.DISABLE in actions->"可按需停用";detail.state.enabled in 2..4->"当前已停用";detail.state.system && detail.eligibility.reasons.any{it.contains("预装处理规则")}->"待调查";else->"保持保护"},last=true)
+        val recommendation=AppRecommendations.evaluate(RecommendationInput(pkg,detail.state.system,detail.state.versionCode,detail.state.enabled),state.recommendationProfile,state.retainedFunctions,detail)
+        QtRow("停用建议",value=recommendation.kind.title,last=true)
+        QtNotice(listOf(recommendation.purpose,recommendation.impact,recommendation.reason,recommendation.source,recommendation.recovery).joinToString("\n"))
         if (detail.eligibility.reasons.isNotEmpty()) { QtGap(QtSpacing.Related); QtNotice(detail.eligibility.reasons.joinToString("\n"), true) }
         QtGap()
         Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {

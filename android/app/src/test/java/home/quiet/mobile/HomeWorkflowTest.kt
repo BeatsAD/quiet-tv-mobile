@@ -20,14 +20,16 @@ class HomeWorkflowTest {
         assertEquals(HomeStep.Configure,connected.copy(installRead=true,setup=setup).homeStep())
         val configured=setup.copy(configured=true,observedHome=setup.desiredHome)
         assertEquals(HomeStep.Verify,connected.copy(installRead=true,setup=configured).homeStep())
-        assertEquals(HomeStep.Complete,connected.copy(installRead=true,setup=configured.copy(checks=List(4){UsageCheck("PASS",1)})).homeStep())
+        assertEquals(HomeStep.Verify,connected.copy(installRead=true,setup=configured.copy(checks=List(4){UsageCheck("PASS",1)})).homeStep())
+        assertEquals(3,configured.copy(checks=List(4){UsageCheck("PASS",1)}).passedChecks)
+        assertEquals(HomeStep.Complete,connected.copy(installRead=true,setup=configured.copy(checks=List(4){UsageCheck("PASS",1)},coldBoot=UsageCheck("PASS",1))).homeStep())
         assertEquals(HomeStep.Configure,connected.copy(installRead=true,setup=configured.copy(desiredHome=null,observedHome=null)).homeStep())
     }
 
     @Test fun unknownSentWritesTakePriorityOverInstallationAndCompletion() {
         val pending=unknown()
         assertEquals(HomeStep.Reconcile,connected.copy(installRead=true,records=listOf(pending)).homeStep())
-        val complete=setup.copy(configured=true,observedHome=setup.desiredHome,checks=List(4){UsageCheck("PASS",1)})
+        val complete=setup.copy(configured=true,observedHome=setup.desiredHome,checks=List(4){UsageCheck("PASS",1)},coldBoot=UsageCheck("PASS",1))
         assertEquals(HomeStep.Reconcile,connected.copy(installRead=true,setup=complete,records=listOf(pending)).homeStep())
         assertEquals(HomeStep.Reconcile,connected.copy(installRead=true,setup=complete,pendingDesktopTasks=listOf(pending)).homeStep())
         pending.state="COMPLETED"
@@ -43,6 +45,14 @@ class HomeWorkflowTest {
         assertFalse(pendingDesktopWrite(task,device.key,0))
         task.sent=true;task.kind="PULL_FILE"
         assertFalse(pendingDesktopWrite(task,device.key,0))
+    }
+    @Test fun aNewHomeObservationWithdrawsPriorPhysicalChecksAndCompletion() {
+        val complete=setup.copy(configured=true,observedHome=setup.desiredHome,checks=List(4){UsageCheck("PASS",1)},coldBoot=UsageCheck("PASS",1))
+        assertTrue(complete.complete)
+        assertSame(complete,complete.withObservedHome(complete.desiredHome))
+        val changed=complete.withObservedHome("another.home/.Home")
+        assertFalse(changed.complete);assertEquals(0,changed.passedChecks);assertEquals("PENDING",changed.coldBoot.value)
+        assertNotEquals(complete.revision,changed.revision)
     }
 
     @Test fun agentBudgetAllowsFreshReadsButRejectsDuplicateIdsAndUnchangedAttempts() {

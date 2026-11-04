@@ -42,6 +42,17 @@ class SettingsClient(val binding: ServiceBinding, private val secrets: SecretSto
         val reply = http.json("GET", "/quiettv-mobile/v1/settings", token, activeCheck = check)
         val j = verified(reply); require(reply.status == 200) { "电视设置读取未完成" }; snapshot(j)
     }
+    fun desktopStatus(check: () -> Unit = {}): home.quiet.mobile.desktop.DesktopServiceStatus? {
+        if("desktop.read" !in binding.scopes) throw SettingsRejected("此绑定没有桌面维护读取授权，需电视端单独提供")
+        return credential { token ->
+            val reply=http.json("GET","/quiettv-mobile/v1/desktop/status",token,activeCheck=check)
+            val j=verified(reply)
+            if(reply.status==404 && j.optString("result")=="UNSUPPORTED") null else {
+                require(reply.status==200) { "桌面维护状态读取未完成" }
+                home.quiet.mobile.desktop.DesktopServiceStatus.parse(j,binding.peer.deviceKey,binding.peer.androidUser)
+            }
+        }
+    }
     fun apply(requestId: String, baseRevision: Long, patch: JSONObject, check: () -> Unit = {}): SettingsSnapshot {
         require(binding.audience == "personal" && "settings.write" in binding.scopes) { "此绑定没有设置写入授权" }
         val caps = capabilities ?: error("请先核对设置服务能力")
@@ -138,10 +149,15 @@ class SettingsClient(val binding: ServiceBinding, private val secrets: SecretSto
             require(PersonalWire.strings(j.getJSONArray("signerSha256"), 4) == peer.signers.toSet()) { "设置回执的应用签名不同" }
         }
         fun bind(offer: ServiceOffer, identity: ClientIdentity, secrets: SecretStore, check: () -> Unit, phase: (String) -> Unit): ServiceBinding {
+            return bindWithDesktopRead(offer,identity,secrets,false,check,phase)
+        }
+        fun bindWithDesktopRead(offer: ServiceOffer, identity: ClientIdentity, secrets: SecretStore, desktopRead: Boolean, check: () -> Unit, phase: (String) -> Unit): ServiceBinding {
+            require(!desktopRead || offer.audience=="personal")
             val http = SettingsHttp(offer.origin, offer.certificatePin, offer.peer)
             try {
                 val request = UUID.randomUUID().toString()
-                val scopes = if (offer.audience == "personal") setOf("settings.read", "settings.write", "media.read", "media.write") else setOf("remote.read", "remote.bridge")
+                val scopes = if (offer.audience == "personal") setOf("settings.read", "settings.write", "media.read", "media.write") + if(desktopRead)setOf("desktop.read") else emptySet()
+                    else setOf("remote.read", "remote.bridge")
                 val challenge = ("quiettv-mobile-binding-v1\n${offer.audience}\n${offer.sessionId}\n${offer.tvId}\n${offer.peer.uid}\n${identity.fingerprint}\n${scopes.sorted().joinToString(",")}\n$request").toByteArray()
                 val body = JSONObject().put("sessionId", offer.sessionId).put("clientPublicKey", Base64.getEncoder().encodeToString(identity.publicKey))
                     .put("clientProof", Base64.getEncoder().encodeToString(identity.sign(challenge))).put("clientName", "QuietTV 手机助手").put("audience", offer.audience).put("requestedScopes", org.json.JSONArray(scopes.sorted()))

@@ -41,6 +41,7 @@ class SettingsClientTest {
         val secret = ByteArray(32).also(SecureRandom()::nextBytes); val credential = ByteArray(32).also(SecureRandom()::nextBytes)
         val writes = AtomicInteger(); val requests = AtomicInteger(); val uploadRecorded = AtomicBoolean(); var wrongUid = false
         var adbIdentity: home.quiet.mobile.adb.AdbIdentity? = null
+        var desktopWrongUser=false;var desktopUnsupported=false
         private var revision = 4L; private val settings = JSONObject().put("homeBlur", 0).put("homeBrightness", 100).put("wallpaper", "coast")
         private val results = mutableMapOf<String, JSONObject>(); private var revoked = false
         private var uploadBytes = 0L; private var uploadHash = ""; private var received = byteArrayOf()
@@ -99,6 +100,12 @@ class SettingsClientTest {
                 assertEquals("Bearer " + Base64.getEncoder().encodeToString(credential), headers["authorization"])
                 if (revoked) { status = 401; body.put("applied", false) }
                 else when {
+                    path.endsWith("/desktop/status") && method=="GET" -> {
+                        if(desktopUnsupported){status=404;body.put("result","UNSUPPORTED")}
+                        else body.put("desktopSchema",1).put("deviceKey",identity.deviceKey).put("androidUser",if(desktopWrongUser)0 else identity.androidUser)
+                            .put("configurationRevision","fixture-revision").put("route","guard").put("enabled",true).put("supportedRoutes",JSONArray(listOf("guard")))
+                            .put("observedHome","vendor/.Home").put("effectiveHome","home.quiet.tv/.HomeActivity").put("originalEnabled",0).put("bootId",JSONObject.NULL)
+                    }
                     method == "CONNECT" && path.endsWith("/remote/adb") -> {
                         socket.outputStream.write(("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: quiettv-adb-v1\r\nX-QuietTV-Request: $id\r\nX-QuietTV-Binding: $bindingId\r\nX-QuietTV-TV: $tvId\r\nX-QuietTV-Context: ${headers.getValue("x-quiettv-context")}\r\n\r\n").toByteArray()); socket.outputStream.flush()
                         val packet = home.quiet.mobile.adb.AdbPacket.readFrom(input); assertEquals(home.quiet.mobile.adb.AdbPacket.CNXN,packet.command)
@@ -161,6 +168,29 @@ class SettingsClientTest {
             }
         }
         assertSame(defaultFactory, HttpsURLConnection.getDefaultSSLSocketFactory())
+    }
+    @Test fun desktopReadRequiresItsOwnScopeAndVerifiesUserBeforeAcceptingTheRoute() {
+        Peer().use { peer ->
+            val vault=SecretStore(context);val binding=peer.binding();vault.put(binding.credentialName,peer.credential)
+            SettingsClient(binding,vault).use { client -> assertTrue(runCatching{client.desktopStatus()}.exceptionOrNull() is SettingsRejected) }
+            assertEquals(0,peer.requests.get())
+            SettingsClient(binding.copy(scopes=binding.scopes+"desktop.read"),vault).use { client ->
+                val status=client.desktopStatus()!!;assertEquals(home.quiet.mobile.desktop.DesktopRoute.GUARD,status.route)
+                peer.desktopWrongUser=true;assertTrue(runCatching{client.desktopStatus()}.isFailure)
+                peer.desktopUnsupported=true;assertNull(client.desktopStatus())
+            }
+            assertEquals(0,peer.writes.get())
+        }
+    }
+    @Test fun desktopReadOptInIsIncludedInTheBindingProofAndRequiresAnExactGrant() {
+        Peer().use { peer ->
+            val vault=SecretStore(context)
+            val offer=ServiceOffer.parse(peer.offer().toString(),peer.identity)
+            val binding=SettingsClient.bindWithDesktopRead(offer,ClientIdentity(),vault,true,{}, {})
+            assertTrue("desktop.read" in binding.scopes)
+            SettingsClient(binding,vault).use { assertNotNull(it.desktopStatus()) }
+            assertEquals(0,peer.writes.get())
+        }
     }
     @Test fun wrongCertificateAndWrongUserAreRejectedBeforeAnySettingsWrite() {
         Peer().use { peer ->

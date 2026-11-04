@@ -31,7 +31,7 @@ data class AppChange(val id: String, val deviceKey: String, val user: Int, val p
     } }
 }
 
-class ApplicationManager(private val context: Context, private val policy: PackagePolicy = PackagePolicy(),
+class ApplicationManager(private val context: Context, private val policy: PackagePolicy? = null,
     private val archives: InstalledApkReader = InstalledApkReader(context)) {
     fun read(session: AdbClient, device: DeviceSnapshot, pkg: String, active: () -> Unit): AppDetails? {
         active(); val state = session.packageState(pkg, device.user) ?: return null
@@ -39,8 +39,9 @@ class ApplicationManager(private val context: Context, private val policy: Packa
             archives.read(session, device, state, active)
         } else null
         val roleCheck = session.roleProtection(pkg, device.user)
-        val eligibility = policy.evaluate(PackageEvidence(device.key, device.user, pkg, state.system, state.installed, state.enabled, archive?.signers.orEmpty(), archive != null && !archive.splitRequired,
-            archive?.homeComponents.orEmpty(), archive?.roles.orEmpty() + roleCheck.second, roleCheck.first, session.packageCommands(), device.api))
+        val catalog = DeviceRuleCatalog.parse(context.assets.open("device-rules.json").bufferedReader().use { it.readText() })
+        val eligibility = (policy ?: catalog.policy(device)).evaluate(PackageEvidence(device.key, device.user, pkg, state.system, state.installed, state.enabled, archive?.signers.orEmpty(), archive != null && !archive.splitRequired,
+            archive?.homeComponents.orEmpty(), archive?.roles.orEmpty() + roleCheck.second, roleCheck.first, session.packageCommands(), device.api, state.versionCode))
         return AppDetails(device.key, device.user, state, archive, eligibility)
     }
     private fun backup(artifact: ApkArtifact, active: () -> Unit): ApkArtifact {

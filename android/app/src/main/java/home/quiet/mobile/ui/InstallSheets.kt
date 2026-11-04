@@ -14,6 +14,7 @@ import home.quiet.mobile.task.*
     val confirmation = LocalConfirmation.current
     val stage = if (sheet == "home-configuring") "home-configure" else sheet
     var checking by rememberSaveable(stage) { mutableStateOf<Int?>(null) }
+    var checkingColdBoot by rememberSaveable(stage) { mutableStateOf(false) }
     var defaultHome by rememberSaveable(stage) { mutableStateOf(true) }
     var details by rememberSaveable(stage) { mutableStateOf(false) }
     if (sheet == "home-plan" || sheet == "package") QtSheet(if (sheet == "home-plan") "安装 QuietTV" else "安装包确认", "", close) {
@@ -83,16 +84,16 @@ import home.quiet.mobile.task.*
         QtTextButton(if (details) "收起更多配置" else "更多配置") { details = !details }
         if (details) {
             QtGroup {
-                QtRow("兼容接管", "此固件尚无可执行的适配规则", icon = Glyph.Lock, trailing = { QtSwitch(false, "兼容接管", enabled = false, onChange = {}) })
                 QtRow("ADB 保持", "需要电视端已认证的配置接口", icon = Glyph.Link, last = true, trailing = { QtSwitch(false, "ADB 保持", enabled = false, onChange = {}) })
             }
+            DesktopPlanPanel(state,model)
             QtNotice("保留原桌面与恢复记录。配置读回不代表使用效果已验证。")
         }
         if (!state.homeSupported && defaultHome) QtNotice("此固件默认桌面配置路线尚未适配，可在电视上设置后重新核对。")
         if (state.busy) Text(state.phase, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
         state.error?.let { QtNotice(it, true) }
         QtGap()
-        QtButton("保存并继续", enabled = !state.busy && state.setup != null && !state.hasPendingDesktopWrite() && (!defaultHome || state.homeSupported)) {
+        QtButton("保存并继续", enabled = !state.busy && state.setup != null && !state.hasPendingDesktopWrite() && state.desktopJournal?.status !in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN") && (!defaultHome || state.homeSupported)) {
             val setup = state.setup ?: return@QtButton
             val choice = defaultHome
             val nextHome = if (choice) setup.desiredHome else setup.originalHome
@@ -119,19 +120,27 @@ import home.quiet.mobile.task.*
     if (sheet == "home-verify") QtSheet(checking?.let { checkNames[it] } ?: if (state.setup?.complete == true) "设置已完成" else "验证使用效果", "", { if (checking != null) checking = null else close() }) {
         val index = checking
         if (index != null) {
+            if(index==1) {
+                QtRow("正在记录",value=if(checkingColdBoot)"断电冷启动" else "系统重启",last=true)
+                QtTextButton(if(checkingColdBoot)"切换到重启记录" else "切换到冷启动记录"){checkingColdBoot=!checkingColdBoot}
+            }
             Text("请根据此次配置后的实际观察记录结果。", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
             QtGap()
-            QtButton("记录通过") { model.recordUsageCheck(index, "PASS"); checking = null }
+            fun record(value:String) { if(index==1 && checkingColdBoot)model.recordColdBootCheck(value) else model.recordUsageCheck(index,value);checking=null }
+            QtButton("记录通过") { record("PASS") }
             QtGap(QtSpacing.Related)
-            QtButton("记录未通过", secondary = true) { model.recordUsageCheck(index, "FAIL"); checking = null }
-            QtTextButton("稍后验证") { model.recordUsageCheck(index, "PENDING"); checking = null }
+            QtButton("记录未通过", secondary = true) { record("FAIL") }
+            QtTextButton("稍后验证") { record("PENDING") }
         } else {
             Text("按实际观察逐项记录，可稍后继续。", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 16.dp))
             QtGroup { checkNames.forEachIndexed { i, name ->
                 val check = state.setup?.checks?.get(i)
-                QtRow(name, value = checkLabel(check?.value), icon = if (check?.value == "PASS") Glyph.Success else Glyph.Tv, last = i == 3,
-                    enabled = state.setup?.configured == true && !state.busy, onClick = { checking = i })
+                val value=if(i==1 && check?.value=="PASS" && state.setup?.coldBoot?.value!="PASS") "冷启动${checkLabel(state.setup?.coldBoot?.value)}" else checkLabel(check?.value)
+                QtRow(name, value = value, icon = if (check?.value == "PASS" && (i!=1 || state.setup?.coldBoot?.value=="PASS")) Glyph.Success else Glyph.Tv, last = i == 3,
+                    enabled = state.setup?.configured == true && !state.busy, onClick = { checking = i;checkingColdBoot=i==1 && check?.value=="PASS" })
             } }
+            QtTextButton("读取当前开机与前台状态",enabled=state.device!=null && !state.busy && state.setup!=null,onClick=model::readBootEvidence)
+            state.setup?.bootEvidence?.let{e-> QtNotice("当前样本  ${e.uptimeSeconds?.let{"运行 $it 秒"} ?: "运行时长未读取"}\n前台  ${e.foregroundPackage ?: "未能核对"}\n${if(e.changedBoot)"与上次样本的开机标识不同。" else "当前样本不能判断是否经历重启。"}不能据此确认首个可操作桌面或冷启动通过。")}
             AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Diagnosis,onAgentHandoff)
             QtTextButton(if (state.setup?.complete == true) "完成" else "稍后验证", onClick = close)
         }

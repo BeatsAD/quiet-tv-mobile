@@ -15,8 +15,8 @@ class PackagePolicyTest {
     @Test fun systemPackagesRequireTheExactFirmwareUserAndSignerRule() {
         val e = evidence(true)
         assertEquals(setOf(AppAction.OPEN, AppAction.EXPORT), PackagePolicy().evaluate(e).allowed)
-        val rule = FirmwarePackageRule(e.deviceKey, e.packageName, e.signers, e.user, setOf(AppAction.DISABLE), "fixture-only-1", "loopback fixture; no production firmware approval")
-        assertEquals(setOf(AppAction.OPEN, AppAction.EXPORT, AppAction.DISABLE), PackagePolicy(listOf(rule)).evaluate(e).allowed)
+        val rule = FirmwarePackageRule(e.deviceKey, e.packageName, e.signers, e.user, setOf(AppAction.DISABLE,AppAction.RESTORE_ENABLED), "fixture-only-1", "loopback fixture; no production firmware approval")
+        assertEquals(setOf(AppAction.OPEN, AppAction.EXPORT, AppAction.DISABLE,AppAction.RESTORE_ENABLED), PackagePolicy(listOf(rule)).evaluate(e).allowed)
         assertFalse(AppAction.DISABLE in PackagePolicy(listOf(rule)).evaluate(e.copy(user = 0)).allowed)
         assertFalse(AppAction.DISABLE in PackagePolicy(listOf(rule)).evaluate(e.copy(deviceKey = "other-firmware")).allowed)
         assertFalse(AppAction.DISABLE in PackagePolicy(listOf(rule)).evaluate(e.copy(signers = listOf("b".repeat(64)))).allowed)
@@ -32,5 +32,12 @@ class PackagePolicyTest {
         assertFalse(AppAction.DISABLE in PackagePolicy().evaluate(evidence().copy(singleApk = false)).allowed)
         assertFalse(AppAction.UNINSTALL in PackagePolicy().evaluate(evidence().copy(commands = emptySet())).allowed)
         assertFalse(AppAction.RESTORE_ENABLED in PackagePolicy().evaluate(evidence().copy(commands = setOf("enable"))).allowed)
+        assertFalse(AppAction.DISABLE in PackagePolicy().evaluate(evidence().copy(commands = setOf("disable-user"))).allowed)
+    }
+    @Test fun packageVersionOutsideTheReviewedRangeWithdrawsSystemEligibility() {
+        val e=evidence(true).copy(versionCode=7)
+        val r=FirmwarePackageRule(e.deviceKey,e.packageName,e.signers,e.user,setOf(AppAction.DISABLE,AppAction.RESTORE_ENABLED),"range-1","controlled fixture",7,8)
+        assertTrue(AppAction.DISABLE in PackagePolicy(listOf(r)).evaluate(e).allowed)
+        assertFalse(AppAction.DISABLE in PackagePolicy(listOf(r)).evaluate(e.copy(versionCode=9)).allowed)
     }
 }

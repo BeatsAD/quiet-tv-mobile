@@ -11,6 +11,8 @@ import home.quiet.mobile.data.*
 import home.quiet.mobile.release.*
 import home.quiet.mobile.apps.*
 import home.quiet.mobile.rules.AppAction
+import home.quiet.mobile.rules.*
+import home.quiet.mobile.desktop.*
 import home.quiet.mobile.personal.*
 import home.quiet.mobile.remote.*
 import home.quiet.mobile.ai.*
@@ -36,6 +38,7 @@ import kotlinx.coroutines.sync.withLock
 
 data class ListedApp(val packageName: String, val system: Boolean, val label: String? = null, val enabled: Int? = null, val bytes: Long? = null,
     val versionName: String? = null, val versionCode: Long? = null, val icon: String? = null)
+private data class AppsReadResult(val apps: List<ListedApp>,val message: String?,val profile: FirmwareProfile?,val retained: Set<RetainedFunction>)
 data class DeviceInfo(val storage: StorageSpace?, val quietPackages: List<PackageState>, val readAt: Long)
 class TaskPreconditionException(message: String) : IllegalStateException(message)
 class InstallSourceException(message: String) : IllegalStateException(message)
@@ -78,6 +81,11 @@ data class AssistantState(
     val progress: TransferProgress? = null,
     val appDetails: AppDetails? = null,
     val appChanges: List<AppChange> = emptyList(),
+    val desktopPlans: List<DesktopPlan> = emptyList(),
+    val desktopJournal: DesktopJournal? = null,
+    val desktopService: DesktopServiceStatus? = null,
+    val retainedFunctions: Set<RetainedFunction> = RetainedFunction.entries.toSet(),
+    val recommendationProfile: FirmwareProfile? = null,
     val mobileUpdate: MobileUpdateState = MobileUpdateState(),
     val personalLink: PersonalLink = PersonalLink(),
     val remoteBinding: RemoteBinding? = null,
@@ -85,6 +93,8 @@ data class AssistantState(
     val remoteCheckedAt: Long = 0,
     val ai: AiState = AiState(),
 ) {
+    val appRecommendations get() = apps.map { a -> AppRecommendations.evaluate(RecommendationInput(a.packageName,a.system,a.versionCode,a.enabled),recommendationProfile,retainedFunctions,
+        appDetails?.takeIf { it.deviceKey==device?.key && it.user==device?.user }) }
     fun deviceLabel(key: String, fallback: String): String = deviceNames[key]?.takeIf { it.isNotBlank() } ?: fallback
     val targetName: String get() = device?.let { deviceLabel(it.key, it.model) }
         ?: selectedDevice?.let { deviceLabel(it.identityKey, it.model) } ?: "尚未连接电视"
@@ -135,6 +145,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     private var personalDraftJob: Job? = null
     private val personalDraftLock = Mutex()
     private val observationLock = Mutex()
+    private val recommendationLock = Mutex()
     private var client: AdbClient? = null
     @Volatile private var pairingClient: AdbPairing? = null
     private var pendingIdentityApproval: IdentityApproval? = null
@@ -314,15 +325,15 @@ class AssistantViewModel internal constructor(application: Application, private 
         require(peer.deviceKey == device.key && peer.androidUser == device.user && peer.fingerprintHash == device.fingerprintHash &&
             session.packageState(peer.packageName, device.user)?.let { it.installed && it.versionCode == peer.versionCode && it.enabled in 0..1 } == true && session.packageUid(peer.packageName, device.user) == peer.uid) { "设置目标的应用或用户状态已变化，请重新连接设置服务" }
     }
-    fun bindPersonal(raw: String) {
+    fun bindPersonal(raw: String, desktopRead: Boolean = false) {
         if (raw.toByteArray().size !in 1..8192) { mutable.update { it.copy(error = "连接二维码大小无效") }; return }
         execute("BIND_SETTINGS", "授权电视设置访问", write = true, summary = "电视已批准此手机的设置访问  能力与配置已读取  尚未应用手机预览",
             work = { session, device, c ->
                 val pkg = JSONObject(raw).getString("packageName")
                 val peer = verifiedSettingsPeer(session, device, pkg)
                 val binding = ServiceOffer.parse(raw, peer).use { offer ->
-                    c("settings:${peer.uid}", "仅请求设置与素材访问", "电视明确确认  独立凭据保存  不授予 ADB 权限")
-                    SettingsClient.bind(offer, ClientIdentity(), SecretStore(app), c::checkActive) { phase -> mutable.update { it.copy(phase = phase) } }
+                    c("settings:${peer.uid}", if(desktopRead)"请求设置、素材与桌面维护只读访问" else "仅请求设置与素材访问", "电视明确确认  独立凭据保存  不授予 ADB 权限")
+                    SettingsClient.bindWithDesktopRead(offer, ClientIdentity(), SecretStore(app), desktopRead, c::checkActive) { phase -> mutable.update { it.copy(phase = phase) } }
                 }
                 saveDocument("settings-binding:${device.key}", "SETTINGS_BINDING", binding.json())
                 val remote = SettingsClient(binding, SecretStore(app))
@@ -573,7 +584,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         val s=mutable.value
         return buildString {
             s.device?.let { appendLine("设备：${it.manufacturer.take(80)} ${it.model.take(80)}  Android ${it.release.take(40)}  API ${it.api}  当前用户 ${it.user}") } ?: appendLine("当前未连接电视，没有现场设备读取结果。")
-            appendLine("安装状态：${if(!s.installRead) "未读取" else s.setup?.let { "QuietTV ${it.versionCode}  已读取，配置${if(it.configured) "已保存" else "尚未完成"}  使用观察${it.checks.count { c->c.value=="PASS" }}/4" } ?: "当前用户未安装"}")
+            appendLine("安装状态：${if(!s.installRead) "未读取" else s.setup?.let { "QuietTV ${it.versionCode}  已读取，配置${if(it.configured) "已保存" else "尚未完成"}  使用观察${it.passedChecks}/4" } ?: "当前用户未安装"}")
             appendLine("默认桌面配置资格：${if(s.homeSupported) "现场接口已核对，实际使用需另验" else "尚未核对或不支持"}")
             if(includeApp) s.appDetails?.let { appendLine("用户选择的应用：${it.state.packageName}  版本 ${it.state.versionCode}  当前用户已安装 ${it.state.installed}  启用状态 ${it.state.enabled}") }
             appendLine("没有机型规则时可以调查并提出候选方案，系统组件执行资格由本机校验。没有截图、IP、设备序列号、密钥、完整应用列表或文件内容。")
@@ -697,7 +708,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                         when(call.tool) {
                             InstallTool.Install->require(now.installPlan?.let{it.deviceKey==session.deviceKey && System.currentTimeMillis()-it.createdAt in 0..300000}==true){"请先准备此电视的有效安装计划"}
                             InstallTool.Configure->require(now.installRead && now.setup!=null){"请先核对安装状态"}
-                            InstallTool.Restore->require(now.setup?.let{it.originalHome!=null && it.recoveryTaskId>=0}==true){"没有匹配的桌面恢复记录"}
+                            InstallTool.Restore->require(now.desktopJournal?.status in setOf("APPLIED","PARTIAL","BASELINE") || now.setup?.let{it.originalHome!=null && it.recoveryTaskId>=0}==true){"没有匹配的桌面恢复记录"}
                             InstallTool.Verify->require(now.setup?.configured==true){"请先配置桌面"}
                             InstallTool.Connect->allowed=false
                             InstallTool.ProposeDesktop,InstallTool.ProposeApp->{
@@ -711,7 +722,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                                 allowed=proposal.available
                                 mutable.update{it.copy(ai=it.ai.copy(proposal=proposal))}
                                 withContext(Dispatchers.IO){saveDocument("agent-candidate:${session.id}:${session.rounds}","AGENT_CANDIDATE",JSONObject().put("deviceKey",session.deviceKey).put("user",session.user)
-                                    .put("route",proposal.route).put("reason",proposal.reason).put("sources",JSONArray(sources)).put("eligible",allowed).put("evidenceLevel","CANDIDATE_ONLY").put("limitation",proposal.limitation).toString())}
+                                    .put("route",proposal.route).put("reason",proposal.reason).put("sources",JSONArray(sources)).put("eligible",allowed).put("evidenceLevel","CANDIDATE_ONLY")
+                                    .put("nativePlan",now.desktopPlans.singleOrNull{it.route.wire==proposal.route}?.json() ?: JSONObject.NULL).put("limitation",proposal.limitation).toString())}
                                 if(!allowed)reply.put("status","UNSUPPORTED_OR_PROTECTED").put("reason",proposal.limitation)
                             }
                             else->error("此工具没有原生执行路线")
@@ -757,15 +769,97 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         }
     }
-    fun inspectDesktopRoutes()=execute("INSPECT_HOME_ROUTES","检查桌面接管路线",summary="已核对系统HOME与设置入口，未改变桌面",
-        work={s,d,_->val home=s.defaultHome(d.user,d.api);DesktopRoutes(home,home!=null && s.canSetHome(d.api),s.homeSettings(d.user,d.api),s.firmwareBuild())},
-        apply={routes->mutable.update{it.copy(ai=it.ai.copy(routes=routes))}})
+    private fun ruleCatalog() = DeviceRuleCatalog.parse(app.assets.open("device-rules.json").bufferedReader().use { it.readText() })
+    private fun desktopJournal(key: String) = dao.item("desktop-journal:$key")?.json?.let(DesktopJournal::parse)
+    private fun saveDesktopJournal(journal: DesktopJournal) = saveDocument("desktop-journal:${journal.plan.deviceKey}", "DESKTOP_JOURNAL", journal.json())
+    private fun desktopPlans(s: AdbClient, d: DeviceSnapshot, c: TaskExecution): List<DesktopPlan> {
+        val setup = dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
+            ?: throw TaskPreconditionException("请先核对 QuietTV 安装与桌面")
+        val home = s.defaultHome(d.user, d.api)
+        val originalHome = home?.takeUnless { it == setup.desiredHome } ?: setup.originalHome
+        val port = AdbDesktopPort( s, d, app.installedApks, c::checkActive)
+        val original = originalHome?.let { port.readPackage(it.substringBefore('/')) }
+        val quiet = setup.desiredHome?.let { port.readPackage(it.substringBefore('/')) }
+        return DesktopPlanner.plans(d, home, originalHome, setup.desiredHome, original, quiet, s.packageCommands(), s.canSetHome(d.api), s.homeSettings(d.user, d.api), ruleCatalog().profile(d))
+    }
+    fun inspectDesktopRoutes()=execute("INSPECT_HOME_ROUTES","检查桌面接管路线",summary="已核对系统HOME、接管条件与恢复能力，未改变桌面",
+        work={s,d,c->
+            val home=s.defaultHome(d.user,d.api)
+            val plans = if (dao.item("setup:${d.key}") != null) desktopPlans(s,d,c) else emptyList()
+            Triple(DesktopRoutes(home,home!=null && s.canSetHome(d.api),s.homeSettings(d.user,d.api),s.firmwareBuild(),plans),plans,desktopJournal(d.key))
+        }, apply={ (routes,plans,journal)->mutable.update{it.copy(ai=it.ai.copy(routes=routes),desktopPlans=plans,desktopJournal=journal)}})
+
+    fun applyDesktopTakeover(plan: DesktopPlan) {
+        if (plan !in mutable.value.desktopPlans || !plan.available || plan.route != DesktopRoute.ORIGINAL_DISABLE) return
+        execute("TAKEOVER_HOME", "接管当前用户桌面", write=true, summary="接管状态已读回  原桌面保留安装  开机与实体操作仍需验证",
+            work={s,d,c->
+                if(System.currentTimeMillis()-plan.createdAt !in 0..300000 || plan.deviceKey!=d.key || plan.user!=d.user)throw TaskPreconditionException("接管计划已过期，请重新核对")
+                require(desktopJournal(d.key)?.status !in setOf("APPLIED","PARTIAL","PLANNED","APPLYING","RESTORING","UNKNOWN")) { "已有接管或待核对记录，请先核对或恢复" }
+                val fresh=desktopPlans(s,d,c).single { it.route==plan.route }
+                require(fresh.available && fresh.copy(id=plan.id,createdAt=plan.createdAt)==plan) { "接管条件已变化，请重新准备方案" }
+                var journal=DesktopJournal(plan,c.taskId); saveDesktopJournal(journal)
+                var marked=false
+                DesktopTakeover(AdbDesktopPort(s,d,app.installedApks,c::checkActive)).apply(plan,{ step->
+                    journal=journal.copy(status="APPLYING",sentSteps=(journal.sentSteps+step).distinct()); saveDesktopJournal(journal)
+                    if(!marked){c(plan.id,"HOME=${plan.baselineHome}","HOME=${plan.desiredHome} originalEnabled=3");marked=true}
+                    c.checkActive()
+                },{step->journal=journal.copy(verifiedSteps=(journal.verifiedSteps+step).distinct());saveDesktopJournal(journal)})
+                journal=journal.copy(status="APPLIED");saveDesktopJournal(journal)
+                val setup=dao.item("setup:${d.key}")!!.json.let(DesktopSetup::parse).copy(configured=true,observedHome=plan.desiredHome,
+                    revision=UUID.randomUUID().toString(),checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null,route=plan.route.wire)
+                saveDocument("setup:${d.key}","SETUP",setup.json());journal to setup
+            },apply={(journal,setup)->mutable.update{it.copy(desktopJournal=journal,setup=setup,desktopPlans=emptyList())}})
+    }
+    private fun requireDesktopJournalSource(journal: DesktopJournal, d: DeviceSnapshot) {
+        val source=dao.task(journal.sourceTaskId)
+        require(journal.plan.deviceKey==d.key && journal.plan.user==d.user && journal.plan.fingerprintHash==d.fingerprintHash && source!=null &&
+            source.sent && source.kind=="TAKEOVER_HOME" && source.deviceKey==d.key && source.androidUser==d.user && source.target==journal.plan.id &&
+            source.baseline=="HOME=${journal.plan.baselineHome}" && source.expected=="HOME=${journal.plan.desiredHome} originalEnabled=3") { "接管记录与已发送任务或现场身份不匹配" }
+    }
+    private fun reconcileDesktop(s: AdbClient,d: DeviceSnapshot,c: TaskExecution): DesktopJournal? {
+        var journal=desktopJournal(d.key) ?: return null
+        if(journal.status in setOf("RESTORED","NOT_SENT"))return journal
+        val task=dao.task(journal.taskId) ?: throw TaskPreconditionException("接管任务记录缺失")
+        if(!task.sent && journal.operation=="APPLY"){journal=journal.copy(status="NOT_SENT");saveDesktopJournal(journal);return journal}
+        requireDesktopJournalSource(journal,d)
+        val outcome=DesktopTakeover(AdbDesktopPort(s,d,app.installedApks,c::checkActive)).inspect(journal.plan,journal.sentSteps)
+        val status=when(outcome){DesktopOutcome.APPLIED->"APPLIED";DesktopOutcome.RESTORED->"RESTORED";DesktopOutcome.BASELINE->"BASELINE";DesktopOutcome.PARTIAL->"PARTIAL";DesktopOutcome.CONFLICT->"UNKNOWN"}
+        journal=journal.copy(status=status);saveDesktopJournal(journal)
+        if(status!="UNKNOWN" && task.sent) {
+            val success=if(journal.operation=="RESTORE")status=="RESTORED" else status=="APPLIED"
+            dao.updateTask(task.id,if(success)"COMPLETED" else "PARTIAL","已核对接管现场  未重发任何写入  状态 $status",true,d.key,System.currentTimeMillis())
+        }
+        return journal
+    }
+    fun restoreDesktopTakeover() = execute("RESTORE_TAKEOVER", "恢复接管前的原桌面", write=true, summary="原启用状态与默认桌面已恢复并读回  QuietTV 与数据保留",
+        work={s,d,c->
+            var journal=desktopJournal(d.key) ?: throw TaskPreconditionException("没有此电视的专项接管记录")
+            requireDesktopJournalSource(journal,d)
+            require(journal.status in setOf("APPLIED","PARTIAL","BASELINE")) { "请先核对接管现场" }
+            journal=journal.copy(taskId=c.taskId,operation="RESTORE",status="RESTORING");saveDesktopJournal(journal)
+            var marked=false
+            DesktopTakeover(AdbDesktopPort(s,d,app.installedApks,c::checkActive)).restore(journal.plan,journal.sentSteps,{step->
+                journal=journal.copy(sentSteps=(journal.sentSteps+step).distinct());saveDesktopJournal(journal)
+                if(!marked){c(journal.plan.id,"接管记录=${journal.plan.id}","HOME=${journal.plan.originalHome} originalEnabled=${journal.plan.original?.enabled}");marked=true}
+                c.checkActive()
+            },{step->journal=journal.copy(verifiedSteps=(journal.verifiedSteps+step).distinct());saveDesktopJournal(journal)})
+            journal=journal.copy(status="RESTORED");saveDesktopJournal(journal)
+            val setup=dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)?.copy(configured=false,observedHome=journal.plan.originalHome,
+                revision=UUID.randomUUID().toString(),checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null,route="standard_home")
+            setup?.let{saveDocument("setup:${d.key}","SETUP",it.json())};journal to setup
+        },apply={(journal,setup)->mutable.update{it.copy(desktopJournal=journal,setup=setup,desktopPlans=emptyList())}})
     fun openDesktopSettings() {
         execute("OPEN_HOME_SETTINGS","打开电视桌面设置",write=true,summary="设置入口已打开，选择结果需重新读取，未记录为配置成功",
             work={s,d,c->val component=s.homeSettings(d.user,d.api) ?: throw TaskPreconditionException("此固件没有已核对的桌面设置入口")
                 c(component,"HOME=${s.defaultHome(d.user,d.api)}","仅打开系统页面，用户选择后需核对HOME")
                 s.startApplication(component,d.user,d.api)})
     }
+    fun readDesktopService()=execute("READ_DESKTOP_SERVICE","核对电视维护接口",summary="电视维护接口状态已读取  未启用中转或守护",
+        work={_,d,c->val service=settingsClient ?: throw TaskPreconditionException("请先在电视授权设置服务；桌面维护还需独立读取授权")
+            require(service.binding.peer.deviceKey==d.key && service.binding.peer.androidUser==d.user)
+            if("desktop.read" !in service.binding.scopes)throw TaskPreconditionException("此绑定尚无桌面维护读取授权，不能沿用个性化写入授权")
+            service.desktopStatus(c::checkActive)
+        },apply={status->mutable.update{it.copy(desktopService=status,feedback=if(status==null)"此版本电视未提供桌面维护接口" else "已读取维护状态，特殊路线仍需匹配适配规则")}})
     fun saveSearchKey(key:String,onSaved:()->Unit={}) {
         if(mutable.value.ai.busy || mutable.value.ai.saving)return
         mutable.update{it.copy(ai=it.ai.copy(saving=true))}
@@ -841,7 +935,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         } catch (e: IllegalArgumentException) { connectionRejected(e.message ?: "配对信息无效"); return }
         stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
-        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
             connectionMethod = if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote,
             connectionStatus = if (pairEndpoint == null) ConnectionStatus.Connecting else ConnectionStatus.Pairing,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
@@ -915,7 +1009,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 ensureActive()
                 val pending=withContext(Dispatchers.IO){dao.pendingDesktopWrites(result.key,result.user)}
                 ensureActive()
-                mutable.update { it.copy(device = result,pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
+                mutable.update { it.copy(device = result,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
             catch (failure: Exception) {
                 session.close()
@@ -924,7 +1018,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 taskId?.let { withContext(NonCancellable + Dispatchers.IO) {
                     dao.updateTask(it, if (pairingSent) "UNKNOWN" else "FAILED", message, pairingSent, "", System.currentTimeMillis())
                 } }
-                if (client === session) mutable.update { it.copy(busy = false, device = null, deviceInfo = null, appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, phase = "连接未完成", connectionStatus = if (pairingSent) ConnectionStatus.Pending else ConnectionStatus.Failed, error = message) }
+                if (client === session) mutable.update { it.copy(busy = false, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, phase = "连接未完成", connectionStatus = if (pairingSent) ConnectionStatus.Pending else ConnectionStatus.Failed, error = message) }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
                     taskId?.let { id ->
@@ -969,6 +1063,8 @@ class AssistantViewModel internal constructor(application: Application, private 
             summary = when (action) { AppAction.UNINSTALL -> "当前用户卸载已读回  APK 副本单独保存  账号与私有数据不能凭副本恢复"; AppAction.STOP -> "应用停止状态已读回  未更改启用与开机配置";
                 AppAction.OPEN -> "打开请求与前台应用身份已核对"; else -> "当前用户的安装或启用状态已读回  原状态记录保留" },
             work = { s, d, c ->
+                if(action in setOf(AppAction.DISABLE,AppAction.ENABLE,AppAction.UNINSTALL,AppAction.RESTORE_ENABLED,AppAction.RESTORE_INSTALLED) && appChanges().any{it.deviceKey==d.key && it.user==d.user && it.pkg==details.state.packageName && it.status=="PLANNED"})
+                    throw TaskPreconditionException("此应用有待核对的变更，请先读取现场，不会重发")
                 val restoration = restorationId?.let { dao.item("app-change:$it")?.json?.let(AppChange::parse) }
                 restoration?.let { requireAppChangeSource(it, d) }
                 ApplicationManager(app, archives = app.installedApks).perform(s, d, details, action, restoration, c, ::saveAppChange) to appChanges()
@@ -1162,6 +1258,8 @@ class AssistantViewModel internal constructor(application: Application, private 
     private fun installedArtifact(session: AdbClient, pkg: PackageState, device: DeviceSnapshot, active: () -> Unit, identityOnly: Boolean = false): ApkArtifact =
         app.installedApks.read(session, device, pkg, active, identityOnly)
     private fun buildInstallPlan(session: AdbClient, device: DeviceSnapshot, artifact: ApkArtifact, active: () -> Unit): InstallPlan {
+        if(artifact.packageName in setOf("home.quiet.tv","com.coocaa.quiettv") && desktopJournal(device.key)?.status in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN"))
+            throw TaskPreconditionException("请先恢复专项桌面接管，再升级 QuietTV，避免使原恢复记录失效")
         active(); require(!artifact.splitRequired) { "此文件属于分包应用，需要完整分包集合，当前不执行" }
         require(artifact.minimumSdk <= device.api) { "安装包最低需要 Android API ${artifact.minimumSdk}，此电视为 ${device.api}" }
         val verified = ApkInspector(app).inspect(File(artifact.path), device.api, artifact.name)
@@ -1259,7 +1357,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val observed=s.defaultHome(d.user,d.api)
                     val previousHome=previous?.takeIf{it.packageName==artifact.packageName && it.desiredHome==artifact.homeComponents.singleOrNull()}
                     val setup = previousHome?.copy(versionCode=artifact.versionCode,revision=UUID.randomUUID().toString(),observedHome=observed,
-                        configured=previousHome.configured && observed==previousHome.desiredHome,checks=List(4){UsageCheck()})
+                        configured=previousHome.configured && observed==previousHome.desiredHome,checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null)
                         ?: DesktopSetup(d.key,artifact.packageName,artifact.versionCode,UUID.randomUUID().toString(),original,artifact.homeComponents.singleOrNull(),observed,false)
                     saveDocument("setup:${d.key}", "SETUP", setup.json()); setup
                 } else null
@@ -1280,13 +1378,14 @@ class AssistantViewModel internal constructor(application: Application, private 
             if(previous?.packageName==it.packageName && previous.desiredHome==it.homeComponents.singleOrNull()) {
                 val changed=previous.versionCode!=it.versionCode || previous.observedHome!=home
                 previous.copy(versionCode=it.versionCode,observedHome=home,revision=if(changed) UUID.randomUUID().toString() else previous.revision,
-                    checks=if(changed) List(4){UsageCheck()} else previous.checks)
+                    checks=if(changed) List(4){UsageCheck()} else previous.checks,coldBoot=if(changed) UsageCheck() else previous.coldBoot,bootEvidence=if(changed) null else previous.bootEvidence)
             } else DesktopSetup(d.key,it.packageName,it.versionCode,UUID.randomUUID().toString(),home?.takeUnless{h->h==it.homeComponents.singleOrNull()},it.homeComponents.singleOrNull(),home,false)
         }
         setup?.let{saveDocument("setup:${d.key}","SETUP",it.json())}
         val recovery=dao.item("home-recovery:${d.key}")?.json?.let(DesktopSetup::parse)
         for(task in dao.pendingDesktopWrites(d.key,d.user)) {
             c.checkActive()
+            if(task.kind in setOf("TAKEOVER_HOME","RESTORE_TAKEOVER"))continue
             var unchanged=false
             val matched=if(task.kind=="INSTALL_APK") {
                 val parts=task.target.split("  ")
@@ -1315,15 +1414,22 @@ class AssistantViewModel internal constructor(application: Application, private 
                 if(match && setup?.packageName==source?.packageName) {
                     setup=setup?.copy(
                         originalHome=source.originalHome,originalHomeState=source.originalHomeState,originalHomeSigners=source.originalHomeSigners,
-                        recoveryTaskId=source.recoveryTaskId,configured=settingHome,checks=List(4){UsageCheck()})
+                        recoveryTaskId=source.recoveryTaskId,configured=settingHome,checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null)
                 }
                 match
             }
             if(matched || unchanged)dao.updateTask(task.id,if(matched) "COMPLETED" else "FAILED",
                 if(matched) "重新读取后与本次目标完全匹配  未重发操作  实际使用仍需验证" else "重新读取后与变更前一致  未达到目标  未重发操作",true,d.key,System.currentTimeMillis())
         }
+        val journal=reconcileDesktop(s,d,c)
+        if(journal!=null && journal.status !in setOf("NOT_SENT","BASELINE","RESTORED") && setup!=null) {
+            val applied=journal.status=="APPLIED"
+            val route=if(applied) "original_disable" else "standard_home"
+            if(setup.configured!=applied || setup.route!=route) setup=setup.copy(configured=applied,route=route,
+                revision=UUID.randomUUID().toString(),checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null)
+        }
+        mutable.update{if(it.device===d)it.copy(desktopJournal=journal,desktopPlans=emptyList()) else it}
         setup?.let{saveDocument("setup:${d.key}","SETUP",it.json())}
-
         return setup to (home!=null && (setup==null || setup.desiredHome!=null) && s.canSetHome(d.api))
     }
     fun readInstallation() = execute("READ_SETUP","核对安装与桌面状态",summary="已读取当前用户的安装与桌面  未重发未知写入",
@@ -1333,6 +1439,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         val setup = mutable.value.setup ?: return
         execute("CONFIGURE_HOME", "保存 QuietTV 桌面配置", write = setDefault || setup.desiredHome != null && setup.observedHome == setup.desiredHome, summary = "桌面配置与默认值已读回  实体操作效果仍需逐项验证",
             work = { s, d, c ->
+                require(desktopJournal(d.key)?.status !in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN")) { "请先通过专项记录恢复原桌面" }
                 require(setup.deviceKey == d.key && s.packageState(setup.packageName, d.user)?.let { it.installed && it.versionCode == setup.versionCode } == true) { "QuietTV 安装状态已变化，请重新核对" }
                 val before = s.defaultHome(d.user, d.api)
                 var originalHome = setup.originalHome
@@ -1363,7 +1470,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 }
                 val home = s.defaultHome(d.user, d.api)
                 val changed = !setup.configured || setup.observedHome != home
-                val next = setup.copy(configured = true, originalHome = originalHome, originalHomeState = originalState, originalHomeSigners = originalSigners, observedHome = home, revision = if (changed) UUID.randomUUID().toString() else setup.revision, checks = if (changed) List(4) { UsageCheck() } else setup.checks,
+                val next = setup.copy(configured = true, originalHome = originalHome, originalHomeState = originalState, originalHomeSigners = originalSigners, observedHome = home, revision = if (changed) UUID.randomUUID().toString() else setup.revision, checks = if (changed) List(4) { UsageCheck() } else setup.checks, coldBoot = if(changed) UsageCheck() else setup.coldBoot, bootEvidence = if(changed) null else setup.bootEvidence,
                     recoveryTaskId = if (setDefault && before != setup.desiredHome) c.taskId else setup.recoveryTaskId)
                 saveDocument("setup:${d.key}", "SETUP", next.json()); next
             }, apply = { setup -> mutable.update { it.copy(setup = setup) } })
@@ -1392,8 +1499,29 @@ class AssistantViewModel internal constructor(application: Application, private 
             } catch (e: Exception) { if (e is CancellationException) throw e; mutable.update { it.copy(error = "观察结果未能保存，请重试") } }
         } }
     }
+    fun recordColdBootCheck(value: String) {
+        if(value !in setOf("PENDING","PASS","FAIL") || mutable.value.busy)return
+        viewModelScope.launch { observationLock.withLock {
+            val setup=mutable.value.setup ?: return@withLock
+            if(!setup.configured || mutable.value.device?.key!=setup.deviceKey || mutable.value.hasPendingDesktopWrite())return@withLock
+            val next=setup.copy(coldBoot=UsageCheck(value,System.currentTimeMillis()))
+            try {
+                withContext(Dispatchers.IO){saveDocument("setup:${next.deviceKey}","SETUP",next.json())}
+                mutable.update{if(it.device?.key==next.deviceKey && it.setup?.revision==next.revision)it.copy(setup=next) else it}
+            } catch(e:Exception){if(e is CancellationException)throw e;mutable.update{it.copy(error="冷启动观察记录未能保存，请重试")}}
+        } }
+    }
+    fun readBootEvidence() = execute("READ_BOOT_EVIDENCE","读取开机与前台状态",summary="已保存当前开机样本  不代表冷启动或首个可操作桌面已通过",
+        work={s,d,c->
+            val setup=dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse) ?: throw TaskPreconditionException("请先核对安装与配置")
+            c.checkActive();val sample=s.bootSample(d.user);val home=s.defaultHome(d.user,d.api)
+            val observed=setup.withObservedHome(home)
+            val evidence=BootEvidence(sample.first,sample.second,sample.third,home,d.key,d.user,observed.revision,System.currentTimeMillis(),setup.bootEvidence?.bootId)
+            val next=observed.copy(bootEvidence=evidence);saveDocument("setup:${d.key}","SETUP",next.json());next
+        },apply={setup->mutable.update{it.copy(setup=setup)}})
     fun restoreDesktop() = execute("RESTORE_HOME", "恢复原桌面", write = true, summary = "原默认桌面已恢复并读回  QuietTV 与其他配置保留",
         work = { s, d, c ->
+            require(desktopJournal(d.key)?.status !in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN")) { "请先通过专项接管记录恢复原启用状态" }
             if(dao.pendingDesktopWrites(d.key,d.user).isNotEmpty())throw TaskPreconditionException("请先核对结果未知的桌面变更，再决定恢复")
             val baseline = dao.item("home-recovery:${d.key}")?.json?.let(DesktopSetup::parse) ?: error("没有匹配此设备与固件的原桌面记录")
             requireHomeChangeSource(baseline, d)
@@ -1402,7 +1530,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             c(original, "HOME=${baseline.desiredHome}", "HOME=$original")
             s.setHome(original, d.user); c.checkActive()
             require(s.defaultHome(d.user, d.api) == original) { "恢复默认桌面后读回未匹配" }
-            val next = baseline.copy(configured = false, observedHome = original, revision = UUID.randomUUID().toString(), checks = List(4) { UsageCheck() })
+            val next = baseline.copy(configured = false, observedHome = original, revision = UUID.randomUUID().toString(), checks = List(4) { UsageCheck() }, coldBoot=UsageCheck(), bootEvidence=null)
             saveDocument("setup:${d.key}", "SETUP", next.json()); next
         }, apply = { setup -> mutable.update { it.copy(setup = setup) } })
     fun readDeviceInfo() = execute("READ_DEVICE_INFO", "读取设备信息", summary = "已读取存储和当前用户的 QuietTV 状态  未修改应用状态",
@@ -1413,7 +1541,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         work = { session, device, controls ->
             val basic = (session.listPackages(device.user, system = false).map { ListedApp(it, false) } +
                 session.listPackages(device.user, system = true).map { ListedApp(it, true) }).distinctBy { it.packageName }.sortedBy { it.packageName }
-            if (!device.uniqueIdentity) basic to "缺少稳定设备标识，保持只读包名列表" else try {
+            val result=if (!device.uniqueIdentity) basic to "缺少稳定设备标识，保持只读包名列表" else try {
                 val helper = app.assets.open("package-query.jar").use { it.readBytes() }
                 val metadata = session.packageMetadata(helper, device.user, controls::invoke).associateBy { it.packageName }
                 if (metadata.keys != basic.map { it.packageName }.toSet() || basic.any { metadata[it.packageName]?.system != it.system })
@@ -1422,7 +1550,18 @@ class AssistantViewModel internal constructor(application: Application, private 
                         entry.copy(label = m.label, enabled = m.enabled, bytes = m.bytes, versionName = m.versionName, versionCode = m.versionCode, icon = m.icon)
                     } to null
             } catch (unavailable: MetadataUnavailableException) { basic to unavailable.message }
-        }, apply = { (apps, message) -> mutable.update { it.copy(apps = apps, appsRead = true, appsMessage = message) } })
+            val functions=dao.item("retained-functions:${device.key}")?.json?.let { raw->val list=JSONObject(raw).getJSONArray("functions")
+                (0 until list.length()).map{RetainedFunction.valueOf(list.getString(it))}.toSet() } ?: RetainedFunction.entries.toSet()
+            AppsReadResult(result.first,result.second,ruleCatalog().profile(device),functions)
+        }, apply = { result -> mutable.update{it.copy(apps=result.apps,appsRead=true,appsMessage=result.message,recommendationProfile=result.profile,retainedFunctions=result.retained)} })
+    fun retainFunction(function: RetainedFunction, retained: Boolean) {
+        val before=mutable.value;val device=before.device ?: return
+        if(before.busy)return
+        val functions=if(retained)before.retainedFunctions+function else before.retainedFunctions-function
+        mutable.update{it.copy(retainedFunctions=functions)}
+        viewModelScope.launch { try { recommendationLock.withLock { withContext(Dispatchers.IO){saveDocument("retained-functions:${device.key}","RETAINED_FUNCTIONS",JSONObject().put("functions",JSONArray(functions.map{it.name})).toString())} } }
+            catch(e:Exception){if(e is CancellationException)throw e;mutable.update{if(it.device===device)it.copy(error="保留功能偏好未能保存，请重试") else it}} }
+    }
     private fun <T> execute(kind: String, title: String, write: Boolean = false,
         summary: String, work: (AdbClient, DeviceSnapshot, TaskExecution) -> T, apply: (T) -> Unit = {}): Job? {
         val device = mutable.value.device ?: return null
@@ -1437,7 +1576,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             var finished = false
             var foreground: ForegroundTransfer? = null
             try {
-                if (kind in setOf("PUSH_FILE", "PULL_FILE", "INSTALL_APK", "DOWNLOAD_QUIETTV", "SCREENSHOT", "READ_SETUP", "PREPARE_HOME", "PREPARE_INSTALL", "EXPORT_APK", "READ_APP", "PACKAGE_ACTION", "READ_REMOTE_APK", "BIND_REMOTE", "REVOKE_REMOTE", "CHECK_REMOTE", "BIND_SETTINGS", "READ_SETTINGS_SERVICE", "LOAD_PERSONAL_PREVIEW", "APPLY_PERSONAL")) foreground = beginForeground(title)
+                if (kind in setOf("PUSH_FILE", "PULL_FILE", "INSTALL_APK", "DOWNLOAD_QUIETTV", "SCREENSHOT", "READ_SETUP", "PREPARE_HOME", "PREPARE_INSTALL", "EXPORT_APK", "READ_APP", "PACKAGE_ACTION", "INSPECT_HOME_ROUTES", "TAKEOVER_HOME", "RESTORE_TAKEOVER", "READ_REMOTE_APK", "BIND_REMOTE", "REVOKE_REMOTE", "CHECK_REMOTE", "BIND_SETTINGS", "READ_SETTINGS_SERVICE", "LOAD_PERSONAL_PREVIEW", "APPLY_PERSONAL")) foreground = beginForeground(title)
                 val value = withContext(Dispatchers.IO) {
                     id = dao.insertTask(TaskEntry().apply {
                         this.kind = kind; this.title = title; deviceKey = device.key; writeOperation = write; androidUser = device.user
@@ -1450,7 +1589,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                         mutable.update{if(it.ai.session?.id==agent.id)it.copy(ai=it.ai.copy(session=waiting)) else it}
                     }
                     session.assertCurrentUser(device.user)
-                    if(write && kind in setOf("INSTALL_APK","CONFIGURE_HOME","RESTORE_HOME") && dao.pendingDesktopWrites(device.key,device.user).isNotEmpty())
+                    if(write && kind in setOf("INSTALL_APK","CONFIGURE_HOME","RESTORE_HOME","TAKEOVER_HOME","RESTORE_TAKEOVER") && dao.pendingDesktopWrites(device.key,device.user).isNotEmpty())
                         throw TaskPreconditionException("有结果未知的安装或桌面写入，请先重新核对，不会重复发送")
                     dao.updateTask(id!!, "READING", "已核对当前用户，正在执行请求", false, device.key, System.currentTimeMillis())
                     val controls = TaskExecution(coroutineContext, id!!) { target, baseline, expected ->
@@ -1486,7 +1625,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                         personalLink = it.personalLink.copy(status = if (e is SettingsConflict) "CONFLICT" else "REJECTED", loaded = false, snapshot = (e as? SettingsConflict)?.snapshot ?: it.personalLink.snapshot, message = message)) }
                 } else {
                     session.close()
-                    if (client === session) { settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); client = null; mutable.update { it.copy(busy = false, device = null, deviceInfo = null, appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, error = message, phase = "连接需重新核对", connectionStatus = disconnectedStatus(intentional = false, unconfirmedWrite = sent), capture = null, activeTask = null, progress = null,
+                    if (client === session) { settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); client = null; mutable.update { it.copy(busy = false, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, error = message, phase = "连接需重新核对", connectionStatus = disconnectedStatus(intentional = false, unconfirmedWrite = sent), capture = null, activeTask = null, progress = null,
                         personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接中断，设置结果需重新核对")) } }
                 }
             } finally {
@@ -1612,7 +1751,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
             mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }

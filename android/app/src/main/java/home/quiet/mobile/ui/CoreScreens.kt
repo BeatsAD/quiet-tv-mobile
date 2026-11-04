@@ -29,7 +29,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit) {
+@Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit, recommendations: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
     var filter by rememberSaveable { mutableStateOf("全部") }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -51,6 +51,7 @@ import kotlinx.coroutines.withContext
             }
         }
     }
+    QtTextButton("停用建议",enabled=!state.busy,onClick=recommendations)
     val changes = state.appChanges.filter { it.deviceKey == state.device?.key && it.user == state.device?.user }.distinctBy { it.pkg }
     val apps = if (filter == "已处理") changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
         ?: ListedApp(change.pkg, false, change.backup?.label) }
