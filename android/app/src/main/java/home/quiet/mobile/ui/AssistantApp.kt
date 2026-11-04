@@ -36,6 +36,7 @@ import home.quiet.mobile.BuildConfig
 import home.quiet.mobile.R
 import home.quiet.mobile.task.*
 import home.quiet.mobile.data.TaskEntry
+import home.quiet.mobile.ai.InstallTool
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,15 +80,18 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var fileDeviceKey by rememberSaveable { mutableStateOf("") }
     var report by remember { mutableStateOf("") }
     var selectedRecord by rememberSaveable { mutableStateOf<Long?>(null) }
+    fun initializeConnection(source: String) {
+        connectionSource = source; connectionDirectory = state.fileDirectory
+        connectionTarget = state.selectedDevice?.identityKey ?: state.device?.key
+        host = state.selectedDevice?.host.orEmpty(); port = state.selectedDevice?.port?.toString() ?: "5555"
+        auto = state.selectedDevice == null; pairing = false
+    }
     fun navigate(next: String) {
         focus.clearFocus(); model.stopSearch()
         if (next in setOf("connect", "authorize") || next == "adb-guide" && (route == "home" || sheet in setOf("home-connect", "home-authorize"))) {
             if (next != "authorize") pairCode = ""
             if (next == "connect" && (connectionSource == null || sheet !in setOf("home-connect", "home-authorize", "home-guide"))) {
-                connectionSource = route; connectionDirectory = state.fileDirectory
-                connectionTarget = state.selectedDevice?.identityKey ?: state.device?.key
-                host = state.selectedDevice?.host.orEmpty(); port = state.selectedDevice?.port?.toString() ?: "5555"
-                auto = state.selectedDevice == null; pairing = false
+                initializeConnection(route)
             }
             sheet = when (next) { "connect" -> "home-connect"; "authorize" -> "home-authorize"; else -> "home-guide" }
             return
@@ -115,8 +119,13 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         if (state.busy) { sheet = if (state.device == null && state.connectionStatus.inProgress) "home-authorize" else "home-progress"; return }
         if (state.device == null) { go("connect"); return }
         go("home")
-        if (!state.installRead) { model.readInstallation(); sheet = "home-plan" }
-        else sheet = if (state.setup == null) "home-plan" else if (state.setup?.configured != true || state.setup?.observedHome != state.setup?.desiredHome) "home-configure" else "home-verify"
+        when(state.homeStep()) {
+            HomeStep.Reconcile -> { sheet="home-progress";model.readInstallation() }
+            HomeStep.Inspect -> { sheet="home-plan";model.prepareHomeInstallation() }
+            HomeStep.Install -> { sheet="home-plan";if(state.installPlan==null)model.prepareHomeInstallation() }
+            HomeStep.Configure -> sheet="home-configure"
+            else -> sheet="home-verify"
+        }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { if (pendingPermission == "search") model.search() else {
@@ -179,18 +188,22 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             when {
                 route == "apps" -> model.readApps()
                 route == "files" -> model.readFiles(if (connectionTarget == state.device?.key) connectionDirectory else home.quiet.mobile.adb.RemotePaths.DOWNLOAD)
-                route == "home" || route.startsWith("personal") -> model.readInstallation()
+                route == "home" -> model.prepareHomeInstallation()
+                route.startsWith("personal") -> model.readInstallation()
                 route == "device" -> model.readDeviceInfo()
             }
         }
     }
     LaunchedEffect(state.busy, state.setup) {
-        if (!state.busy && state.error == null && state.setup != null) {
+        if (!state.busy && state.error == null && state.setup != null && !state.hasPendingDesktopWrite()) {
             if (sheet == "home-progress") sheet = "home-configure"
-            else if (sheet == "home-configuring") sheet = "home-verify"
+            else if (sheet == "home-configuring") sheet = if(state.homeStep()==HomeStep.Configure) "home-configure" else "home-verify"
         }
     }
-    LaunchedEffect(state.installRead) { if (state.installRead && route == "home" && sheet == "home-plan" && state.setup != null && state.artifact == null) sheet = if (state.setup?.configured == true) "home-verify" else "home-configure" }
+    LaunchedEffect(state.busy,state.installRead) {
+        if(!state.busy && state.installRead && route=="home" && sheet=="home-plan" && state.setup!=null && state.artifact==null && !state.hasPendingDesktopWrite())
+            sheet=if(state.homeStep()==HomeStep.Configure) "home-configure" else "home-verify"
+    }
     LaunchedEffect(state.preferences.dark) {
         val style = if (state.preferences.dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         (context as? ComponentActivity)?.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
@@ -321,7 +334,20 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "updates" -> UpdateScreen(state, model)
                         "help" -> HelpScreen(state, { value -> report = value; sheet = "feedback" })
                         "remote", "remote-login", "remote-bind", "remote-tv-auth", "remote-status", "remote-check" -> RemoteScreens(route, state, model, ::go)
-                        "ai", "ai-settings" -> AiScreens(route,state,model,::go) { floatingAi=true;go("home") }
+                        "ai", "ai-settings" -> AiScreens(route,state,model,::go,{ request ->
+                            if(model.consumeAiHandoff(request)) {
+                                if(request.tool==InstallTool.Restore)go("recovery") else {
+                                    go("home")
+                                    sheet=when(request.tool) {
+                                        InstallTool.Install -> "home-plan"
+                                        InstallTool.Configure -> "home-configure"
+                                        InstallTool.Verify -> "home-verify"
+                                        InstallTool.Connect -> { initializeConnection("home"); "home-connect" }
+                                        else -> null
+                                    }
+                                }
+                            }
+                        }) { floatingAi=true;go("home") }
                         "remote-control" -> RemoteControlScreen(state, model)
                         "screenshot" -> ScreenshotScreen(state, model) { go("connect") }
                     }

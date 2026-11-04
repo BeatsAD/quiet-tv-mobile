@@ -133,6 +133,26 @@ class ConnectionFlowPhoneTest {
         tab("电视")
     }
 
+    @Test fun aiConnectionHandoffUsesHomeSourceAndContinuesTheSameInstallFlow() {
+        val flow=state();val original=flow.value
+        val fixture=target()
+        try {
+            val offline=original.copy(selectedDevice=fixture)
+            ui.runOnUiThread { flow.value=offline.copy(ai=offline.ai.copy(answer="先连接电视",handoff=AiHomeHandoff(home.quiet.mobile.ai.InstallTool.Connect,offline))) }
+            tab("工具")
+            ui.onNodeWithText("AI 助手").performScrollTo().performClick()
+            ui.onNode(hasText("连接电视",substring=false) and hasClickAction()).performScrollTo().performClick()
+            ui.onNodeWithContentDescription("电视 IP 地址").assertExists()
+            val snapshot=DeviceSnapshot(fixture.identityKey,"UI",fixture.model,31,"12","arm64-v8a",0,Endpoint.parse("127.0.0.1","5555"),1,true)
+            ui.runOnUiThread { flow.value=flow.value.copy(device=snapshot,connectionStatus=ConnectionStatus.Connected) }
+            ui.onNodeWithText("QuietTV 适配安装包").assertExists()
+            ui.onNodeWithContentDescription("电视 IP 地址").assertDoesNotExist()
+            assertEquals(original.records,flow.value.records)
+            assertNull(flow.value.ai.handoff)
+            dismiss()
+        } finally {ui.runOnUiThread{flow.value=original}}
+    }
+
     @Test fun homeGuideThenConnectionContinuesInstallationOnHome() {
         val flow = state(); val original = flow.value; val fixture = target()
         try {

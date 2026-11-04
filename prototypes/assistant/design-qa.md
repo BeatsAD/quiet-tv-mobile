@@ -526,6 +526,12 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 运行时28文件完整性、TypeScript、Vite构建与Git空白检查通过，保留既有主JS超过500kB提示。为保留已有输出文件，使用与build脚本相同的阶段并关闭清空输出：`npm run check:runtime && npx tsc && npx vite build --emptyOutDir false && node scripts/prepare-sites-build.mjs`。仅完成本地浏览器原型检查，没有修改Android界面、构建/安装APK、操作手机或连接电视；本机5193预览保持可用，未公开部署。
 
 
+## 2026-11-03 安装协助工具入口
+
+原型AI页新增默认关闭的“协助安装配置”开关，与原生文案和控件一致；开启后主按钮为“生成并准备方案”，既有结果继续进入同一个首页安装配置任务。浏览器原型仍使用索尼场景数据，没有模型请求、ADB、安装或系统写入。Android真实发送范围预览、流式协议和确认资格另由原生检查。
+
+本轮`npm run check:runtime`（28个保护文件）、TypeScript/Vite构建通过，保留既有主JS超过500kB提示。浏览器已检查双主题开关、未连接安装建议与回首页当前任务；同步main多电视代码后再次通过TypeScript/Vite构建（保留已有输出），原生13项相关专项通过；截图在本仓库忽略目录`output/ai-install/`。
+
 ## 2026-11-03 多电视管理与左滑删除
 
 - 设备列表可添加、备注、选择多台电视，当前电视/连接状态分开；手机与原型使用相同层级及左滑删除确认。手机已有档案不替换为原型的亲友场景数据。

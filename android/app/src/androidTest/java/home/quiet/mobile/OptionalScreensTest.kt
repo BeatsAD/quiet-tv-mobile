@@ -30,7 +30,7 @@ class OptionalScreensTest {
         ui.activityRule.scenario.onActivity { activity ->
             val model = ViewModelProvider(activity)[AssistantViewModel::class.java]
             val state = AssistantState(ai = AiState(config = AiConfig("https://saved.example.test/v1", "qa-model"), hasKey = true))
-            activity.setContent { AssistantTheme(true) { Column(Modifier.verticalScroll(rememberScrollState())) { AiScreens("ai-settings", state, model, {}, {}) } } }
+            activity.setContent { AssistantTheme(true) { Column(Modifier.verticalScroll(rememberScrollState())) { AiScreens("ai-settings", state, model, {}, {}, {}) } } }
         }
         ui.onNodeWithText("已保存").assertExists()
         ui.onNodeWithContentDescription("服务地址").performTextReplacement("https://another.example.test/v1")
@@ -38,6 +38,22 @@ class OptionalScreensTest {
         ui.onAllNodesWithText("已保存").assertCountEquals(0)
         ui.onNodeWithContentDescription("API Key（模型密钥）").performScrollTo().performTextReplacement("local-test-value")
         ui.onNodeWithText("待保存").assertExists()
+    }
+    @Test fun installAssistanceRequiresOptInAndPreviewsItsScopeWithoutStartingAConnection() {
+        ui.onNode(hasText("工具") and hasClickAction()).performClick()
+        ui.onNodeWithText("AI 助手").performScrollTo().performClick()
+        ui.onNodeWithText("你的问题").performScrollTo()
+        ui.onNodeWithContentDescription("你的问题").performTextReplacement("帮我安装 QuietTV")
+        ui.onNodeWithContentDescription("协助安装配置").performScrollTo().assertIsOff().performClick().assertIsOn()
+        ui.onNodeWithText("生成并准备方案").assertExists()
+        ui.onNodeWithContentDescription("协助安装配置").performClick().assertIsOff()
+        ui.onNodeWithText("生成建议").assertExists()
+        save("ai-install-opt-in")
+        ui.activityRule.scenario.onActivity { activity ->
+            val model=ViewModelProvider(activity)[AssistantViewModel::class.java]
+            assertNull(model.state.value.device)
+            assertFalse(model.state.value.ai.busy)
+        }
     }
     @Test fun optionalRoutesKeepNativePrototypeControlsAndNeverStartNetworksOnNavigation(){
         ui.onNode(hasText("工具") and hasClickAction()).performClick()

@@ -22,6 +22,8 @@ public interface AssistantDao {
     @Query("UPDATE tasks SET deviceKey=:deviceKey, androidUser=:user WHERE id=:id")
     void identifyTask(long id, String deviceKey, int user);
     @Query("SELECT * FROM tasks ORDER BY id DESC") List<TaskEntry> tasks();
+    @Query("SELECT * FROM tasks WHERE deviceKey=:deviceKey AND androidUser=:user AND sent=1 AND writeOperation=1 AND kind IN ('INSTALL_APK','CONFIGURE_HOME','RESTORE_HOME') AND state IN ('UNKNOWN','SENT','READING','PREPARING','RUNNING') ORDER BY id DESC")
+    List<TaskEntry> pendingDesktopWrites(String deviceKey, int user);
     @Query("SELECT * FROM devices ORDER BY readAt DESC") List<DeviceEntry> devices();
     @Query("SELECT * FROM devices WHERE identityKey=:key LIMIT 1") DeviceEntry device(String key);
     @Query("DELETE FROM devices WHERE identityKey=:key") void forgetDevice(String key);

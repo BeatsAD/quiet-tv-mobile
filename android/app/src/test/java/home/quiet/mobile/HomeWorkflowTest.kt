@@ -1,0 +1,68 @@
+package home.quiet.mobile
+
+import home.quiet.mobile.adb.*
+import home.quiet.mobile.ai.*
+import home.quiet.mobile.data.TaskEntry
+import home.quiet.mobile.task.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class HomeWorkflowTest {
+    private val device=DeviceSnapshot("a".repeat(64),"qa","受控设备",28,"9","arm64-v8a",0,Endpoint("127.0.0.1",5555),1,true)
+    private val connected=AssistantState(ready=true,device=device,operationRevision=7)
+    private val setup=DesktopSetup(device.key,"home.quiet.tv",257,"revision","vendor.home/.Main","home.quiet.tv/.HomeActivity","vendor.home/.Main",false)
+    private fun unknown()=TaskEntry().apply{deviceKey=device.key;androidUser=0;kind="INSTALL_APK";writeOperation=true;sent=true;state="UNKNOWN"}
+
+    @Test fun installedTelevisionsContinueWithoutAnotherInstallation() {
+        assertEquals(HomeStep.Connect,AssistantState().homeStep())
+        assertEquals(HomeStep.Inspect,connected.homeStep())
+        assertEquals(HomeStep.Install,connected.copy(installRead=true).homeStep())
+        assertEquals(HomeStep.Configure,connected.copy(installRead=true,setup=setup).homeStep())
+        val configured=setup.copy(configured=true,observedHome=setup.desiredHome)
+        assertEquals(HomeStep.Verify,connected.copy(installRead=true,setup=configured).homeStep())
+        assertEquals(HomeStep.Complete,connected.copy(installRead=true,setup=configured.copy(checks=List(4){UsageCheck("PASS",1)})).homeStep())
+        assertEquals(HomeStep.Configure,connected.copy(installRead=true,setup=configured.copy(desiredHome=null,observedHome=null)).homeStep())
+    }
+
+    @Test fun unknownSentWritesTakePriorityOverInstallationAndCompletion() {
+        val pending=unknown()
+        assertEquals(HomeStep.Reconcile,connected.copy(installRead=true,records=listOf(pending)).homeStep())
+        val complete=setup.copy(configured=true,observedHome=setup.desiredHome,checks=List(4){UsageCheck("PASS",1)})
+        assertEquals(HomeStep.Reconcile,connected.copy(installRead=true,setup=complete,records=listOf(pending)).homeStep())
+        assertEquals(HomeStep.Reconcile,connected.copy(installRead=true,setup=complete,pendingDesktopTasks=listOf(pending)).homeStep())
+        pending.state="COMPLETED"
+        assertEquals(HomeStep.Complete,connected.copy(installRead=true,setup=complete,records=listOf(pending)).homeStep())
+    }
+
+    @Test fun unknownTasksBelongToOneIdentityAndAndroidUser() {
+        val task=unknown()
+        assertTrue(pendingDesktopWrite(task,device.key,0))
+        assertFalse(pendingDesktopWrite(task,"b".repeat(64),0))
+        assertFalse(pendingDesktopWrite(task,device.key,10))
+        task.sent=false
+        assertFalse(pendingDesktopWrite(task,device.key,0))
+        task.sent=true;task.kind="PULL_FILE"
+        assertFalse(pendingDesktopWrite(task,device.key,0))
+    }
+
+    @Test fun modelToolRequestsAreBoundedAndNeverRepeated() {
+        val budget=InstallToolBudget()
+        assertTrue(budget.accept(InstallToolCall("one",InstallTool.ReadInstallation)))
+        assertFalse(budget.accept(InstallToolCall("two",InstallTool.ReadInstallation)))
+        assertFalse(budget.accept(InstallToolCall("one",InstallTool.PrepareOfficial)))
+        assertTrue(budget.accept(InstallToolCall("two",InstallTool.PrepareOfficial)))
+        assertTrue(budget.accept(InstallToolCall("three",InstallTool.Install)))
+        assertTrue(budget.accept(InstallToolCall("four",InstallTool.Configure)))
+        assertFalse(budget.accept(InstallToolCall("five",InstallTool.Verify)))
+    }
+
+    @Test fun oldModelActionsCannotSurviveReconnectOrAnotherOperation() {
+        val request=AiHomeHandoff(InstallTool.Configure,connected.copy(installRead=true,setup=setup))
+        assertTrue(request.matches(request.expected))
+        assertFalse(request.matches(request.expected.copy(device=device.copy())))
+        assertFalse(request.matches(request.expected.copy(operationRevision=8)))
+        assertFalse(request.matches(request.expected.copy(busy=true)))
+        assertFalse(request.matches(request.expected.copy(setup=setup.copy(revision="new"))))
+        assertFalse(request.matches(request.expected.copy(records=listOf(unknown()))))
+    }
+}
