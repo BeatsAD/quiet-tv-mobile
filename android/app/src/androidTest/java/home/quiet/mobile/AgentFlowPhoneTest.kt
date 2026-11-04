@@ -32,6 +32,9 @@ class AgentFlowPhoneTest {
             ui.runOnUiThread{flow.value=connected(original,AiState())}
             ui.onNode(hasText("继续配置") and hasClickAction()).performScrollTo().performClick()
             ui.onNodeWithText("保存并继续").assertExists()
+            ui.onNodeWithText("AI 为可选能力，可在工具页配置模型。当前安装与管理流程无需 AI。").assertDoesNotExist()
+            ui.onNodeWithText("更多配置").performScrollTo().performClick()
+            ui.onNodeWithText("AI 协助").performScrollTo().performClick()
             ui.onNodeWithText("AI 为可选能力，可在工具页配置模型。当前安装与管理流程无需 AI。").performScrollTo().assertIsDisplayed()
             assertNull(flow.value.ai.session);assertFalse(flow.value.ai.busy)
         } finally {ui.runOnUiThread{flow.value=original}}
@@ -41,6 +44,8 @@ class AgentFlowPhoneTest {
         try {
             ui.runOnUiThread{flow.value=connected(original,AiState(config=AiConfig("https://example.invalid/v1","ui-only"),hasKey=true))}
             ui.onNode(hasText("继续配置") and hasClickAction()).performScrollTo().performClick()
+            ui.onNodeWithText("更多配置").performScrollTo().performClick()
+            ui.onNodeWithText("AI 协助").performScrollTo().performClick()
             ui.onNodeWithText("AI 桌面接管").performScrollTo().performClick()
             ui.onNodeWithText("开始本次研究").assertIsEnabled()
             ui.waitForIdle()

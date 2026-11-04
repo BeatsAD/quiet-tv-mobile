@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import kotlin.math.roundToInt
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
@@ -265,26 +266,33 @@ else PrototypeColors(Color(0xFFF2F2F7), Color.White, Color(0xFFE3E3E8), Color.Bl
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun QtSheet(title: String, description: String, dismiss: () -> Unit, height: Dp? = null, content: @Composable ColumnScope.() -> Unit) {
+@Composable fun QtSheet(title: String, description: String, dismiss: () -> Unit, height: Dp? = null,
+    footer: (@Composable ColumnScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPrototypeColors.current
     val dark = c.background == Color.Black
     val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = if (dark) c.surface else c.background, contentColor = c.ink, shape = shape, dragHandle = null) {
         // Draw inside the positioned sheet: an outer border precedes Material3's anchor offset.
-        Column(Modifier.fillMaxWidth().then(if (height != null) Modifier.height(height) else Modifier)
+        val sheetHeight = height ?: if (footer != null) 480.dp else null
+        Column(Modifier.fillMaxWidth().then(if (sheetHeight != null) Modifier.height(sheetHeight) else Modifier)
             .then(if (dark) Modifier.border(1.dp, c.line, shape) else Modifier)) {
             Box(Modifier.align(Alignment.CenterHorizontally).semantics(mergeDescendants = true) {
                 dismiss { dismiss(); true }
             }) { BottomSheetDefaults.DragHandle() }
-            BoxWithConstraints(Modifier.fillMaxWidth().then(if (height != null) Modifier.weight(1f) else Modifier).navigationBarsPadding().imePadding()) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = if (height != null) maxHeight else 0.dp)
+            BoxWithConstraints(Modifier.fillMaxWidth().then(if (sheetHeight != null) Modifier.weight(1f) else Modifier)
+                .then(if(footer==null)Modifier.navigationBarsPadding().imePadding() else Modifier)) {
+            Column(Modifier.fillMaxWidth().then(if(footer!=null)Modifier.testTag("sheet-scroll-body") else Modifier).verticalScroll(rememberScrollState()).heightIn(min = if (height != null) maxHeight else 0.dp)
                 .padding(horizontal = QtSpacing.Content).padding(bottom = QtSpacing.Section)) {
                 Text(title, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
                 if (description.isNotBlank()) Text(description, fontSize = 14.sp, lineHeight = 22.sp, color = c.muted, modifier = Modifier.padding(top = QtSpacing.Text))
                 QtGap()
                 content()
             }
+            }
+            if (footer != null) Column(Modifier.fillMaxWidth().testTag("sheet-footer").navigationBarsPadding().imePadding()) {
+                Box(Modifier.fillMaxWidth().height(.5.dp).background(c.line))
+                Column(Modifier.fillMaxWidth().padding(horizontal=QtSpacing.Content).padding(top=QtSpacing.Text,bottom=QtSpacing.Text),content=footer)
             }
         }
     }

@@ -264,6 +264,14 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-home-flow[data-step="home-connect"] > .qt-connection-compact > * { flex-shrink: 0; }
 .qt-home-flow[data-step="home-connect"] .qt-segment { margin-bottom: 0; }
 .qt-home-flow[data-step="home-connect"] .qt-connection-compact > .qt-button { margin-top: auto; }
+.device-screen:has(.qt-app) .bottom-sheet:has(.qt-home-flow[data-step="home-configure"]) { height: 480px; }
+.device-screen:has(.qt-app) .sheet-content:has(> .qt-home-flow[data-step="home-configure"]) { flex: 1; min-height: 0; overflow: hidden; padding-bottom: 0; }
+.qt-home-flow[data-step="home-configure"] { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.qt-config-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
+.qt-config-scroll > * + * { margin-top: 12px; }
+.qt-config-scroll > .qt-disclosure { margin: 12px 0 0; }
+.qt-config-footer { flex-shrink: 0; padding: 8px 0 16px; border-top: 1px solid var(--qt-line); }
+.qt-config-footer > .qt-text-button { margin-top: 0; }
 .qt-scan-state { display: flex; flex-direction: column; align-items: center; padding: 0 0 24px; color: var(--qt-muted, #98989e); }
 .qt-scan-face { position: relative; display: grid; place-items: center; width: 88px; height: 88px; }
 .qt-scan-grid, .qt-scan-sweep { position: absolute; inset: 0; background: var(--qt-accent, #0a84ff); pointer-events: none; }

@@ -8,17 +8,21 @@ import home.quiet.mobile.task.*
 @Composable fun DesktopPlanPanel(state: AssistantState, model: AssistantViewModel) {
     val confirmation=LocalConfirmation.current
     val plans=state.desktopPlans
-    var selected by rememberSaveable(state.device?.key, plans) { mutableStateOf(state.ai.proposal?.route ?: "standard_home") }
+    var selected by rememberSaveable(state.device?.key, plans) { mutableStateOf<String?>(null) }
+    var unavailable by rememberSaveable(state.device?.key) { mutableStateOf(false) }
     QtTextButton(if(plans.isEmpty()) "核对接管方案" else "重新核对接管方案",enabled=state.device!=null && !state.busy,onClick=model::inspectDesktopRoutes)
-    QtTextButton("核对电视维护接口",enabled=state.device!=null && !state.busy,onClick=model::readDesktopService)
-    state.desktopService?.let { QtNotice("维护接口  ${it.route?.title ?: "未选择路线"}  ${if(it.enabled)"已启用" else "未启用"}\n接口声明不代表本机已具备执行资格。") }
-    if(plans.isEmpty()) { QtNotice("优先标准默认桌面，特殊接管按固件与恢复条件开放。");return }
-    QtGroup { plans.forEachIndexed { i,p ->
-        QtRow(p.route.title,p.reason,value=(if(p.route.wire==selected)"查看中  " else "")+if(p.available)"可用" else "未开放",last=i==plans.lastIndex,
+    if(plans.isEmpty()) { QtNotice("核对后显示此电视可用的其他方式。");return }
+    val alternatives=plans.filter{it.route!=DesktopRoute.STANDARD}
+    val visible=alternatives.filter{it.available || unavailable}
+    if(alternatives.none{it.available})QtNotice("当前没有其他可用方式。")
+    if(alternatives.any{!it.available})QtTextButton(if(unavailable)"收起未开放方式" else "查看未开放方式"){unavailable=!unavailable}
+    QtGroup { visible.forEachIndexed { i,p ->
+        QtRow(p.route.title,p.reason,value=(if(p.route.wire==selected)"查看中  " else "")+if(p.available)"可用" else "未开放",last=i==visible.lastIndex,
             enabled=!state.busy,onClick={selected=p.route.wire})
     } }
     val plan=plans.singleOrNull{it.route.wire==selected} ?: return
     QtGap(QtSpacing.Related)
+    if(!plan.available){QtNotice(plan.reason);return}
     QtNotice(plan.steps.mapIndexed{i,s->"${i+1}. $s"}.joinToString("\n")+"\n"+plan.recovery)
     if(plan.available && plan.route==DesktopRoute.ORIGINAL_DISABLE) {
         QtGap(QtSpacing.Related)
@@ -32,6 +36,13 @@ import home.quiet.mobile.task.*
         confirmation.ask(ConfirmationContent("打开电视桌面设置？",confirmationDevice(state),"请在电视选择 QuietTV，返回后重新核对。","打开设置",icon=Glyph.Settings),
             {it.matchesConfirmation(state) && plan in it.desktopPlans}){model.openDesktopSettings()}
     }
+}
+
+@Composable fun DesktopMaintenancePanel(state: AssistantState, model: AssistantViewModel) {
+    QtTextButton("核对电视维护接口",enabled=state.device!=null && !state.busy,onClick=model::readDesktopService)
+    state.desktopService?.let { QtNotice("维护接口  ${it.route?.title ?: "未选择路线"}  ${if(it.enabled)"已启用" else "未启用"}\n接口声明不代表本机已具备执行资格。") }
+    QtRow("ADB 保持","需要电视端已认证的配置接口",value="未开放",icon=Glyph.Link,last=true)
+    state.error?.let{QtNotice(it,true)}
 }
 
 @Composable fun DesktopRecoveryScreen(state: AssistantState, model: AssistantViewModel) {

@@ -998,6 +998,10 @@ export default function Prototype() {
           {!connected && <Notice>连接失败不能单独判断电视已关机或 ADB 已关闭。</Notice>}
           <Row icon={StarIcon} title="让 AI 分析" onClick={() => { setAiQuestion("分析连接失败"); setAiPlan(true); go("ai"); }} />
         </details>
+        <details className="qt-disclosure"><summary>桌面维护检查</summary>
+          <button className="qt-text-button" disabled={!connected} onClick={() => setToast("此版本电视未提供桌面维护接口")}>核对电视维护接口</button>
+          <Row icon={Link2Icon} title="ADB 保持" detail="需要电视端已认证的配置接口" value="未开放" />
+        </details>
         <h2 className="qt-section-title">通道管理</h2><div className="qt-group">
           {connected && <Row icon={StopIcon} title="断开手机连接" detail="只结束会话，不关闭电视 ADB" onClick={() => requestDisconnect(() => { disconnectConnection(); setAdbCloseResult("idle"); addRecord("断开手机 ADB 会话", "仅断开本手机连接  未修改电视 ADB 开关", "info"); })} />}
           <Row icon={LockClosedIcon} title="关闭电视网络 ADB" detail="按机型能力选择远程或电视端关闭" onClick={() => go("adb-close")} />
@@ -1244,13 +1248,28 @@ export default function Prototype() {
           {homeInstalling && <button className="qt-text-button" onClick={requestStopTask}>停止后续步骤</button>}
         </>}
         {sheet === "home-configure" && <>
+          <div className="qt-config-scroll" data-testid="desktop-config-scroll">
+          <p className="qt-caption">{deviceName}  当前用户 0</p>
           <div className="qt-group"><Row icon={HomeIcon} title="设为默认桌面"><button className="qt-switch" role="switch" aria-label="设为默认桌面" aria-checked={desktopChoice} onClick={() => setDesktopChoice(!desktopChoice)}><span /></button></Row></div>
-          <details className="qt-disclosure"><summary>更多配置</summary><div className="qt-group">
-            <Row icon={LockClosedIcon} title="兼容接管"><button className="qt-switch" role="switch" aria-label="兼容接管" aria-checked={guard} onClick={() => setGuard(!guard)}><span /></button></Row>
-            <Row icon={Link2Icon} title="ADB 保持"><button className="qt-switch" role="switch" aria-label="ADB 保持" aria-checked={keepAdb} onClick={() => setKeepAdb(!keepAdb)}><span /></button></Row>
-          </div><p className="qt-caption">保留原桌面与恢复记录。ADB 保持不等于开启电视 ADB。</p></details>
-          <Primary onClick={() => requireConnection(saveHomeConfiguration)}>保存并继续</Primary>
-          {skillPanel("桌面接管")}<button className="qt-text-button" onClick={() => setSheet(null)}>稍后配置</button>
+          <p className="qt-caption">保留原桌面和应用数据。</p>
+          <details className="qt-disclosure"><summary>更多配置</summary>
+            <details className="qt-disclosure"><summary>其他接管方式</summary>
+              <Notice>当前没有其他可用方式。</Notice>
+              <details className="qt-disclosure"><summary>查看未开放方式</summary><div className="qt-group">
+                <Row title="系统桌面选择" value="未开放" detail="选择入口需按电视能力核对。" />
+                <Row title="保留安装并停用原桌面" value="未开放" detail="需要精确适配规则和恢复条件。" />
+                <Row title="厂商中转" value="未开放" detail="需要匹配固件的电视端接口。" />
+                <Row title="兼容守护" value="未开放" detail="需要电视端接口与独立授权。" />
+              </div></details>
+            </details>
+            <button className="qt-text-button" onClick={() => setToast("安装与桌面状态已读取")}>重新核对安装与桌面</button>
+            <details className="qt-disclosure"><summary>AI 协助</summary>{skillPanel("桌面接管")}</details>
+          </details>
+          </div>
+          <div className="qt-config-footer" data-testid="desktop-config-footer">
+            <Primary onClick={() => requireConnection(saveHomeConfiguration)}>保存并继续</Primary>
+            <button className="qt-text-button" onClick={() => setSheet(null)}>稍后配置</button>
+          </div>
         </>}
         {sheet === "home-verify" && (checking !== null ? <>
           <p className="qt-caption">{checking === 0 ? "用实体遥控器按 HOME，观察是否进入预期桌面。" : checking === 1 ? "实际重启并重连后，核对前台桌面与配置。" : checking === 2 ? "实际进入待机，再唤醒并观察桌面与网络。" : "断开并恢复网络后，重新核对同一设备。"}</p>

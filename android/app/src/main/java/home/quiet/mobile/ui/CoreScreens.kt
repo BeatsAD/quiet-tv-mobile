@@ -130,6 +130,7 @@ private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java
 @Composable fun AdbScreens(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     val confirmation = LocalConfirmation.current
     var diagnostics by rememberSaveable { mutableStateOf(false) }
+    var maintenance by rememberSaveable { mutableStateOf(false) }
     when (route) {
         "adb" -> {
             QtHeading(detail = "管理手机连接与电视调试通道。")
@@ -153,6 +154,8 @@ private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java
                 QtGap(QtSpacing.Related)
                 QtRow("让 AI 分析", icon = Glyph.Ai, last = true, onClick = { go("ai") })
             }
+            QtGap(QtSpacing.Related)
+            QtDisclosure("桌面维护检查",maintenance,{maintenance=!maintenance}) { DesktopMaintenancePanel(state,model) }
             QtGap(QtSpacing.Section); QtSection("通道管理"); QtGap(QtSpacing.Text)
             QtGroup {
                 if (state.device != null) QtRow("断开手机连接", "只结束会话，不关闭电视 ADB", icon = Glyph.Stop, onClick = { confirmation.disconnect(state, model) })

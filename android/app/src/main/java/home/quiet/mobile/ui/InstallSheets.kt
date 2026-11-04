@@ -15,7 +15,6 @@ import home.quiet.mobile.task.*
     val stage = if (sheet == "home-configuring") "home-configure" else sheet
     var checking by rememberSaveable(stage) { mutableStateOf<Int?>(null) }
     var checkingColdBoot by rememberSaveable(stage) { mutableStateOf(false) }
-    var defaultHome by rememberSaveable(stage) { mutableStateOf(true) }
     var details by rememberSaveable(stage) { mutableStateOf(false) }
     if (sheet == "home-plan" || sheet == "package") QtSheet(if (sheet == "home-plan") "安装 QuietTV" else "安装包确认", "", close) {
         val device = state.device; val artifact = state.artifact; val plan = state.installPlan
@@ -79,44 +78,7 @@ import home.quiet.mobile.task.*
         QtTextButton("收起", onClick = close)
         if (state.busy) QtTextButton("停止后续步骤") { confirmation.stopTask(state, model) }
     }
-    if (sheet == "home-configure" || sheet == "home-configuring") QtSheet("配置 QuietTV", "", close) {
-        QtGroup { QtRow("设为默认桌面", icon = Glyph.Home, last = true, trailing = { QtSwitch(defaultHome, "设为默认桌面", enabled = !state.busy, onChange = { defaultHome = it }) }) }
-        QtTextButton(if (details) "收起更多配置" else "更多配置") { details = !details }
-        if (details) {
-            QtGroup {
-                QtRow("ADB 保持", "需要电视端已认证的配置接口", icon = Glyph.Link, last = true, trailing = { QtSwitch(false, "ADB 保持", enabled = false, onChange = {}) })
-            }
-            DesktopPlanPanel(state,model)
-            QtNotice("保留原桌面与恢复记录。配置读回不代表使用效果已验证。")
-        }
-        if (!state.homeSupported && defaultHome) QtNotice("此固件默认桌面配置路线尚未适配，可在电视上设置后重新核对。")
-        if (state.busy) Text(state.phase, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
-        state.error?.let { QtNotice(it, true) }
-        QtGap()
-        QtButton("保存并继续", enabled = !state.busy && state.setup != null && !state.hasPendingDesktopWrite() && state.desktopJournal?.status !in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN") && (!defaultHome || state.homeSupported)) {
-            val setup = state.setup ?: return@QtButton
-            val choice = defaultHome
-            val nextHome = if (choice) setup.desiredHome else setup.originalHome
-            val run = { model.configureDesktop(choice); show("home-configuring") }
-            val changesHome = nextHome != null && nextHome != setup.observedHome && (choice || setup.observedHome == setup.desiredHome)
-            if (!changesHome) run() else confirmation.ask(ConfirmationContent(
-                if (choice) "设为默认桌面？" else "恢复原默认桌面？",
-                confirmationDevice(state) + listOf("当前桌面" to setup.observedHome.orEmpty(), "变更后" to nextHome.orEmpty()),
-                if (choice) "可按记录恢复原桌面。" else "QuietTV 与其他应用保留。",
-                if (choice) "设置桌面" else "恢复桌面", "暂不更改", icon = Glyph.Home),
-                { it.matchesConfirmation(state) && it.setup == setup }, run)
-        }
-        QtTextButton("重新核对安装与桌面", enabled = !state.busy, onClick = model::readInstallation)
-        val proposal=state.ai.proposal
-        if(proposal?.route=="system_settings" && proposal.available) {
-            QtButton("打开电视桌面设置",secondary=true,enabled=!state.busy && !state.hasPendingDesktopWrite()) {
-                confirmation.ask(ConfirmationContent("打开电视桌面设置？",confirmationDevice(state),"请在电视上选择 QuietTV，返回后重新核对。","打开设置",icon=Glyph.Settings),
-                    {it.matchesConfirmation(state) && it.ai.proposal==proposal}){model.openDesktopSettings()}
-            }
-        }
-        AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Desktop,onAgentHandoff)
-        QtTextButton("稍后配置", onClick = close)
-    }
+    if (sheet == "home-configure" || sheet == "home-configuring") DesktopConfigureSheet(state,model,close,show,onAgentHandoff)
     if (sheet == "home-verify") QtSheet(checking?.let { checkNames[it] } ?: if (state.setup?.complete == true) "设置已完成" else "验证使用效果", "", { if (checking != null) checking = null else close() }) {
         val index = checking
         if (index != null) {
