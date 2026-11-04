@@ -8,6 +8,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeWorkflowTest {
+    @Test fun manualSelectionCanBeKeptButChangingHomeStillRequiresCapability() {
+        assertTrue(canConfigureDefaultHome("quiet/.Home","quiet/.Home",false))
+        assertTrue(canConfigureDefaultHome("vendor/.Home","quiet/.Home",true))
+        assertFalse(canConfigureDefaultHome("vendor/.Home","quiet/.Home",false))
+        assertFalse(canConfigureDefaultHome(null,"quiet/.Home",true))
+        assertFalse(canConfigureDefaultHome("vendor/.Home",null,true))
+        assertFalse(canConfigureDefaultHome(null,null,true))
+    }
     private val device=DeviceSnapshot("a".repeat(64),"qa","受控设备",28,"9","arm64-v8a",0,Endpoint("127.0.0.1",5555),1,true)
     private val connected=AssistantState(ready=true,device=device,operationRevision=7)
     private val setup=DesktopSetup(device.key,"home.quiet.tv",257,"revision","vendor.home/.Main","home.quiet.tv/.HomeActivity","vendor.home/.Main",false)

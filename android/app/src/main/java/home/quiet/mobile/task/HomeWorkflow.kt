@@ -4,6 +4,10 @@ import home.quiet.mobile.data.TaskEntry
 
 enum class HomeStep { Connect, Inspect, Reconcile, Install, Configure, Verify, Complete }
 
+/** Keeping an observed selection needs no set-home command; changing it still does. */
+fun canConfigureDefaultHome(observed: String?, desired: String?, canSetHome: Boolean) =
+    observed != null && desired != null && (observed == desired || canSetHome)
+
 /** One decision shared by the home button and model handoffs. No model-supplied routes. */
 fun AssistantState.homeStep(): HomeStep = when {
     device == null -> HomeStep.Connect

@@ -373,7 +373,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 }
             }
         }
-        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff)
+        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") })
         if (sheet == "devices") QtSheet("你的电视", "选择电视进行管理，左滑移除设备。", { sheet = null }) {
             fun choose(key: String?) {
                 val previousDirectory = state.fileDirectory

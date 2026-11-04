@@ -1,40 +1,34 @@
 package home.quiet.mobile.ui
 
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import home.quiet.mobile.desktop.*
 import home.quiet.mobile.task.*
 
 @Composable fun DesktopPlanPanel(state: AssistantState, model: AssistantViewModel) {
     val confirmation=LocalConfirmation.current
     val plans=state.desktopPlans
-    var selected by rememberSaveable(state.device?.key, plans) { mutableStateOf<String?>(null) }
-    var unavailable by rememberSaveable(state.device?.key) { mutableStateOf(false) }
-    QtTextButton(if(plans.isEmpty()) "核对接管方案" else "重新核对接管方案",enabled=state.device!=null && !state.busy,onClick=model::inspectDesktopRoutes)
-    if(plans.isEmpty()) { QtNotice("核对后显示此电视可用的其他方式。");return }
-    val alternatives=plans.filter{it.route!=DesktopRoute.STANDARD}
-    val visible=alternatives.filter{it.available || unavailable}
-    if(alternatives.none{it.available})QtNotice("当前没有其他可用方式。")
-    if(alternatives.any{!it.available})QtTextButton(if(unavailable)"收起未开放方式" else "查看未开放方式"){unavailable=!unavailable}
-    QtGroup { visible.forEachIndexed { i,p ->
-        QtRow(p.route.title,p.reason,value=(if(p.route.wire==selected)"查看中  " else "")+if(p.available)"可用" else "未开放",last=i==visible.lastIndex,
-            enabled=!state.busy,onClick={selected=p.route.wire})
-    } }
-    val plan=plans.singleOrNull{it.route.wire==selected} ?: return
-    QtGap(QtSpacing.Related)
-    if(!plan.available){QtNotice(plan.reason);return}
-    QtNotice(plan.steps.mapIndexed{i,s->"${i+1}. $s"}.joinToString("\n")+"\n"+plan.recovery)
-    if(plan.available && plan.route==DesktopRoute.ORIGINAL_DISABLE) {
-        QtGap(QtSpacing.Related)
-        QtButton("应用此接管方案",enabled=!state.busy && !state.hasPendingDesktopWrite()) {
-            confirmation.ask(ConfirmationContent("停用原桌面并接管？",confirmationDevice(state)+listOf("原桌面" to plan.originalHome.orEmpty(),"接管桌面" to plan.desiredHome.orEmpty()),
-                "保留原桌面安装和数据。停用后部分厂商桌面功能可能不可用。"+plan.recovery,"确认接管","暂不更改",icon=Glyph.Home),
-                {it.matchesConfirmation(state) && plan in it.desktopPlans && System.currentTimeMillis()-plan.createdAt in 0..300000}){model.applyDesktopTakeover(plan)}
-        }
+    val alternatives=plans.filter{it.available && it.route!=DesktopRoute.STANDARD}
+    if(plans.isEmpty()) {
+        QtTextButton("检查可用设置方式",enabled=state.device!=null && !state.busy,onClick=model::inspectDesktopRoutes)
+        return
     }
-    if(plan.available && plan.route==DesktopRoute.SYSTEM_SETTINGS) QtButton("打开电视桌面设置",secondary=true,enabled=!state.busy && !state.hasPendingDesktopWrite()) {
-        confirmation.ask(ConfirmationContent("打开电视桌面设置？",confirmationDevice(state),"请在电视选择 QuietTV，返回后重新核对。","打开设置",icon=Glyph.Settings),
-            {it.matchesConfirmation(state) && plan in it.desktopPlans}){model.openDesktopSettings()}
+    if(alternatives.isEmpty()) QtNotice("暂时没有适用的其他设置方式。")
+    alternatives.forEach { plan ->
+        if(plan.route==DesktopRoute.ORIGINAL_DISABLE) {
+            QtNotice("此电视可保留原桌面安装和数据，通过停用原桌面来设置 QuietTV。"+plan.recovery)
+            QtButton("停用原桌面并设置",secondary=true,enabled=!state.busy && !state.hasPendingDesktopWrite()) {
+                confirmation.ask(ConfirmationContent("停用原桌面并接管？",confirmationDevice(state)+listOf("原桌面" to plan.originalHome.orEmpty(),"接管桌面" to plan.desiredHome.orEmpty()),
+                    "保留原桌面安装和数据。停用后部分厂商桌面功能可能不可用。"+plan.recovery,"确认接管","暂不更改",icon=Glyph.Home),
+                    {it.matchesConfirmation(state) && plan in it.desktopPlans && System.currentTimeMillis()-plan.createdAt in 0..300000}){model.applyDesktopTakeover(plan)}
+            }
+        }
+        if(plan.route==DesktopRoute.SYSTEM_SETTINGS) {
+            QtButton("在电视上选择桌面",secondary=true,enabled=!state.busy && !state.hasPendingDesktopWrite()) {
+                confirmation.ask(ConfirmationContent("打开电视桌面设置？",confirmationDevice(state),"请在电视选择 QuietTV，返回后重新检查。","打开设置",icon=Glyph.Settings),
+                    {it.matchesConfirmation(state) && plan in it.desktopPlans}){model.openDesktopSettings()}
+            }
+            QtTextButton("已在电视选择，重新检查",enabled=!state.busy,onClick=model::readInstallation)
+        }
     }
 }
 

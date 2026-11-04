@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModelProvider
 import home.quiet.mobile.adb.*
 import home.quiet.mobile.ai.*
 import home.quiet.mobile.task.*
+import home.quiet.mobile.desktop.*
+import home.quiet.mobile.data.TaskEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
@@ -40,7 +42,7 @@ class CompactDesktopSheetTest {
             ui.onNodeWithText("稍后配置").assertIsDisplayed()
             ui.onNodeWithText("保留原桌面和应用数据。").assertIsDisplayed()
             ui.onNodeWithText("核对电视维护接口").assertDoesNotExist()
-            ui.onNodeWithText("AI 协助").assertDoesNotExist()
+            listOf("AI 协助","更多配置","收起更多配置","其他接管方式","重新核对安装与桌面","查找解决办法（AI）","检查可用设置方式","重新检查").forEach { ui.onNodeWithText(it).assertDoesNotExist() }
             capture("qa-config-compact-dark.png")
             ui.runOnUiThread{flow.value=flow.value.copy(preferences=flow.value.preferences.copy(dark=false))}
             ui.onNodeWithText("保存并继续").assertIsDisplayed();capture("qa-config-compact-light.png")
@@ -51,11 +53,10 @@ class CompactDesktopSheetTest {
         try {
             val state=connected(before);val config=AiConfig("https://example.invalid/v1","ui-only")
             val session=AgentSession(deviceKey=state.device!!.key,user=0,config=config.json(),skill=BuiltInSkill.Desktop,question="界面检查",context="受控状态",history="[]",message="研究已暂停")
-            ui.runOnUiThread{flow.value=state.copy(ai=AiState(config=config,hasKey=true,session=session,answer=List(100){"这是按需查看的研究详情 $it"}.joinToString("\n")))}
+            ui.runOnUiThread{flow.value=state.copy(homeSupported=false,ai=AiState(config=config,hasKey=true,session=session,answer=List(100){"这是按需查看的研究详情 $it"}.joinToString("\n")))}
             open();val initial=ui.onNodeWithTag("sheet-footer").fetchSemanticsNode().boundsInRoot
             ui.onNodeWithText("研究已暂停").assertDoesNotExist()
-            ui.onNodeWithText("更多配置").performScrollTo().performClick()
-            ui.onNodeWithText("AI 协助").performScrollTo().performClick()
+            ui.onNodeWithText("查找解决办法（AI）").performScrollTo().performClick()
             ui.onNodeWithTag("sheet-scroll-body").performTouchInput{swipeUp()}
             ui.onNodeWithText("保存并继续").assertIsDisplayed();ui.onNodeWithText("稍后配置").assertIsDisplayed()
             val expanded=ui.onNodeWithTag("sheet-footer").fetchSemanticsNode().boundsInRoot
@@ -74,6 +75,87 @@ class CompactDesktopSheetTest {
             ui.onNodeWithText("保存并继续").performClick()
             ui.runOnUiThread{flow.value=flow.value.copy(device=flow.value.device!!.copy(user=10))}
             ui.onNodeWithText("设置桌面").assertDoesNotExist()
+        } finally {ui.runOnUiThread{flow.value=before}}
+    }
+    @Test fun unsupportedHomeOffersOnlyAvailableSolutionAndKeepsItsConfirmation() {
+        val flow=flow();val before=flow.value
+        try {
+            val state=connected(before)
+            val plans=DesktopPlanner.plans(state.device!!,"vendor/.Home","vendor/.Home",state.setup!!.desiredHome,null,null,emptySet(),false,"settings/.Home",null)
+            ui.runOnUiThread{flow.value=state.copy(homeSupported=false,desktopPlans=plans)};open()
+            ui.onNodeWithText("保存并继续").assertIsNotEnabled()
+            ui.onNodeWithText("在电视上选择桌面").performScrollTo().performClick()
+            ui.onNodeWithText("打开电视桌面设置？").assertExists()
+            ui.onNodeWithText("取消").performClick()
+            ui.onNodeWithText("查找解决办法（AI）").performScrollTo().performClick()
+            ui.onNodeWithText("AI 为可选能力，可在工具页配置模型。当前安装与管理流程无需 AI。").performScrollTo().assertIsDisplayed()
+            capture("qa-config-problem.png")
+            ui.onNodeWithContentDescription("设为默认桌面").performScrollTo().performClick()
+            ui.onNodeWithText("保存并继续").assertIsEnabled()
+            ui.onNodeWithText("在电视上选择桌面").assertDoesNotExist()
+            ui.onNodeWithText("查找解决办法（AI）").assertDoesNotExist()
+            assertFalse(flow.value.ai.busy)
+        } finally {ui.runOnUiThread{flow.value=before}}
+    }
+    @Test fun unknownWriteAllowsCheckingBeforeAnyAlternativeOrAi() {
+        val flow=flow();val before=flow.value
+        try {
+            val state=connected(before);ui.runOnUiThread{flow.value=state};open()
+            val task=TaskEntry().apply{deviceKey=state.device!!.key;androidUser=0;kind="CONFIGURE_HOME";writeOperation=true;sent=true;this.state="UNKNOWN"}
+            ui.runOnUiThread{flow.value=state.copy(pendingDesktopTasks=listOf(task),error="连接中断，结果待核对")}
+            ui.onNodeWithText("重新检查").assertIsDisplayed()
+            ui.onNodeWithText("保存并继续").assertIsNotEnabled()
+            ui.onNodeWithText("查找解决办法（AI）").assertDoesNotExist()
+            ui.onNodeWithText("检查可用设置方式").assertDoesNotExist()
+            capture("qa-config-pending.png")
+            ui.runOnUiThread{flow.value=state}
+            ui.onNodeWithText("重新检查").assertDoesNotExist()
+            ui.onNodeWithText("保存并继续").assertIsEnabled()
+        } finally {ui.runOnUiThread{flow.value=before}}
+    }
+    @Test fun failureHelpDisappearsAfterResolutionAndResearchKeepsItsProgress() {
+        val flow=flow();val before=flow.value
+        try {
+            val state=connected(before);ui.runOnUiThread{flow.value=state.copy(error="默认桌面设置失败")};open()
+            ui.onNodeWithText("重新检查").assertIsDisplayed()
+            ui.onNodeWithText("查找解决办法（AI）").performScrollTo().assertIsDisplayed()
+            ui.runOnUiThread{flow.value=state}
+            ui.onNodeWithText("查找解决办法（AI）").assertDoesNotExist()
+            ui.onNodeWithText("重新检查").assertDoesNotExist()
+            val config=AiConfig("https://example.invalid/v1","ui-only")
+            val session=AgentSession(deviceKey=state.device!!.key,user=0,config=config.json(),skill=BuiltInSkill.Desktop,question="界面检查",context="受控状态",history="[]",message="正在研究")
+            ui.runOnUiThread{flow.value=state.copy(ai=AiState(config=config,hasKey=true,session=session,busy=true))}
+            ui.onNodeWithText("查看解决进度（AI）").performScrollTo().performClick()
+            ui.onNodeWithText("暂停 AI 研究").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("查看解决进度（AI）").performScrollTo().performClick()
+            assertTrue(flow.value.ai.busy)
+            ui.runOnUiThread{flow.value=flow.value.copy(ai=flow.value.ai.copy(session=session.copy(appPackage="vendor.app")))}
+            ui.onNodeWithText("查看解决进度（AI）").assertDoesNotExist()
+            ui.runOnUiThread{flow.value=flow.value.copy(ai=flow.value.ai.copy(session=session.copy(user=10)))}
+            ui.onNodeWithText("查看解决进度（AI）").assertDoesNotExist()
+        } finally {ui.runOnUiThread{flow.value=before}}
+    }
+    @Test fun verifiedManualSelectionContinuesWithoutUnsupportedControls() {
+        val flow=flow();val before=flow.value
+        try {
+            val state=connected(before)
+            ui.runOnUiThread{flow.value=state.copy(homeSupported=false,setup=state.setup!!.copy(observedHome=state.setup.desiredHome))};open()
+            ui.onNodeWithText("保存并继续").assertIsEnabled()
+            ui.onNodeWithText("检查可用设置方式").assertDoesNotExist()
+            ui.onNodeWithText("查找解决办法（AI）").assertDoesNotExist()
+        } finally {ui.runOnUiThread{flow.value=before}}
+    }
+    @Test fun takeoverRecordLinksToExistingRecoveryWithoutWriting() {
+        val flow=flow();val before=flow.value
+        try {
+            val state=connected(before)
+            val plan=DesktopPlanner.plans(state.device!!,"vendor/.Home","vendor/.Home",state.setup!!.desiredHome,null,null,emptySet(),false,null,null).first()
+            ui.runOnUiThread{flow.value=state.copy(desktopJournal=DesktopJournal(plan,1,status="PARTIAL"))};open()
+            ui.onNodeWithText("保存并继续").assertIsNotEnabled()
+            ui.onNodeWithText("查找解决办法（AI）").assertDoesNotExist()
+            ui.onNodeWithText("查看恢复方案").performScrollTo().performClick()
+            ui.onNodeWithText("回到熟悉的桌面").assertExists()
+            assertEquals("PARTIAL",flow.value.desktopJournal?.status)
         } finally {ui.runOnUiThread{flow.value=before}}
     }
 }

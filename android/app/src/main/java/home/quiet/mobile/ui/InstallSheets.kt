@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
 
-@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}) {
+@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}, onRecovery:()->Unit = {}) {
     val c = LocalPrototypeColors.current
     val confirmation = LocalConfirmation.current
     val stage = if (sheet == "home-configuring") "home-configure" else sheet
@@ -78,7 +78,7 @@ import home.quiet.mobile.task.*
         QtTextButton("收起", onClick = close)
         if (state.busy) QtTextButton("停止后续步骤") { confirmation.stopTask(state, model) }
     }
-    if (sheet == "home-configure" || sheet == "home-configuring") DesktopConfigureSheet(state,model,close,show,onAgentHandoff)
+    if (sheet == "home-configure" || sheet == "home-configuring") DesktopConfigureSheet(state,model,close,show,onAgentHandoff,onRecovery)
     if (sheet == "home-verify") QtSheet(checking?.let { checkNames[it] } ?: if (state.setup?.complete == true) "设置已完成" else "验证使用效果", "", { if (checking != null) checking = null else close() }) {
         val index = checking
         if (index != null) {

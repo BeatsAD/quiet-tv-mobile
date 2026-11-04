@@ -1252,19 +1252,6 @@ export default function Prototype() {
           <p className="qt-caption">{deviceName}  当前用户 0</p>
           <div className="qt-group"><Row icon={HomeIcon} title="设为默认桌面"><button className="qt-switch" role="switch" aria-label="设为默认桌面" aria-checked={desktopChoice} onClick={() => setDesktopChoice(!desktopChoice)}><span /></button></Row></div>
           <p className="qt-caption">保留原桌面和应用数据。</p>
-          <details className="qt-disclosure"><summary>更多配置</summary>
-            <details className="qt-disclosure"><summary>其他接管方式</summary>
-              <Notice>当前没有其他可用方式。</Notice>
-              <details className="qt-disclosure"><summary>查看未开放方式</summary><div className="qt-group">
-                <Row title="系统桌面选择" value="未开放" detail="选择入口需按电视能力核对。" />
-                <Row title="保留安装并停用原桌面" value="未开放" detail="需要精确适配规则和恢复条件。" />
-                <Row title="厂商中转" value="未开放" detail="需要匹配固件的电视端接口。" />
-                <Row title="兼容守护" value="未开放" detail="需要电视端接口与独立授权。" />
-              </div></details>
-            </details>
-            <button className="qt-text-button" onClick={() => setToast("安装与桌面状态已读取")}>重新核对安装与桌面</button>
-            <details className="qt-disclosure"><summary>AI 协助</summary>{skillPanel("桌面接管")}</details>
-          </details>
           </div>
           <div className="qt-config-footer" data-testid="desktop-config-footer">
             <Primary onClick={() => requireConnection(saveHomeConfiguration)}>保存并继续</Primary>

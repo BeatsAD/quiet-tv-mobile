@@ -9,16 +9,18 @@ import home.quiet.mobile.task.*
 
 /** The footer is outside the scrolling body. All writes still use the existing confirmed task. */
 @Composable fun DesktopConfigureSheet(state: AssistantState, model: AssistantViewModel, close: () -> Unit,
-    show: (String) -> Unit, onAgentHandoff: (AiHomeHandoff) -> Unit) {
+    show: (String) -> Unit, onAgentHandoff: (AiHomeHandoff) -> Unit, onRecovery: () -> Unit) {
     val c=LocalPrototypeColors.current
     val confirmation=LocalConfirmation.current
-    var defaultHome by rememberSaveable(state.device?.key) { mutableStateOf(true) }
-    var details by rememberSaveable(state.device?.key) { mutableStateOf(false) }
-    var routes by rememberSaveable(state.device?.key) { mutableStateOf(false) }
-    var aiDetails by rememberSaveable(state.device?.key) { mutableStateOf(false) }
+    var defaultHome by rememberSaveable(state.device?.key,state.device?.user) { mutableStateOf(true) }
+    var aiDetails by rememberSaveable(state.device?.key,state.device?.user) { mutableStateOf(false) }
+    val pending=state.hasPendingDesktopWrite()
     val blocked=state.desktopJournal?.status in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN")
+    val unsupported=defaultHome && !canConfigureDefaultHome(state.setup?.observedHome,state.setup?.desiredHome,state.homeSupported)
+    val needsSolutions=state.device!=null && !pending && !blocked && (unsupported || !state.error.isNullOrBlank())
+    val aiRunning=state.ai.busy && state.ai.session?.let{it.deviceKey==state.device?.key && it.user==state.device?.user && it.appPackage==null}==true
     QtSheet("配置 QuietTV","",close,footer={
-        QtButton("保存并继续",enabled=!state.busy && state.setup!=null && !state.hasPendingDesktopWrite() && !blocked && (!defaultHome || state.homeSupported)) {
+        QtButton("保存并继续",enabled=state.device!=null && !state.busy && state.setup!=null && !pending && !blocked && !unsupported) {
             val setup=state.setup ?: return@QtButton
             val choice=defaultHome
             val nextHome=if(choice)setup.desiredHome else setup.originalHome
@@ -38,20 +40,20 @@ import home.quiet.mobile.task.*
         QtGroup { QtRow("设为默认桌面",icon=Glyph.Home,last=true,trailing={QtSwitch(defaultHome,"设为默认桌面",enabled=!state.busy,onChange={defaultHome=it})}) }
         QtGap(QtSpacing.Text)
         Text("保留原桌面和应用数据。",color=c.muted,fontSize=13.sp,lineHeight=20.sp)
-        if(state.hasPendingDesktopWrite()) { QtGap(QtSpacing.Related);QtNotice("有待核对的写入，请先重新核对桌面。",true)
-            QtTextButton("重新核对安装与桌面",enabled=!state.busy,onClick=model::readInstallation) }
-        else if(blocked) { QtGap(QtSpacing.Related);QtNotice("已有专项接管记录，请先在恢复中心核对或恢复原桌面。") }
-        else if(!state.homeSupported && defaultHome) { QtGap(QtSpacing.Related);QtNotice("此电视暂不支持直接设置，可在更多配置中查看其他接管方式。") }
+        if(pending) { QtGap(QtSpacing.Related);QtNotice("上次操作结果尚未确认，先检查电视当前状态。",true) }
+        else if(blocked) { QtGap(QtSpacing.Related);QtNotice("已有桌面接管记录，请先查看恢复方案。")
+            QtTextButton("查看恢复方案",enabled=!state.busy,onClick=onRecovery) }
+        else if(unsupported && state.device!=null) { QtGap(QtSpacing.Related);QtNotice("此电视暂不支持直接设置默认桌面，请检查可用的设置方式。") }
         if(state.busy) { QtGap(QtSpacing.Related);Text(state.phase,color=c.muted,fontSize=14.sp,lineHeight=22.sp) }
         state.error?.let{QtGap(QtSpacing.Related);QtNotice(it,true)}
-        QtGap(QtSpacing.Related)
-        QtDisclosure(if(details)"收起更多配置" else "更多配置",details,{details=!details}) {
-            QtDisclosure(if(routes)"收起其他接管方式" else "其他接管方式",routes,{routes=!routes}) { DesktopPlanPanel(state,model) }
-            if(!state.hasPendingDesktopWrite()) QtTextButton("重新核对安装与桌面",enabled=!state.busy,onClick=model::readInstallation)
-            QtDisclosure(if(aiDetails)"收起 AI 详情" else "AI 协助",aiDetails,{aiDetails=!aiDetails}) {
+        if(state.device==null) QtTextButton("重新连接电视",enabled=!state.busy){show("home-connect")}
+        else if(pending || !state.error.isNullOrBlank()) QtTextButton("重新检查",enabled=!state.busy,onClick=model::readInstallation)
+        if(needsSolutions) { QtGap(QtSpacing.Related);DesktopPlanPanel(state,model) }
+        if(needsSolutions || aiRunning) {
+            QtGap(QtSpacing.Related)
+            QtDisclosure(if(aiRunning)"查看解决进度（AI）" else "查找解决办法（AI）",aiDetails,{aiDetails=!aiDetails}) {
                 AgentTaskPanel(state,model,BuiltInSkill.Desktop){request->onAgentHandoff(request)}
             }
         }
-        if(!details && state.ai.busy) QtTextButton("查看 AI 进度"){details=true;aiDetails=true}
     }
 }

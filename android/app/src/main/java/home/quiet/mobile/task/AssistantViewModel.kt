@@ -1455,7 +1455,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     require(s.defaultHome(d.user, d.api) == original) { "取消默认桌面后读回未匹配" }
                 }
                 if (setDefault) {
-                    if(!s.canSetHome(d.api) || before==null || setup.desiredHome==null)throw TaskPreconditionException("此固件缺少已核对的默认桌面配置路线，保留当前桌面")
+                    if(before==null || setup.desiredHome==null || !canConfigureDefaultHome(before,setup.desiredHome,before==setup.desiredHome || s.canSetHome(d.api)))throw TaskPreconditionException("此固件缺少已核对的默认桌面配置路线，保留当前桌面")
                     if (before != setup.desiredHome) {
                         val originalPackage = s.packageState(before.substringBefore('/'), d.user) ?: error("原桌面应用身份无法核对")
                         require(originalPackage.installed && originalPackage.enabled in 0..1) { "原默认桌面当前不可用" }

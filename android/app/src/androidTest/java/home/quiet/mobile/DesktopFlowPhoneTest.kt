@@ -39,14 +39,13 @@ class DesktopFlowPhoneTest {
     @Test fun unavailableFirmwareRouteCannotExposeAnApplyAction() {
         val flow=flow();val before=flow.value
         try {
-            ui.runOnUiThread{flow.value=connected(before)}
+            ui.runOnUiThread{flow.value=connected(before).copy(homeSupported=false)}
             ui.onNode(hasText("继续配置") and hasClickAction()).performScrollTo().performClick()
-            ui.onNodeWithText("更多配置").performScrollTo().performClick()
-            ui.onNodeWithText("其他接管方式").performScrollTo().performClick()
+            ui.onNodeWithText("暂时没有适用的其他设置方式。").assertIsDisplayed()
+            ui.onNodeWithText("其他接管方式").assertDoesNotExist()
+            ui.onNodeWithText("查看未开放方式").assertDoesNotExist()
             ui.onNodeWithText("保留安装并停用原桌面").assertDoesNotExist()
-            ui.onNodeWithText("查看未开放方式").performScrollTo().performClick()
-            ui.onNodeWithText("保留安装并停用原桌面").performScrollTo().performClick()
-            ui.onNodeWithText("应用此接管方案").assertDoesNotExist()
+            ui.onNodeWithText("停用原桌面并设置").assertDoesNotExist()
             ui.onNodeWithText("保存并继续").assertIsDisplayed()
             capture("qa-desktop-plan.png")
             assertFalse(flow.value.ai.hasKey);assertFalse(flow.value.busy)

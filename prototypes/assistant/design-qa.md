@@ -566,3 +566,12 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 手机构建56核对深浅色、100行AI详情滚动、固定底部、确认取消及目标变化撤销；8个唯一手机专项通过，另3项视觉重跑不重复计数。字号、Insets和安全区按Android处理。
 - 图片和原始回执位于忽略目录../../output/compact-desktop-build56/，包括prototype-config-default.png、prototype-config-expanded.png、prototype-config-pixel.png及原生深浅色/长详情截图。
 - 电视验证继续暂停，未对电视发起检查或写入。
+
+
+## 2026-11-04 按问题显示配置帮助
+
+- 正常配置仅保留目标/用户、默认桌面开关、保留说明、固定底部保存/稍后按钮，移除更多配置及常驻AI、其他方式和刷新入口。原型成功场景未植入虚构的真实失败能力。
+- 运行时28文件完整性、TypeScript及Vite构建通过；保留已有主JS体积提示。没有修改受保护运行时文件。
+- ego-browser本地检查iPhone与Pixel 10配置正文，Pixel无横向溢出；取消保存确认保留配置，重新保存并确认后在原首页进入验证浮窗，四项均待验证。设备选择器在浮窗打开时被遮罩阻挡，关闭浮窗后切换并重新打开完成检查，不以早期失败点击记为通过。
+- 原生问题分支、固定底部、深浅色、确认撤销、可选AI和连接续办共13个唯一专项最终通过，一项初次断言补充滚动定位后复查通过。原生测试状态不创建电视或模型请求。
+- 截图和原始回执在../../output/contextual-desktop-build57/；手机数据与包核对见../../docs/CONTEXTUAL_DESKTOP_HELP.zh-CN.md。电视验证继续暂停。
