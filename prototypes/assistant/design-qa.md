@@ -542,3 +542,8 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 部分自动化在弹层尚未入场或键盘收起时触发目标不可见；读取新快照并等待实际几何进入视口后完成检查，不把早期中断记为通过。视觉证据在忽略目录`evidence/multi-tv/`。
 
 运行时28文件完整性、TypeScript/Vite及Git空白检查通过，保留既有主JS体积提示；构建使用`--emptyOutDir false`保留旧输出。原型只持久保存主题、设备档案和选择，连接、授权、安装及亲友地址均为浏览器场景，不请求真实设备。原生构建40的六项手机、数据保留及未验证电视范围见`../../docs/MULTI_TELEVISION_PHONE_QA.zh-CN.md`。
+
+
+## 2026-11-04 main组合检查
+
+安装协助与构建44共享连接/多电视代码合入本地main。原型28文件完整性、TypeScript及保留输出的Vite构建通过，保留既有主JS体积提示。本轮未改原型布局，未重新以浏览器场景代替电视验收；手机20项专项与真实档案界面检查、安装数据核对见`../../docs/MAIN_AI_INSTALL_PHONE_QA.zh-CN.md`。

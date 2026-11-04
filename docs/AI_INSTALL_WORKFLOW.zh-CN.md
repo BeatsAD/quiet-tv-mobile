@@ -2,6 +2,8 @@
 
 日期：2026-11-03。
 
+2026-11-04后续交付：本实现已与最新多电视、共享连接浮窗合入本地main，并以构建45保留数据更新到手机。见[合并与手机记录](MAIN_AI_INSTALL_PHONE_QA.zh-CN.md)。下文的独立分支、构建42及未更新手机说明均为11-03历史范围。
+
 ## 范围与基线
 
 从手机仓库本地main `138079a`建立`codex/ai-install-workflow`，工作目录为`/Users/changwenbin/.codex/worktrees/quiet-tv-mobile-ai-install`。主工作目录当时位于`codex/multi-tv-management`且有未提交修改；本轮没有修改或提交这些未提交内容。实施期间多电视功能作为`65a9e46`合入本地main，随后以保留双方历史的合并同步到本分支，最终交付包含多电视功能。本分支未合入main，未更新实体手机或操作电视。

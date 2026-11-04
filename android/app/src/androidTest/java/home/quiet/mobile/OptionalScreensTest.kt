@@ -45,9 +45,9 @@ class OptionalScreensTest {
         ui.onNodeWithText("你的问题").performScrollTo()
         ui.onNodeWithContentDescription("你的问题").performTextReplacement("帮我安装 QuietTV")
         ui.onNodeWithContentDescription("协助安装配置").performScrollTo().assertIsOff().performClick().assertIsOn()
-        ui.onNodeWithText("生成并准备方案").assertExists()
-        ui.onNodeWithContentDescription("协助安装配置").performClick().assertIsOff()
-        ui.onNodeWithText("生成建议").assertExists()
+        ui.onNodeWithText("生成并准备方案").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("协助安装配置").performScrollTo().performClick().assertIsOff()
+        ui.onNodeWithText("生成建议").performScrollTo().assertIsDisplayed()
         save("ai-install-opt-in")
         ui.activityRule.scenario.onActivity { activity ->
             val model=ViewModelProvider(activity)[AssistantViewModel::class.java]
