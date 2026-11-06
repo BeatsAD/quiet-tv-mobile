@@ -24,9 +24,10 @@ import androidx.compose.ui.unit.sp
 import home.quiet.mobile.R
 import home.quiet.mobile.task.*
 import home.quiet.mobile.results.AppOutcomeFilter
+import home.quiet.mobile.results.AdKind
 
 @Composable fun InstallHome(state: AssistantState, menu: () -> Unit, action: () -> Unit, guide: () -> Unit, screenshot: () -> Unit, stop: () -> Unit,
-    refreshOutcomes: () -> Unit = {}, openOutcomes: (AppOutcomeFilter) -> Unit = {}, performance: () -> Unit = {}) {
+    refreshOutcomes: () -> Unit = {}, openOutcomes: (AppOutcomeFilter) -> Unit = {}, performance: () -> Unit = {}, observeAd:(AdKind)->Unit = {}) {
     val c = LocalPrototypeColors.current; val setup = state.setup
     val connected = state.device != null
     val installing = state.busy && state.activeTask in setOf("INSTALL_APK", "DOWNLOAD_QUIETTV", "PREPARE_INSTALL", "PREPARE_HOME", "READ_SETUP", "CONFIGURE_HOME")
@@ -123,6 +124,7 @@ import home.quiet.mobile.results.AppOutcomeFilter
         QtGap(QtSpacing.Section)
         HomeAppOutcomes(summary, connected, state.busy || state.deviceListBusy, refreshOutcomes, openOutcomes)
         HomePerformance(state,performance)
+        HomeAdObservations(state.adContext,state.adObservations,state.busy || state.deviceListBusy,observeAd)
     }
 }
 @Composable private fun ByteProgress(fraction: Float, modifier: Modifier) {

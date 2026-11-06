@@ -594,3 +594,11 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 截图：忽略目录 `output/performance-comparison/browser-home-dark.png`、`browser-home-light.png`、`browser-pixel-light-final.png`、`browser-pixel-dark-final.png`、`browser-pixel-cancel.png`。浅色新文字实际为rgb(99,99,107)，深色变好色为rgb(110,213,179)；末轮颜色修订后重新构建、读回并截图。
 - 模板28个受保护文件、TypeScript/Vite构建通过，既有主JS大于500KB提示保留。未改运行时或升级依赖；Ego Lite的更新提示未触发升级。最终结果页留在本地浏览器预览。
 - 原生构建65：53项JVM、31项手机专项、Lint/签名/ARM64/对齐通过，Motorola Android14/115%字体。含无基线、场景不匹配、真实变差方向、最终门槛、只读协议/截止时间、保存/中断/旧数据和重连草稿；原数据库及偏好/凭据保持。手机截图为内存受控状态，不是电视现场数据；完整边界见性能开发记录。
+
+## 2026-11-06 E 阶段广告观察
+
+- 最终成果区在性能表下加入开机/菜单两行；初始、安装中和原验证未完成时不显示。主动选择再保存，取消不变；四种状态完整，只有当前配置两项都未出现才显示双勾。性能新对比不清观察，原设置完成判断不变。
+- 本地浏览器会话42，iPhone/Pixel 10及双主题实际点击检查默认、取消、单项确认、出现过、无法观察、两项未出现；应用变更后两个勾消失并保留上次观察时间，无横向溢出。未发电视请求，所见为当前会话的场景记录。
+- 截图在忽略目录 `output/ad-observations/`：`browser-clear-dark.png`、`browser-clear-light.png`、`browser-pixel-light.png`、`browser-stale-pixel-light.png`、`browser-observation-sheet.png`。原生完整首页/浮窗及双主题截图在 `phone-ui/`。时间格式与系统Insets沿用各自平台；Android浮窗保留固定保存/取消和内部滚动。
+- 模板28个受保护文件、TypeScript/Vite构建通过，保留已有JS体积提示。未改模板、升级依赖或浏览器。
+- 构建67的59项JVM和44项手机专项通过；Motorola Android14/115%字体，数据库、设备、资料及136个偏好/凭据文件保持。完整边界见广告观察开发记录，不将受控记录或语义检查称为真实广告效果或完整TalkBack验收。

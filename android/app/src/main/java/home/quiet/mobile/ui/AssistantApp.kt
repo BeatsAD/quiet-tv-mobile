@@ -38,7 +38,7 @@ import home.quiet.mobile.R
 import home.quiet.mobile.task.*
 import home.quiet.mobile.data.TaskEntry
 import home.quiet.mobile.ai.InstallTool
-import home.quiet.mobile.results.AppOutcomeFilter
+import home.quiet.mobile.results.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -68,6 +68,22 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var performanceReturn by rememberSaveable { mutableStateOf<String?>(null) }
     val performanceDrafts=rememberSaveableStateHolder()
     fun openPerformance() { performanceReturn=sheet;sheet="performance" }
+    var adKindName by rememberSaveable { mutableStateOf<String?>(null) }
+    var adKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var adFingerprint by rememberSaveable { mutableStateOf("") }
+    var adUser by rememberSaveable { mutableIntStateOf(0) }
+    var adRevision by rememberSaveable { mutableStateOf("") }
+    var adChange by rememberSaveable { mutableLongStateOf(0L) }
+    var adSavePending by rememberSaveable { mutableStateOf(false) }
+    val adTarget=adKey?.let { AdContext(it,adFingerprint,adUser,adRevision,adChange) }
+    val adKind=AdKind.entries.firstOrNull { it.name==adKindName }
+    fun closeAd() { sheet=null;adKindName=null;adKey=null;adSavePending=false }
+    fun openAd(kind:AdKind) {
+        if(state.busy || state.deviceListBusy)return
+        val target=state.adContext ?: return
+        adKindName=kind.name;adKey=target.deviceKey;adFingerprint=target.fingerprintHash;adUser=target.user
+        adRevision=target.setupRevision;adChange=target.changeTaskId;adSavePending=false;sheet="ad-observation"
+    }
     var connectionSource by rememberSaveable { mutableStateOf<String?>(null) }
     var connectionDirectory by rememberSaveable { mutableStateOf(home.quiet.mobile.adb.RemotePaths.DOWNLOAD) }
     var connectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -239,9 +255,13 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             appFilter = "全部"; appOutcomeName = null; outcomesFromHome = false; appPackage = ""
             if (route == "app-detail") navigate("apps")
             if(sheet=="performance")sheet=null
+            if(sheet=="ad-observation")closeAd()
             performanceReturn=null
         }
         appOutcomeTarget = target
+    }
+    LaunchedEffect(state.busy,state.adObservations,state.feedback) {
+        if(sheet=="ad-observation" && adSavePending && !state.busy && state.error==null && state.feedback=="本次广告观察已保存到手机")closeAd()
     }
     LaunchedEffect(state.busy, state.setup) {
         if (!state.busy && state.error == null && state.setup != null && !state.hasPendingDesktopWrite()) {
@@ -359,7 +379,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
                     if (route in setOf("apps", "app-recommendations", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
-                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) }, { model.readAppOutcomes() }, ::openOutcomes, ::openPerformance)
+                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) }, { model.readAppOutcomes() }, ::openOutcomes, ::openPerformance, ::openAd)
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
                         "apps" -> AppListScreen(state, { if (appOutcomeFilter != null) model.readAppOutcomes() else model.readApps() },
@@ -423,6 +443,8 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         if(sheet=="performance")performanceDrafts.SaveableStateProvider("performance:${state.outcomeDeviceKey}:${state.outcomeUser}") {
             PerformanceSheet(state,model,{sheet=performanceReturn;performanceReturn=null},{initializeConnection("performance");sheet="home-connect"})
         }
+        if(sheet=="ad-observation" && adTarget!=null && adKind!=null)AdObservationSheet(adKind,adTarget,state.adContext,state.targetName,state.adObservations,
+            state.busy,state.error,{result -> adSavePending=true;model.recordAdObservation(adTarget,adKind,result)},::closeAd)
         if (sheet == "devices") QtSheet("你的电视", "选择电视进行管理，左滑移除设备。", { sheet = null }) {
             fun choose(key: String?) {
                 val previousDirectory = state.fileDirectory

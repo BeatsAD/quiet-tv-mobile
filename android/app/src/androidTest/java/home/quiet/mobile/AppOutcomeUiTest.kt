@@ -99,9 +99,32 @@ class AppOutcomeUiTest {
                 done.copy(setup = done.setup!!.copy(deviceKey = "other-device")))
             for (step in steps) {
                 ui.runOnUiThread { flow.value = step }; ui.onNodeWithText("优化成果").assertDoesNotExist()
+                ui.onNodeWithText("本次观察").assertDoesNotExist()
             }
             ui.runOnUiThread { flow.value = done }; removed().performScrollTo().assertIsEnabled()
         } finally { ui.runOnUiThread { flow.value = before } }
+    }
+    @Test fun manualAdSaveUsesOnlyLocalStoreAndDoesNotChangeUsageCompletion() {
+        val flow=flow();val before=flow.value
+        lateinit var model:AssistantViewModel
+        ui.activityRule.scenario.onActivity { model=ViewModelProvider(it)[AssistantViewModel::class.java] }
+        val field=AssistantViewModel::class.java.getDeclaredField("adStore").apply {isAccessible=true};val previousStore=field.get(model)
+        val db=androidx.room.Room.inMemoryDatabaseBuilder(ui.activity,home.quiet.mobile.data.AssistantDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val state=fixture(before).let { it.copy(device=it.device!!.copy(fingerprintHash="a".repeat(64)),adObservations=null) }
+            state.records.forEach { db.assistantDao().insertTask(it) }
+            val store=AdObservationStore(db.assistantDao());field.set(model,store)
+            ui.runOnUiThread{flow.value=state}
+            ui.onNodeWithContentDescription("开机广告  待确认").performScrollTo().performClick();ui.onNode(hasText("未出现") and !hasText("开机广告") and !hasText("菜单广告")).performClick();ui.onNodeWithText("保存本次观察").performClick()
+            ui.waitUntil(10000){!flow.value.busy && flow.value.adObservations?.boot?.result==AdResult.NOT_SEEN}
+            ui.onNodeWithContentDescription("菜单广告  待确认").performScrollTo().performClick();ui.onNode(hasText("未出现") and !hasText("开机广告") and !hasText("菜单广告")).performClick();ui.onNodeWithText("保存本次观察").performClick()
+            ui.waitUntil(10000){!flow.value.busy && flow.value.adObservations?.bothClear(state.adContext!!)==true}
+            assertEquals(state.setup,flow.value.setup);assertTrue(flow.value.setup!!.complete)
+            assertTrue(store.load(state.device!!.key,0)!!.bothClear(state.adContext!!));assertEquals(2,db.assistantDao().tasks().size)
+            val client=AssistantViewModel::class.java.getDeclaredField("client").apply{isAccessible=true};assertNull(client.get(model))
+            ui.onNodeWithContentDescription("菜单广告  未出现").performScrollTo();capture("qa-ad-home-full-dark.png")
+            ui.runOnUiThread{flow.value=flow.value.copy(preferences=flow.value.preferences.copy(dark=false))};capture("qa-ad-home-full-light.png")
+        } finally {field.set(model,previousStore);ui.runOnUiThread{flow.value=before};db.close()}
     }
     @Test fun restoringOrExternalEnableUpdatesCountAndListTogether() {
         val flow = flow(); val before = flow.value

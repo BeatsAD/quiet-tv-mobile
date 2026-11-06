@@ -86,6 +86,7 @@ data class AssistantState(
     val appOutcomeEvidence: AppOutcomeEvidence? = null,
     val performanceReport: PerformanceReport? = null,
     val performanceProgress: PerformanceProgress? = null,
+    val adObservations: AdObservations? = null,
     val desktopPlans: List<DesktopPlan> = emptyList(),
     val desktopJournal: DesktopJournal? = null,
     val desktopService: DesktopServiceStatus? = null,
@@ -100,6 +101,11 @@ data class AssistantState(
 ) {
     val outcomeDeviceKey get() = device?.key ?: selectedDevice?.identityKey
     val outcomeUser get() = device?.user ?: selectedDevice?.androidUser?.toIntOrNull()
+    val adContext:AdContext? get() {
+        val d=device ?: return null;val s=setup ?: return null
+        if(!d.uniqueIdentity || !d.fingerprintHash.matches(Regex("[a-f0-9]{64}")) || s.deviceKey!=d.key || !s.complete || hasPendingDesktopWrite())return null
+        return AdContext(d.key,d.fingerprintHash,d.user,s.revision,latestAdChange(records,d.key,d.user))
+    }
     val performance get() = performanceReport?.takeIf { it.deviceKey == outcomeDeviceKey && it.user == outcomeUser &&
         (device == null || device.uniqueIdentity && it.fingerprintHash == device.fingerprintHash) }
     val appOutcomes: AppOutcomeSummary? get() {
@@ -138,6 +144,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     private val dao = app.database.assistantDao()
     private val outcomeStore = AppOutcomeStore(dao)
     private val performanceStore = PerformanceStore(dao)
+    private val adStore = AdObservationStore(dao)
     private val mutable = MutableStateFlow(AssistantState())
     val state = mutable.asStateFlow()
     private val discovery = DeviceDiscovery(app)
@@ -200,6 +207,8 @@ class AssistantViewModel internal constructor(application: Application, private 
             mutable.update { it.copy(appChanges = outcomes.first.changes, appChangesIncomplete = outcomes.first.incomplete, appOutcomeEvidence = outcomes.second) }
             val performance = withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { performanceStore.recovered(selected.identityKey,it) } }
             mutable.update { if (it.outcomeDeviceKey == selected?.identityKey) it.copy(performanceReport=performance) else it }
+            val ads=withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { adStore.load(selected.identityKey,it) } }
+            mutable.update { if(it.outcomeDeviceKey==selected?.identityKey)it.copy(adObservations=ads) else it }
             val remote = withContext(Dispatchers.IO) { selected?.let { remoteForDevice(it.identityKey) } }
             mutable.update { if (it.selectedDevice?.identityKey == selected?.identityKey) it.copy(remoteBinding = remote) else it }
             val ai = withContext(Dispatchers.IO) { val config = dao.item("ai-config")?.json?.let { runCatching { AiConfig.parse(it) }.getOrNull() }; val key = config?.let { runCatching { SecretStore(app).read(it.credentialName) }.getOrNull() }; val has = key!=null; key?.fill(0); val search=runCatching{SecretStore(app).read(WebResearch.CREDENTIAL)}.getOrNull();val hasSearch=search!=null;search?.fill(0); AiState(config=config,hasKey=has,hasSearchKey=hasSearch,session=selected?.let{loadAgent(it.identityKey)}) }
@@ -244,7 +253,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                 }
                 val outcome = withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { user -> outcomeStore.load(selected.identityKey, user) } }
                 val performance = withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { performanceStore.recovered(selected.identityKey,it) } }
-                mutable.update { it.copy(selectedDevice = selected, remoteBinding = result.third, setup = null, artifact = null, appDetails = null, appOutcomeEvidence = outcome, performanceReport=performance,performanceProgress=null,
+                val ads=withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { adStore.load(selected.identityKey,it) } }
+                mutable.update { it.copy(selectedDevice = selected, remoteBinding = result.third, setup = null, artifact = null, appDetails = null, appOutcomeEvidence = outcome, performanceReport=performance,performanceProgress=null,adObservations=ads,
                     personalLink = PersonalLink(), ai = it.ai.copy(answer = "", targetKey = null, session = null, proposal = null, routes = null, handoff = null),
                     preferences = it.preferences.copy(personal = result.first ?: PersonalSettings(), personalPreviewAvailable = true,
                         personalDirty = result.second, personalReadAt = 0, personalSource = ""), deviceListBusy = false) }
@@ -1038,8 +1048,9 @@ class AssistantViewModel internal constructor(application: Application, private 
                 }
                 ensureActive()
                 val performance = withContext(Dispatchers.IO) { if (result.uniqueIdentity) performanceStore.recovered(result.key,result.user) else null }
+                val ads=withContext(Dispatchers.IO) { if(result.uniqueIdentity)adStore.load(result.key,result.user) else null }
                 mutable.update { it.copy(device = result,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
-                mutable.update { it.copy(performanceReport=performance,performanceProgress=null) }
+                mutable.update { it.copy(performanceReport=performance,performanceProgress=null,adObservations=ads) }
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
             catch (failure: Exception) {
                 session.close()
@@ -1799,6 +1810,20 @@ class AssistantViewModel internal constructor(application: Application, private 
             }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true, fileDirectory = RemotePaths.DOWNLOAD) } })
     }
     fun foregroundTaskId(): String? = app.foregroundTransfer?.id
+    fun recordAdObservation(expected:AdContext,kind:AdKind,result:AdResult) {
+        val state=mutable.value
+        if(!state.ready || state.busy || state.deviceListBusy || state.adContext!=expected)return
+        val revision=state.operationRevision+1
+        mutable.update { it.copy(busy=true,activeTask="RECORD_AD_OBSERVATION",operationRevision=it.operationRevision+1,error=null,feedback=null) }
+        viewModelScope.launch { observationLock.withLock {
+            try {
+                check(mutable.value.adContext==expected) { "当前配置已变化，请重新打开观察项" }
+                val saved=withContext(Dispatchers.IO) { adStore.record(expected,kind,result) }
+                mutable.update { if(it.adContext==expected && it.operationRevision==revision)it.copy(adObservations=saved,feedback="本次广告观察已保存到手机") else it }
+            } catch(e:Exception) { if(e is CancellationException)throw e;mutable.update { if(it.operationRevision==revision)it.copy(error=e.message?.takeIf { message->message.any { c->c.code>127 } } ?: "观察未能保存，原记录保留，请重试") else it } }
+            finally { mutable.update { if(it.operationRevision==revision && it.activeTask=="RECORD_AD_OBSERVATION")it.copy(busy=false,activeTask=null) else it } }
+        } }
+    }
     fun newPerformanceComparison() {
         val state=mutable.value;val d=state.device ?: return
         if(state.busy || state.deviceListBusy || !state.ready)return

@@ -18,6 +18,10 @@ public interface AssistantDao {
         saveItem(report);
         saveItem(current);
     }
+    @Transaction default void saveAdObservation(SavedItem item, String key, int user, long expectedChange) {
+        if (latestAdChange(key, user) != expectedChange) throw new IllegalStateException("配置已有变化，请重新确认后记录。原观察保留");
+        saveItem(item);
+    }
     @Query("SELECT * FROM saved_items WHERE kind=:kind ORDER BY updatedAt DESC LIMIT 100") List<SavedItem> items(String kind);
     @Query("SELECT * FROM saved_items WHERE kind='APP_CHANGE' ORDER BY `key`") List<SavedItem> allAppChanges();
     @Query("SELECT * FROM saved_items WHERE `key`=:key LIMIT 1") SavedItem item(String key);
@@ -34,6 +38,8 @@ public interface AssistantDao {
     @Query("SELECT * FROM tasks ORDER BY id DESC") List<TaskEntry> tasks();
     @Query("SELECT COALESCE(MAX(id),0) FROM tasks WHERE deviceKey=:key AND androidUser=:user AND writeOperation=1 AND sent=1")
     long latestSentWrite(String key, int user);
+    @Query("SELECT COALESCE(MAX(id),0) FROM tasks WHERE deviceKey=:key AND androidUser=:user AND writeOperation=1 AND sent=1 AND kind IN ('INSTALL_APK','CONFIGURE_HOME','RESTORE_HOME','TAKEOVER_HOME','RESTORE_TAKEOVER','PACKAGE_ACTION','APPLY_PERSONAL')")
+    long latestAdChange(String key, int user);
     @Query("SELECT * FROM tasks WHERE deviceKey=:deviceKey AND androidUser=:user AND sent=1 AND writeOperation=1 AND kind IN ('INSTALL_APK','CONFIGURE_HOME','RESTORE_HOME','TAKEOVER_HOME','RESTORE_TAKEOVER') AND state IN ('UNKNOWN','SENT','READING','PREPARING','RUNNING') ORDER BY id DESC")
     List<TaskEntry> pendingDesktopWrites(String deviceKey, int user);
     @Query("SELECT * FROM devices ORDER BY readAt DESC") List<DeviceEntry> devices();

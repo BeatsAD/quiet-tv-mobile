@@ -156,6 +156,11 @@ function ConnectionSummary({ status, method, children, showMethod = true }: { st
 }
 type Tab = "home" | "personal" | "apps" | "files" | "tools";
 type Page = Tab | "personal-wallpaper" | "personal-saver" | "personal-display" | "personal-greeting" | "connect" | "authorize" | "device" | "app-detail" | "file-detail" | "file-transfers" | "recovery" | "restore" | "restored" | "remote" | "remote-login" | "remote-bind" | "remote-tv-auth" | "remote-status" | "remote-check" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
+type AdResultId = "PENDING" | "NOT_SEEN" | "SEEN" | "UNOBSERVABLE";
+type AdEntry = { result: AdResultId; at: number; revision: number };
+const adLabels: Record<AdResultId, string> = { PENDING: "待确认", NOT_SEEN: "未出现", SEEN: "出现过", UNOBSERVABLE: "无法观察" };
+const adKinds = ["boot", "menu"] as const;
+const adTitles = { boot: "开机广告", menu: "菜单广告" };
 type PerfSample = { cpu: number; available: number; pss: number; desktop: string; scene: string; at: number };
 type PerfReport = { baseline?: PerfSample; after?: PerfSample; stale?: boolean; interrupted?: boolean };
 type AppState = "installed" | "disabled" | "removed";
@@ -345,6 +350,11 @@ export default function Prototype() {
   const [measurementConfirmed, setMeasurementConfirmed] = useState(false);
   const [measurementReturn, setMeasurementReturn] = useState<"home-plan" | "package" | null>(null);
   const [baselineSkipped, setBaselineSkipped] = useState(false);
+  const [adObservations, setAdObservations] = useState<Partial<Record<"boot" | "menu", AdEntry>>>({});
+  const [adRevision, setAdRevision] = useState(0);
+  const [adKind, setAdKind] = useState<"boot" | "menu">("boot");
+  const [adDraft, setAdDraft] = useState<AdResultId | null>(null);
+  const [adTarget, setAdTarget] = useState<{ id: string; revision: number } | null>(null);
   const [selectedApp, setSelectedApp] = useState("recommend");
   const [filter, setFilter] = useState("全部");
   const [outcomeFilter, setOutcomeFilter] = useState<"removed" | "disabled" | null>(null);
@@ -355,7 +365,7 @@ export default function Prototype() {
   const [selectedFile, setSelectedFile] = useState("wallpaper");
   const [transfers, setTransfers] = useState<string[]>([]);
   const [records, setRecords] = useState<RecordItem[]>([]);
-  const [sheet, setSheet] = useState<"performance" | "devices" | "device-name" | "personal-connect" | "send" | "package" | "home-connect" | "home-authorize" | "home-guide" | "home-progress" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
+  const [sheet, setSheet] = useState<"ad-observation" | "performance" | "devices" | "device-name" | "personal-connect" | "send" | "package" | "home-connect" | "home-authorize" | "home-guide" | "home-progress" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [toast, setToast] = useState("");
   const [remoteSignedIn, setRemoteSignedIn] = useState(false);
@@ -513,7 +523,7 @@ export default function Prototype() {
     return () => window.clearTimeout(timer);
   }, [installStage, homeInstalling]);
 
-  function captureTelevisionState() { return { performance, performanceHistory, installed, configured, desktop, desktopChoice, guard, keepAdb, installStage, homeInterrupted, checks, apps, files, fileDirectory, transfers, personal, personalConfirmed, personalLive, remoteBound, remoteEnabled, remoteScanned, remoteAdbAuthorized }; }
+  function captureTelevisionState() { return { adObservations, adRevision, performance, performanceHistory, installed, configured, desktop, desktopChoice, guard, keepAdb, installStage, homeInterrupted, checks, apps, files, fileDirectory, transfers, personal, personalConfirmed, personalLive, remoteBound, remoteEnabled, remoteScanned, remoteAdbAuthorized }; }
   const televisionStates = useRef<Record<string, ReturnType<typeof captureTelevisionState>>>({});
   function switchTelevision(target: SavedTelevision | null, connect = true) {
     keyboard.hide(); remoteReturn.current = null;
@@ -526,6 +536,7 @@ export default function Prototype() {
     setChecks(saved?.checks ?? checkNames.map(() => "待验证")); setApps(saved?.apps ?? initialApps); setFiles(saved?.files ?? initialFiles);
     setFilter("全部"); setOutcomeFilter(null); setOutcomesFromHome(false);
     setPerformance(saved?.performance ?? {}); setPerformanceHistory(saved?.performanceHistory ?? []); setMeasuring(null); setMeasurementConfirmed(false); setBaselineSkipped(false);
+    setAdObservations(saved?.adObservations ?? {}); setAdRevision(saved?.adRevision ?? 0); setAdDraft(null); setAdTarget(null);
     setFileDirectory(saved?.fileDirectory ?? "/sdcard/Download"); setTransfers(saved?.transfers ?? []); setSelectedApp("recommend"); setSelectedFile("wallpaper");
     setGreetingDraft(saved?.personal ?? initialPersonal); setPersonal(saved?.personal ?? initialPersonal); setPersonalConfirmed(saved?.personalConfirmed ?? initialPersonal); setPersonalLive(saved?.personalLive ?? true);
     setRemoteBound(saved?.remoteBound ?? false); setRemoteEnabled(saved?.remoteEnabled ?? false); setRemoteScanned(saved?.remoteScanned ?? false); setRemoteAdbAuthorized(saved?.remoteAdbAuthorized ?? false); setRemoteCheck("idle");
@@ -546,6 +557,7 @@ export default function Prototype() {
       } });
   }
   function addRecord(name: string, detail: string, kind: RecordItem["kind"], target?: string, device?: SavedTelevision) {
+    if (kind === "app" || kind === "desktop" || /安装|恢复|壁纸|个性化/.test(name)) setAdRevision(previous => previous + 1);
     if (kind === "app" || kind === "desktop" || /安装|恢复|壁纸/.test(name)) setPerformance(previous => previous.after ? { ...previous, stale: true } : previous);
     setRecords(previous => [{ id: recordId.current++, name, detail, kind, target, deviceId: device?.id ?? activeTelevision ?? undefined, deviceName: device?.name ?? deviceName }, ...previous]);
   }
@@ -974,10 +986,27 @@ export default function Prototype() {
           <button disabled={busy} onClick={() => openOutcomes("disabled")} aria-label={`已停用 ${disabledApps.length} 个 查看对应名单`}><span className="qt-outcome-number"><strong>{disabledApps.length}</strong><span>个</span><ChevronRightIcon /></span><span className="qt-outcome-caption">已停用</span></button>
         </div>
         {performanceTable()}<button className="qt-text-button" disabled={busy} onClick={openPerformance}>{performance.after ? "重新测量" : performance.baseline ? "测量处理后数据" : "采集处理前数据"}</button>{performance.after && <p className="qt-outcome-note">{performance.stale ? "上次测量后配置有变化，请重新测量" : "上次测量  " + new Date(performance.after.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</p>}
+        {adObservationRows()}
       </section>}
     </div>;
   }
 
+  function openAd(kind: "boot" | "menu") {
+    if (!connected || busy || !activeTelevision || !setupComplete) return;
+    keyboard.hide(); setAdKind(kind); setAdDraft(null); setAdTarget({ id: activeTelevision, revision: adRevision }); setSheet("ad-observation");
+  }
+  function adObservationRows() {
+    const clear = adKinds.every(kind => adObservations[kind]?.result === "NOT_SEEN" && adObservations[kind]?.revision === adRevision);
+    return <section className="qt-ad-observations" aria-label="本次观察"><h3>本次观察</h3>{adKinds.map(kind => {
+      const o = adObservations[kind]; const old = o && o.at > 0 && o.revision !== adRevision;
+      const label = adLabels[o?.result ?? "PENDING"];
+      return <button key={kind} disabled={busy} onClick={() => openAd(kind)} aria-label={`${adTitles[kind]}  ${label}${old ? "  上次观察，需重新确认" : ""}`}>
+        {clear && <CheckCircledIcon className="qt-ad-clear" aria-label={`${adTitles[kind]}  本次观察未出现`} />}
+        <span><strong>{adTitles[kind]}</strong>{o && o.at > 0 && <small>{old ? "上次观察" : "本次观察"}  {new Date(o.at).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</small>}</span>
+        <span className={`qt-ad-result ${old ? "" : clear ? "clear" : o?.result === "SEEN" ? "seen" : ""}`}>{label}</span><ChevronRightIcon />
+      </button>;
+    })}</section>;
+  }
   function openPerformance() {
     keyboard.hide(); setMeasurementReturn(sheet === "home-plan" || sheet === "package" ? sheet : null);
     setMeasurementConfirmed(false); setSheet("performance");
@@ -1381,6 +1410,18 @@ export default function Prototype() {
         {!performance.baseline && !performance.after && <button className="qt-text-button" disabled={!measurementConfirmed || !connected} onClick={() => { setMeasurementSeconds(0); setMeasuring("after"); setMeasurementConfirmed(false); }}>仅测量当前数据</button>}
         {(performance.baseline || performance.after) && <button className="qt-text-button" disabled={busy} onClick={() => ask({ title: "开始新的对比？", detail: "将以当前配置建立新基线，旧报告保留。电视上的配置不会改变。", label: "建立新对比", action: () => { setPerformanceHistory(previous => [...previous, performance]); setPerformance({}); setMeasurementConfirmed(false); } })}>开始新的对比</button>}
       </>}<button className="qt-text-button" onClick={closePerformance}>返回</button>
+    </BottomSheet>
+    <BottomSheet open={sheet === "ad-observation"} onOpenChange={open => { if (!open) { setSheet(null); setAdDraft(null); } }} title={adTitles[adKind]} snap={0.65}>
+      <Row icon={DesktopIcon} title={deviceName} detail="当前用户 0" />
+      <p className="qt-ad-guidance">{adKind === "boot" ? "请根据自己实际看到的开机过程记录。手机不会发送重启或电源指令。" : "请根据自己实际进入电视菜单后的观察记录。连接、截图或卸载应用不能代替观察。"}</p>
+      {!!adObservations[adKind]?.at && <p className="qt-ad-guidance">{adObservations[adKind]?.revision === adRevision ? "已记录" : "上次观察"}  {adLabels[adObservations[adKind]!.result]}  {new Date(adObservations[adKind]!.at).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>}
+      <div className="qt-group">{(Object.keys(adLabels) as AdResultId[]).map(result => <Row key={result} title={adLabels[result]} value={adDraft === result ? "已选择" : undefined} onClick={() => setAdDraft(result)} />)}</div>
+      {(!connected || adTarget?.id !== activeTelevision || adTarget?.revision !== adRevision) && <Notice warning>连接或配置已有变化。请关闭浮窗，核对当前电视后重新记录。原观察保留。</Notice>}
+      <Primary disabled={!adDraft || !connected || adTarget?.id !== activeTelevision || adTarget?.revision !== adRevision || busy} onClick={() => {
+        if (!adDraft || !connected || adTarget?.id !== activeTelevision || adTarget?.revision !== adRevision || busy) return;
+        setAdObservations(previous => ({ ...previous, [adKind]: { result: adDraft, at: adDraft === "PENDING" ? 0 : Date.now(), revision: adRevision } })); setAdDraft(null); setSheet(null); setToast("本次广告观察已保存到手机");
+      }}>保存本次观察</Primary>
+      <button className="qt-text-button" onClick={() => { setSheet(null); setAdDraft(null); }}>取消</button>
     </BottomSheet>
     <ConfirmationDialog value={confirm} dismiss={() => { pendingConfirmation.current = null; setConfirm(null); }} accept={acceptConfirmation} />
 

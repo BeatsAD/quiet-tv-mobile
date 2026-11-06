@@ -610,6 +610,19 @@ button.qt-row:hover { background: var(--qt-surface); }
 
 .qt-saved-televisions { display: flex; flex-direction: column; gap: 12px; }
 .qt-performance { --performance-muted: #98989e; margin-top: 1rem; }
+.qt-ad-observations { margin-top: 1rem; --ad-muted: #98989e; --ad-good: #6ed5b3; --ad-danger: #ff9a9f; }
+.qt-app[data-theme="light"] .qt-ad-observations { --ad-muted: #63636b; --ad-good: #25845f; --ad-danger: #c3414d; }
+.qt-ad-observations h3 { margin: 0; font-size: 1.0625rem; line-height: 1.5; font-weight: 600; }
+.qt-ad-observations > button { display: flex; align-items: center; gap: .5rem; width: 100%; min-height: 3.5rem; padding: .5rem 0; border: 0; background: transparent; color: inherit; text-align: left; }
+.qt-ad-observations > button > span:first-of-type { flex: 1; min-width: 0; }
+.qt-ad-observations strong { display: block; font-size: .9375rem; line-height: 1.5; font-weight: 400; }
+.qt-ad-observations small { display: block; color: var(--ad-muted); font-size: .75rem; line-height: 1.5; }
+.qt-ad-observations svg { flex-shrink: 0; width: 1rem; height: 1rem; color: var(--ad-muted); }
+.qt-ad-observations .qt-ad-clear { width: 1.25rem; height: 1.25rem; color: var(--ad-good); }
+.qt-ad-result { flex-shrink: 0; color: var(--ad-muted); font-size: .875rem; }
+.qt-ad-result.clear { color: var(--ad-good); } .qt-ad-result.seen { color: var(--ad-danger); }
+.qt-ad-guidance { margin: 1rem 0; color: #63636b; font-size: .875rem; line-height: 1.5; }
+.device-screen:has(.qt-app[data-theme="dark"]) .qt-ad-guidance { color: #98989e; }
 .qt-app[data-theme="light"] .qt-performance,
 .device-screen:has(.qt-app[data-theme="light"]) .qt-performance { --performance-muted: #63636b; }
 .qt-performance h3 { margin: 0 0 1rem; font-size: 1.0625rem; line-height: 1.5; font-weight: 600; }
