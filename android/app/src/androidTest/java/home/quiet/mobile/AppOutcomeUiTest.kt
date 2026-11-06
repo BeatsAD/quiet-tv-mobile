@@ -1,0 +1,126 @@
+package home.quiet.mobile
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import home.quiet.mobile.adb.*
+import home.quiet.mobile.apps.AppChange
+import home.quiet.mobile.data.DeviceEntry
+import home.quiet.mobile.data.TaskEntry
+import home.quiet.mobile.results.*
+import home.quiet.mobile.task.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+/** UI state is injected in memory. The fake television has no transport; no TV connection or writes. */
+class AppOutcomeUiTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    @Suppress("UNCHECKED_CAST") private fun flow(): MutableStateFlow<AssistantState> {
+        lateinit var model: AssistantViewModel
+        ui.activityRule.scenario.onActivity { model = ViewModelProvider(it)[AssistantViewModel::class.java] }
+        ui.waitUntil(10000) { model.state.value.ready }
+        check(model.state.value.device == null && !model.state.value.busy)
+        return AssistantViewModel::class.java.getDeclaredField("mutable").let { it.isAccessible = true; it.get(model) as MutableStateFlow<AssistantState> }
+    }
+    private fun fixture(before: AssistantState, connected: Boolean = true): AssistantState {
+        val d = DeviceSnapshot("outcomes-ui-only", "qa", "受控电视", 31, "12", "arm64-v8a", 0, Endpoint("127.0.0.1", 1), 1, true)
+        val changes = listOf("UNINSTALL", "DISABLE").mapIndexed { index, action ->
+            AppChange("ui-$index", d.key, 0, "fixture.app$index", 7, listOf("a".repeat(64)), action, 0, 3, true, action != "UNINSTALL",
+                "fixture", null, "APPLIED", 1, index + 1L, "SYSTEM", "PACKAGE_STATE_AND_APK", if (index == 0) "移除应用" else "停用应用")
+        }
+        val tasks = changes.map { c -> TaskEntry().apply { id = c.taskId; kind = "PACKAGE_ACTION"; target = c.pkg; deviceKey = d.key; androidUser = 0; sent = true; writeOperation = true } }
+        val cache = AppOutcomeEvidence(d.key, 0, changes.map { c -> AppOutcomeObservation(c.pkg, c.id, c.expectedInstalled, c.expectedEnabled, 7, true, System.currentTimeMillis()) })
+        val selected = DeviceEntry().apply { identityKey = d.key; model = d.model; androidUser = "0" }
+        return before.copy(device = d.takeIf { connected }, selectedDevice = selected, connectionStatus = if (connected) ConnectionStatus.Connected else ConnectionStatus.Disconnected,
+            appChanges = changes, records = tasks, appChangesIncomplete = 0, appOutcomeEvidence = cache, apps = emptyList(), appsRead = true,
+            installRead = connected, busy = false, error = null, activeTask = null,
+            setup = DesktopSetup(d.key, "home.quiet.tv", 272, "fixture", "vendor/.Home", "home.quiet.tv/.HomeActivity", "home.quiet.tv/.HomeActivity", true,
+                List(4) { UsageCheck("PASS", 1) }, coldBoot = UsageCheck("PASS", 1)))
+    }
+    private fun removed() = ui.onNodeWithContentDescription("预装已移除  1 个  查看对应名单")
+    private fun disabled() = ui.onNodeWithContentDescription("已停用  1 个  查看对应名单")
+    private fun capture(name: String) {
+        ui.waitForIdle()
+        val image = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        java.io.File(ui.activity.cacheDir, name).outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; image.recycle()
+    }
+
+    @Test fun homeShowsOnlyImplementedOutcomesInBothThemes() {
+        val flow = flow(); val before = flow.value
+        try {
+            ui.runOnUiThread { flow.value = fixture(before).copy(preferences = before.preferences.copy(dark = true)) }
+            removed().performScrollTo().assertIsEnabled(); disabled().assertIsEnabled()
+            ui.onNodeWithText("详情").assertDoesNotExist(); ui.onNodeWithText("CPU 占用率").assertDoesNotExist()
+            ui.onNodeWithText("+269").assertDoesNotExist(); capture("qa-outcomes-home-dark.png")
+            ui.runOnUiThread { flow.value = flow.value.copy(preferences = flow.value.preferences.copy(dark = false)) }
+            removed().assertIsEnabled(); capture("qa-outcomes-home-light.png")
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+    @Test fun eachCountOpensOnlyItsOwnListAndDetailsReturnPreservesFilter() {
+        val flow = flow(); val before = flow.value
+        try {
+            ui.runOnUiThread { flow.value = fixture(before) }; removed().performScrollTo().performClick()
+            ui.onNodeWithText("已移除预装  1 个").assertIsDisplayed(); ui.onNodeWithText("移除应用").assertExists(); ui.onNodeWithText("停用应用").assertDoesNotExist()
+            ui.onNodeWithText("当前用户 0  已核实处理名单").assertExists()
+            capture("qa-outcomes-removed.png")
+            ui.onNodeWithText("移除应用").performClick(); ui.onNodeWithText("最近处理记录").assertExists()
+            ui.onNodeWithText("返回").performClick(); ui.onNodeWithText("已移除预装  1 个").assertExists()
+            ui.onNodeWithText("返回电视").performClick(); disabled().performScrollTo().performClick()
+            ui.onNodeWithText("已停用  1 个").assertIsDisplayed(); ui.onNodeWithText("停用应用").assertExists(); ui.onNodeWithText("移除应用").assertDoesNotExist()
+            capture("qa-outcomes-disabled.png")
+            ui.onNodeWithText("查看全部已处理").performClick(); ui.onNodeWithText("移除应用").assertExists()
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+    @Test fun offlineCachedListAndDetailOfferConnectionWithoutEnablingRecovery() {
+        val flow = flow(); val before = flow.value
+        try {
+            ui.runOnUiThread { flow.value = fixture(before) }; disabled().performScrollTo().performClick()
+            ui.runOnUiThread { flow.value = flow.value.copy(device = null, connectionStatus = ConnectionStatus.Disconnected) }
+            ui.onNodeWithText("已停用  1 个  上次核对").assertExists()
+            ui.onNodeWithText("当前显示缓存名单，连接后核对应用状态。").assertExists()
+            ui.onNodeWithText("停用应用").performClick(); ui.onNodeWithText("连接电视并核对").assertIsEnabled()
+            ui.onNodeWithText("恢复原启用状态").assertDoesNotExist(); assertNull(flow.value.device)
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+    @Test fun outcomesAreHiddenUntilTheFinalCompletedResultEvenWhenHistoryExists() {
+        val flow = flow(); val before = flow.value
+        try {
+            val done = fixture(before)
+            val steps = listOf(
+                done.copy(device = null, connectionStatus = ConnectionStatus.Disconnected),
+                done.copy(installRead = false),
+                done.copy(setup = null),
+                done.copy(setup = done.setup!!.copy(configured = false)),
+                done.copy(setup = done.setup!!.copy(checks = List(4) { UsageCheck() })),
+                done.copy(busy = true, activeTask = "INSTALL_APK"),
+                done.copy(setup = done.setup!!.copy(deviceKey = "other-device")))
+            for (step in steps) {
+                ui.runOnUiThread { flow.value = step }; ui.onNodeWithText("优化成果").assertDoesNotExist()
+            }
+            ui.runOnUiThread { flow.value = done }; removed().performScrollTo().assertIsEnabled()
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+    @Test fun restoringOrExternalEnableUpdatesCountAndListTogether() {
+        val flow = flow(); val before = flow.value
+        try {
+            ui.runOnUiThread { flow.value = fixture(before) }; removed().performScrollTo().performClick()
+            ui.runOnUiThread { flow.value = flow.value.copy(appChanges = flow.value.appChanges.map { if (it.action == "UNINSTALL") it.copy(status = "RESTORED") else it }) }
+            ui.onNodeWithText("已移除预装  0 个").assertExists(); ui.onNodeWithText("暂无已移除预装应用").assertExists(); ui.onNodeWithText("移除应用").assertDoesNotExist()
+            ui.onNodeWithText("返回电视").performClick()
+            ui.runOnUiThread { flow.value = flow.value.copy(appOutcomeEvidence = flow.value.appOutcomeEvidence!!.let { e -> e.copy(observations = e.observations.map { it.copy(enabled = 1) }) }) }
+            ui.onNodeWithContentDescription("已停用  0 个  查看对应名单").performScrollTo().performClick()
+            ui.onNodeWithText("暂无已停用应用").assertExists()
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+    @Test fun rotationPreservesFilteredListAndDeviceSwitchClearsIt() {
+        val flow = flow(); val before = flow.value
+        try {
+            ui.runOnUiThread { flow.value = fixture(before) }; removed().performScrollTo().performClick()
+            ui.activityRule.scenario.recreate(); ui.waitForIdle(); ui.onNodeWithText("已移除预装  1 个").assertExists()
+            ui.runOnUiThread { flow.value = flow.value.copy(device = flow.value.device!!.copy(key = "other-ui-device")) }
+            ui.onNodeWithText("已移除预装  1 个").assertDoesNotExist(); ui.onNodeWithText("移除应用").assertDoesNotExist()
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+}

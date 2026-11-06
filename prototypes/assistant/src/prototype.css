@@ -408,7 +408,28 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-home-install .qt-button { margin-top: 16px; min-height: 52px; font-size: 18px; }
 /* Keep the completion mark, copy and secondary action on one center axis. */
 .qt-home-install.is-complete { margin-top: 24px; padding-bottom: 4px; text-align: center; }
-.qt-completion-status { display: flex; flex-direction: column; align-items: center; }
+.qt-app .qt-completion-status { display: inline-flex; min-height: 48px; align-items: center; gap: 8px; padding: 0; background: none; border: 0; color: var(--qt-ink); }
+.qt-completion-status > svg { width: 22px; height: 22px; color: var(--qt-good); }
+.qt-home-install .qt-completion-status h2 { font-size: 18px; line-height: 26px; letter-spacing: 0; }
+.qt-completion-description { margin-top: 8px; color: var(--qt-muted); font-size: 14px; line-height: 22px; }
+.qt-install-home .qt-tv-preview.is-complete { height: 200px; }
+.qt-tv-preview.is-complete .qt-tv-picture { width: 90%; }
+.qt-outcomes { margin-top: 24px; }
+.qt-outcomes .qt-title-line { min-height: 48px; }
+.qt-outcomes h2 { font-size: 20px; line-height: 28px; font-weight: 600; }
+.qt-outcome-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
+.qt-app .qt-outcome-totals > button { min-width: 0; min-height: 72px; padding: 0; border: 0; background: none; text-align: left; }
+.qt-outcome-number { display: flex; align-items: center; gap: 4px; color: var(--qt-accent); line-height: 40px; }
+.qt-outcome-number strong { font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.qt-outcome-number > span { font-size: 17px; }
+.qt-outcome-number > svg { width: 18px; height: 18px; }
+.qt-outcome-caption { display: block; color: var(--qt-muted); font-size: 13px; line-height: 20px; }
+.qt-outcome-note, .qt-outcome-filter p { color: var(--qt-muted); font-size: 13px; line-height: 20px; }
+.qt-outcome-note { margin-top: 8px; }
+.qt-outcome-filter { margin-top: 12px; }
+.qt-app .qt-outcome-back { margin-bottom: 12px; }
+.qt-app[data-theme="light"] .qt-outcome-caption, .qt-app[data-theme="light"] .qt-outcome-note,
+.qt-app[data-theme="light"] .qt-outcome-filter p, .qt-app[data-theme="light"] .qt-completion-description { color: #63636b; }
 .qt-completion-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 12px; border-radius: 50%; background: var(--qt-good); color: var(--qt-bg); }
 .qt-completion-icon svg { width: 30px; height: 30px; }
 .qt-completion-copy { min-width: 0; max-width: 100%; }

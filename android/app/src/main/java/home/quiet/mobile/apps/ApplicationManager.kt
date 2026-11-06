@@ -14,20 +14,24 @@ import org.json.JSONObject
 data class AppDetails(val deviceKey: String, val user: Int, val state: PackageState, val archive: ApkArtifact?, val eligibility: AppEligibility)
 data class AppChange(val id: String, val deviceKey: String, val user: Int, val pkg: String, val version: Long, val signers: List<String>,
     val action: String, val beforeEnabled: Int, val expectedEnabled: Int, val beforeInstalled: Boolean, val expectedInstalled: Boolean,
-    val rule: String, val backup: ApkArtifact?, val status: String = "PLANNED", val createdAt: Long = System.currentTimeMillis(), val taskId: Long = -1) {
+    val rule: String, val backup: ApkArtifact?, val status: String = "PLANNED", val createdAt: Long = System.currentTimeMillis(), val taskId: Long = -1,
+    val source: String = "UNKNOWN", val sourceEvidence: String = "", val label: String? = null) {
     fun json() = JSONObject().apply {
-        put("schema", 1); put("id", id); put("deviceKey", deviceKey); put("user", user); put("pkg", pkg); put("version", version)
+        put("schema", 2); put("id", id); put("deviceKey", deviceKey); put("user", user); put("pkg", pkg); put("version", version)
         put("signers", JSONArray(signers)); put("action", action); put("beforeEnabled", beforeEnabled); put("expectedEnabled", expectedEnabled)
         put("beforeInstalled", beforeInstalled); put("expectedInstalled", expectedInstalled); put("rule", rule); put("status", status); put("createdAt", createdAt)
         put("backup", backup?.json() ?: JSONObject.NULL)
         put("taskId", taskId)
+        put("source", source); put("sourceEvidence", sourceEvidence); put("label", label ?: JSONObject.NULL)
     }.toString()
     companion object { fun parse(raw: String): AppChange {
-        val j = JSONObject(raw); require(j.getInt("schema") == 1)
+        val j = JSONObject(raw); require(j.getInt("schema") in 1..2)
         val signs = j.getJSONArray("signers")
         return AppChange(j.getString("id"), j.getString("deviceKey"), j.getInt("user"), j.getString("pkg"), j.getLong("version"), (0 until signs.length()).map { signs.getString(it) },
             j.getString("action"), j.getInt("beforeEnabled"), j.getInt("expectedEnabled"), j.getBoolean("beforeInstalled"), j.getBoolean("expectedInstalled"), j.getString("rule"),
-            if (j.isNull("backup")) null else ApkArtifact.parse(j.getString("backup")), j.getString("status"), j.getLong("createdAt"), j.optLong("taskId", -1))
+            if (j.isNull("backup")) null else ApkArtifact.parse(j.getString("backup")), j.getString("status"), j.getLong("createdAt"), j.optLong("taskId", -1),
+            j.optString("source", "UNKNOWN").also { require(it in setOf("SYSTEM", "USER", "UNKNOWN")) }, j.optString("sourceEvidence"),
+            if (j.isNull("label")) null else j.optString("label").takeIf { it.isNotBlank() })
     } }
 }
 
@@ -91,7 +95,8 @@ class ApplicationManager(private val context: Context, private val policy: Packa
         val expectedEnabled = if (action == AppAction.DISABLE) 3 else if (action == AppAction.ENABLE) 1 else current.state.enabled
         val copy = if (action == AppAction.UNINSTALL && !current.state.system) backup(archive, controls::checkActive) else null
         val change = AppChange(UUID.randomUUID().toString(), device.key, device.user, pkg, current.state.versionCode, archive.signers, action.name,
-            current.state.enabled, expectedEnabled, current.state.installed, action != AppAction.UNINSTALL, current.eligibility.ruleRevision, copy, taskId = controls.taskId)
+            current.state.enabled, expectedEnabled, current.state.installed, action != AppAction.UNINSTALL, current.eligibility.ruleRevision, copy, taskId = controls.taskId,
+            source = if (current.state.system) "SYSTEM" else "USER", sourceEvidence = "PACKAGE_STATE_AND_APK", label = archive.label)
         save(change) // durable BEFORE either the task mark or command is sent.
         controls(pkg, current.state.json(), "installed=${change.expectedInstalled} enabled=$expectedEnabled")
         when (action) {

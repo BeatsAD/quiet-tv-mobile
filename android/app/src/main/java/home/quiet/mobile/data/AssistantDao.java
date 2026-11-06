@@ -15,6 +15,7 @@ public interface AssistantDao {
         saveItem(current);
     }
     @Query("SELECT * FROM saved_items WHERE kind=:kind ORDER BY updatedAt DESC LIMIT 100") List<SavedItem> items(String kind);
+    @Query("SELECT * FROM saved_items WHERE kind='APP_CHANGE' ORDER BY `key`") List<SavedItem> allAppChanges();
     @Query("SELECT * FROM saved_items WHERE `key`=:key LIMIT 1") SavedItem item(String key);
     @Insert long insertTask(TaskEntry task);
     @Query("SELECT * FROM tasks WHERE id=:id LIMIT 1") TaskEntry task(long id);

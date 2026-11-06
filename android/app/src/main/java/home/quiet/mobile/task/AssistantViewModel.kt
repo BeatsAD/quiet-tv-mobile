@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import home.quiet.mobile.results.*
 
 data class ListedApp(val packageName: String, val system: Boolean, val label: String? = null, val enabled: Int? = null, val bytes: Long? = null,
     val versionName: String? = null, val versionCode: Long? = null, val icon: String? = null)
@@ -81,6 +82,8 @@ data class AssistantState(
     val progress: TransferProgress? = null,
     val appDetails: AppDetails? = null,
     val appChanges: List<AppChange> = emptyList(),
+    val appChangesIncomplete: Int = 0,
+    val appOutcomeEvidence: AppOutcomeEvidence? = null,
     val desktopPlans: List<DesktopPlan> = emptyList(),
     val desktopJournal: DesktopJournal? = null,
     val desktopService: DesktopServiceStatus? = null,
@@ -93,6 +96,14 @@ data class AssistantState(
     val remoteCheckedAt: Long = 0,
     val ai: AiState = AiState(),
 ) {
+    val outcomeDeviceKey get() = device?.key ?: selectedDevice?.identityKey
+    val outcomeUser get() = device?.user ?: selectedDevice?.androidUser?.toIntOrNull()
+    val appOutcomes: AppOutcomeSummary? get() {
+        val key = outcomeDeviceKey ?: return null
+        val user = outcomeUser ?: return null
+        if (device?.uniqueIdentity == false) return null
+        return AppOutcomes.summarize(appChanges, records, key, user, appOutcomeEvidence, appChangesIncomplete)
+    }
     val appRecommendations get() = apps.map { a -> AppRecommendations.evaluate(RecommendationInput(a.packageName,a.system,a.versionCode,a.enabled),recommendationProfile,retainedFunctions,
         appDetails?.takeIf { it.deviceKey==device?.key && it.user==device?.user }) }
     fun deviceLabel(key: String, fallback: String): String = deviceNames[key]?.takeIf { it.isNotBlank() } ?: fallback
@@ -121,6 +132,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     constructor(application:Application):this(application,{config,vault->AiClient(config,vault)})
     private val app = application as QuietApplication
     private val dao = app.database.assistantDao()
+    private val outcomeStore = AppOutcomeStore(dao)
     private val mutable = MutableStateFlow(AssistantState())
     val state = mutable.asStateFlow()
     private val discovery = DeviceDiscovery(app)
@@ -179,8 +191,8 @@ class AssistantViewModel internal constructor(application: Application, private 
             mutable.update { it.copy(ready = false, records = stored.first, cached = stored.second.firstOrNull(), devices = stored.second,
                 selectedDevice = selected, deviceNames = names,
                 connectionStatus = if (stored.first.any { r -> r.state == "UNKNOWN" && r.writeOperation && r.deviceKey == selected?.identityKey }) ConnectionStatus.Pending else it.connectionStatus) }
-            val changes = withContext(Dispatchers.IO) { dao.items("APP_CHANGE").mapNotNull { runCatching { AppChange.parse(it.json) }.getOrNull() } }
-            mutable.update { it.copy(appChanges = changes) }
+            val outcomes = withContext(Dispatchers.IO) { outcomeStore.records() to selected?.androidUser?.toIntOrNull()?.let { user -> outcomeStore.load(selected.identityKey, user) } }
+            mutable.update { it.copy(appChanges = outcomes.first.changes, appChangesIncomplete = outcomes.first.incomplete, appOutcomeEvidence = outcomes.second) }
             val remote = withContext(Dispatchers.IO) { selected?.let { remoteForDevice(it.identityKey) } }
             mutable.update { if (it.selectedDevice?.identityKey == selected?.identityKey) it.copy(remoteBinding = remote) else it }
             val ai = withContext(Dispatchers.IO) { val config = dao.item("ai-config")?.json?.let { runCatching { AiConfig.parse(it) }.getOrNull() }; val key = config?.let { runCatching { SecretStore(app).read(it.credentialName) }.getOrNull() }; val has = key!=null; key?.fill(0); val search=runCatching{SecretStore(app).read(WebResearch.CREDENTIAL)}.getOrNull();val hasSearch=search!=null;search?.fill(0); AiState(config=config,hasKey=has,hasSearchKey=hasSearch,session=selected?.let{loadAgent(it.identityKey)}) }
@@ -223,7 +235,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                     saveDocument("selected-device", "DEVICE_SELECTION", JSONObject().put("key", key.orEmpty()).toString())
                     Triple(restored.first, restored.second, key?.let(::remoteForDevice))
                 }
-                mutable.update { it.copy(selectedDevice = selected, remoteBinding = result.third, setup = null, artifact = null, appDetails = null,
+                val outcome = withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { user -> outcomeStore.load(selected.identityKey, user) } }
+                mutable.update { it.copy(selectedDevice = selected, remoteBinding = result.third, setup = null, artifact = null, appDetails = null, appOutcomeEvidence = outcome,
                     personalLink = PersonalLink(), ai = it.ai.copy(answer = "", targetKey = null, session = null, proposal = null, routes = null, handoff = null),
                     preferences = it.preferences.copy(personal = result.first ?: PersonalSettings(), personalPreviewAvailable = true,
                         personalDirty = result.second, personalReadAt = 0, personalSource = ""), deviceListBusy = false) }
@@ -267,7 +280,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                 mutable.update { it.copy(devices = devices, cached = devices.firstOrNull(), deviceListBusy = false,
                     selectedDevice = if (current) null else it.selectedDevice, setup = if (current) null else it.setup,
                     remoteBinding = if (current) null else it.remoteBinding, personalLink = if (current) PersonalLink() else it.personalLink,
-                    artifact = if (current) null else it.artifact, appDetails = if (current) null else it.appDetails) }
+                    artifact = if (current) null else it.artifact, appDetails = if (current) null else it.appDetails,
+                    appOutcomeEvidence = if (current) null else it.appOutcomeEvidence) }
             } catch (e: Exception) { mutable.update { it.copy(deviceListBusy = false, error = "设备移除未完成，请重新核对列表") } }
         }
     }
@@ -1008,8 +1022,11 @@ class AssistantViewModel internal constructor(application: Application, private 
                 }
                 ensureActive()
                 val pending=withContext(Dispatchers.IO){dao.pendingDesktopWrites(result.key,result.user)}
+                val outcomes = withContext(Dispatchers.IO) {
+                    if (result.uniqueIdentity) outcomeStore.refresh(session, result) { coroutineContext.ensureActive() } else null
+                }
                 ensureActive()
-                mutable.update { it.copy(device = result,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
+                mutable.update { it.copy(device = result,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
             catch (failure: Exception) {
                 session.close()
@@ -1043,14 +1060,26 @@ class AssistantViewModel internal constructor(application: Application, private 
     private fun saveDocument(key: String, kind: String, json: String) = dao.saveItem(SavedItem().apply {
         this.key = key; this.kind = kind; this.json = json; updatedAt = System.currentTimeMillis()
     })
-    private fun appChanges() = dao.items("APP_CHANGE").mapNotNull { runCatching { AppChange.parse(it.json) }.getOrNull() }
+    private fun appChanges() = outcomeStore.records().changes
     private fun saveAppChange(change: AppChange) = saveDocument("app-change:${change.id}", "APP_CHANGE", change.json())
+    private fun observeAppOutcome(device: DeviceSnapshot, pkg: String, details: AppDetails?) {
+        val latest = AppOutcomes.latest(appChanges(), dao.tasks(), device.key, device.user).firstOrNull { it.pkg == pkg } ?: return
+        if (latest.status != "APPLIED" || latest.action !in setOf("DISABLE", "UNINSTALL")) return
+        val verified = if (details?.archive?.signers == latest.signers && details.state.versionCode == latest.version)
+            if (details.state.system) "SYSTEM" else "USER" else "UNKNOWN"
+        outcomeStore.observe(device, latest, details?.state, verified)
+    }
+    fun readAppOutcomes() = execute("READ_APP_OUTCOMES", "核对已处理应用", summary = "已核对当前用户的处理记录与应用状态  未修改电视应用",
+        work = { session, device, controls ->
+            require(device.uniqueIdentity) { "设备缺少稳定身份，不能关联处理记录" }
+            outcomeStore.refresh(session, device, controls::checkActive)
+        }, apply = { evidence -> mutable.update { it.copy(appOutcomeEvidence = evidence) } })
     private fun requireAppChangeSource(change: AppChange, device: DeviceSnapshot) {
         val task = dao.task(change.taskId)
         require(task != null && task.sent && task.writeOperation && task.kind == "PACKAGE_ACTION" && task.deviceKey == device.key && task.androidUser == device.user && task.target == change.pkg) { "原任务缺少已发送的匹配记录，停止恢复" }
     }
     fun readApp(pkg: String) = execute("READ_APP", "核对应用身份与资格", summary = "应用归档、当前用户状态、关键角色和本机命令能力已核对  未修改电视",
-        work = { s, d, c -> ApplicationManager(app, archives = app.installedApks).read(s, d, pkg, c::checkActive) }, apply = { details ->
+        work = { s, d, c -> ApplicationManager(app, archives = app.installedApks).read(s, d, pkg, c::checkActive).also { observeAppOutcome(d, pkg, it) } }, apply = { details ->
             mutable.update { old -> old.copy(appDetails = details, apps = old.apps.map { listed ->
                 if (listed.packageName == pkg && details != null) listed.copy(label = details.archive?.label, enabled = details.state.enabled, bytes = details.archive?.bytes, versionName = details.state.versionName, versionCode = details.state.versionCode) else listed
             }) }
@@ -1067,7 +1096,9 @@ class AssistantViewModel internal constructor(application: Application, private 
                     throw TaskPreconditionException("此应用有待核对的变更，请先读取现场，不会重发")
                 val restoration = restorationId?.let { dao.item("app-change:$it")?.json?.let(AppChange::parse) }
                 restoration?.let { requireAppChangeSource(it, d) }
-                ApplicationManager(app, archives = app.installedApks).perform(s, d, details, action, restoration, c, ::saveAppChange) to appChanges()
+                val after = ApplicationManager(app, archives = app.installedApks).perform(s, d, details, action, restoration, c, ::saveAppChange)
+                observeAppOutcome(d, details.state.packageName, after)
+                after to appChanges()
             }, apply = { (after, changes) -> mutable.update { it.copy(appDetails = after, appChanges = changes, appsRead = false, installRead = if (details.state.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv")) false else it.installRead,
                 apps = it.apps.mapNotNull { listed -> if (listed.packageName != details.state.packageName) listed else after?.takeIf { a -> a.state.installed }?.let { a -> ListedApp(listed.packageName, a.state.system, a.archive?.label, a.state.enabled, a.archive?.bytes, a.state.versionName, a.state.versionCode, listed.icon) } }) } })
     }
@@ -1091,7 +1122,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             if (actual != null) require(actual.state.versionCode == change.version && actual.archive?.signers == change.signers) { "应用身份或版本已变化，继续保留待核对状态" }
             val matches = if (!change.expectedInstalled) actual?.state?.installed != true else actual?.state?.let { it.installed && it.enabled == change.expectedEnabled } == true
             require(matches) { "当前现场不符合记录的预期状态，保留待核对，不自动重发或恢复" }
-            saveAppChange(change.copy(status = "APPLIED")); actual to appChanges()
+            saveAppChange(change.copy(status = "APPLIED")); observeAppOutcome(d, change.pkg, actual); actual to appChanges()
         }, apply = { (details, changes) -> mutable.update { it.copy(appDetails = details, appChanges = changes) } })
     fun exportApk(destination: Uri, pkg: String, expectedDeviceKey: String) {
         if (mutable.value.device?.key != expectedDeviceKey) { mutable.update { it.copy(error = "设备已变化，请重新核对导出目标") }; return }
@@ -1554,6 +1585,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             } catch (unavailable: MetadataUnavailableException) { basic to unavailable.message }
             val functions=dao.item("retained-functions:${device.key}")?.json?.let { raw->val list=JSONObject(raw).getJSONArray("functions")
                 (0 until list.length()).map{RetainedFunction.valueOf(list.getString(it))}.toSet() } ?: RetainedFunction.entries.toSet()
+            if (device.uniqueIdentity) outcomeStore.refresh(session, device, controls::checkActive)
             AppsReadResult(result.first,result.second,ruleCatalog().profile(device),functions)
         }, apply = { result -> mutable.update{it.copy(apps=result.apps,appsRead=true,appsMessage=result.message,recommendationProfile=result.profile,retainedFunctions=result.retained)} })
     fun retainFunction(function: RetainedFunction, retained: Boolean) {
@@ -1634,8 +1666,12 @@ class AssistantViewModel internal constructor(application: Application, private 
                 endForeground(foreground)
                 withContext(NonCancellable + Dispatchers.IO) {
                     if (!finished) id?.let { dao.updateTask(it, if (sent) "UNKNOWN" else "INTERRUPTED", if (sent) "操作已发出  结果待核对  不自动重发" else "任务已中断  未发送写入", sent, device.key, System.currentTimeMillis()) }
-                    val records = dao.tasks(); val changes = appChanges();val pending=dao.pendingDesktopWrites(device.key,device.user)
-                    mutable.update { it.copy(records = records,pendingDesktopTasks=if(it.device==null || it.device.key==device.key)pending else it.pendingDesktopTasks,appChanges = changes,
+                    val records = dao.tasks(); val changes = outcomeStore.records();val pending=dao.pendingDesktopWrites(device.key,device.user)
+                    val target = mutable.value.let { it.outcomeDeviceKey to it.outcomeUser }
+                    val evidence = target.first?.let { key -> target.second?.let { user -> outcomeStore.load(key, user) } }
+                    mutable.update { it.copy(records = records,pendingDesktopTasks=if(it.device==null || it.device.key==device.key)pending else it.pendingDesktopTasks,
+                        appChanges = changes.changes, appChangesIncomplete = changes.incomplete,
+                        appOutcomeEvidence = if (it.outcomeDeviceKey == target.first && it.outcomeUser == target.second) evidence else it.appOutcomeEvidence,
                         connectionStatus = if (sent && !finished && it.device == null && it.connectionStatus in setOf(ConnectionStatus.Disconnected, ConnectionStatus.Interrupted)) ConnectionStatus.Pending else it.connectionStatus) }
                 }
                 if(agent!=null && id!=null)viewModelScope.launch { finishAgentNative(agent,id!!) }

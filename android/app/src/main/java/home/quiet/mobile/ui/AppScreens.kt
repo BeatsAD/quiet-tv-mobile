@@ -27,10 +27,10 @@ import home.quiet.mobile.task.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit) {
+@Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit, connect: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
     val detail = state.appDetails?.takeIf { it.state.packageName == pkg && it.deviceKey == state.device?.key }
-    val changes = state.appChanges.filter { it.deviceKey == state.device?.key && it.user == state.device?.user && it.pkg == pkg }
+    val changes = state.appChanges.filter { it.deviceKey == state.outcomeDeviceKey && it.user == state.outcomeUser && it.pkg == pkg }
     val last = changes.firstOrNull { it.status == "APPLIED" }
     val removed = detail?.state?.installed == false || detail == null && changes.firstOrNull()?.let { !it.expectedInstalled && it.status == "APPLIED" } == true
     val confirmation = LocalConfirmation.current
@@ -40,7 +40,7 @@ import kotlinx.coroutines.withContext
     val archive = detail?.archive ?: changes.firstOrNull()?.backup
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         ArchiveIcon(archive?.path, 62.dp); QtGap()
-        Text(archive?.label ?: pkg, color = c.ink, fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+        Text(archive?.label ?: changes.firstOrNull()?.label ?: pkg, color = c.ink, fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
         Text(pkg, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
     }
     changes.firstOrNull { it.status == "PLANNED" }?.let { pending ->
@@ -48,11 +48,22 @@ import kotlinx.coroutines.withContext
         QtGap()
         QtButton("核对待确认变更", enabled = !state.busy && state.device != null) { model.reconcileAppChange(pending.id) }
     }
-    if (detail == null && !removed) {
+    if (detail == null) {
         QtGap(QtSpacing.Related)
         QtNotice(if (state.busy) state.phase else "应用身份、签名、当前用户与操作资格尚未核对。")
         QtGap()
-        QtButton("读取应用详情", enabled = state.device != null && !state.busy) { model.readApp(pkg) }
+        if (state.device == null) QtButton("连接电视并核对", enabled = state.ready && !state.busy, onClick = connect)
+        else QtButton("读取应用详情", enabled = !state.busy) { model.readApp(pkg) }
+    }
+    changes.firstOrNull()?.let { change ->
+        QtGap(QtSpacing.Related)
+        QtRow("最近处理记录", metadata = recordTime(change.createdAt), value = when {
+            change.status == "RESTORED" -> "已恢复"
+            change.status != "APPLIED" -> "待核对"
+            change.action == "UNINSTALL" -> "当前用户卸载"
+            change.action == "DISABLE" -> "停用应用"
+            else -> "启用应用"
+        }, last = true)
     }
     if (detail != null) QtGroup {
         QtRow("应用来源", value = if (detail.state.system) "系统标记应用" else "用户应用")

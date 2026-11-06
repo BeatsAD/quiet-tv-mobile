@@ -28,16 +28,25 @@ import android.util.Base64
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import home.quiet.mobile.results.AppOutcomeFilter
 
-@Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit, recommendations: () -> Unit = {}) {
-    val c = LocalPrototypeColors.current
-    var filter by rememberSaveable { mutableStateOf("全部") }
+@Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit, recommendations: () -> Unit = {},
+    filter: String = "全部", selectFilter: (String) -> Unit = {}, outcomeFilter: AppOutcomeFilter? = null,
+    showAllOutcomes: () -> Unit = {}, returnHome: (() -> Unit)? = null) {
+    val base = LocalPrototypeColors.current
+    val c = if (outcomeFilter != null && base.ink == Color.Black) base.copy(muted = Color(0xFF63636B)) else base
+    returnHome?.let { QtTextButton("返回电视", onClick = it) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f)) { QtHeading("电视应用", if (state.appsRead) "${state.apps.size} 个应用  当前用户 ${state.device?.user}" else "连接后读取当前用户的应用") }
+        Column(Modifier.weight(1f)) { CompositionLocalProvider(LocalPrototypeColors provides c) { QtHeading("电视应用", when {
+            outcomeFilter != null -> "当前用户 ${state.outcomeUser}  已核实处理名单"
+            state.appsRead -> "${state.apps.size} 个应用  当前用户 ${state.device?.user}"
+            state.device != null -> "当前用户 ${state.device.user}  尚未读取应用列表"
+            else -> "连接后读取当前用户的应用"
+        }) } }
         val canRefresh = state.device != null && !state.busy
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(48.dp).alpha(if (canRefresh) 1f else .42f).clip(RoundedCornerShape(12.dp)).background(c.soft)
-                .semantics { contentDescription = if (state.busy) "正在读取应用列表" else "读取应用列表" }
+                .semantics { contentDescription = if (outcomeFilter != null) "核对处理名单" else if (state.busy) "正在读取应用列表" else "读取应用列表" }
                 .clickable(enabled = canRefresh, role = Role.Button, onClick = refresh), contentAlignment = Alignment.Center) { QtIcon(Glyph.Refresh) }
             Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(c.soft).semantics { contentDescription = "安装应用" }
                 .clickable(role = Role.Button, onClick = add), contentAlignment = Alignment.Center) { QtIcon(Glyph.Plus) }
@@ -46,17 +55,35 @@ import kotlinx.coroutines.withContext
     QtGap()
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("全部", "用户应用", "预装应用", "已处理").forEach { label ->
-            Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).selectable(label == filter, role = Role.RadioButton, onClick = { filter = label }).padding(horizontal = 12.dp, vertical = 12.dp)) {
+            Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).selectable(label == filter, role = Role.RadioButton, onClick = { selectFilter(label) }).padding(horizontal = 12.dp, vertical = 12.dp)) {
                 Text(label, color = if (label == filter) c.accent else c.muted, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = if (filter == label) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
+    if (outcomeFilter != null) {
+        CompositionLocalProvider(LocalPrototypeColors provides c) {
+        val summary = state.appOutcomes
+        QtGap(QtSpacing.Related)
+        Text("${outcomeFilter.title}  ${summary?.items(outcomeFilter)?.size ?: 0} 个${if (state.device == null) "  上次核对" else ""}", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
+        QtTextButton("查看全部已处理", onClick = showAllOutcomes)
+        if (summary?.incomplete == true || (summary?.pendingCount ?: 0) > 0) QtNotice("部分记录待核对，名单仅展示已核实结果。")
+        val items = summary?.items(outcomeFilter).orEmpty()
+        if (state.device == null) { QtNotice("当前显示缓存名单，连接后核对应用状态。"); QtTextButton("连接电视", enabled = state.ready && !state.busy, onClick = connect) }
+        if (items.isEmpty()) { QtGap(); QtEmpty("暂无${outcomeFilter.title}应用", "仅统计本助手处理且仍生效的结果。", illustration = EmptyIllustration.Apps) }
+        else QtGroup { items.forEachIndexed { index, item ->
+            QtRow(item.label ?: item.pkg, metadata = "${if (item.source == "SYSTEM") "预装应用" else if (item.source == "USER") "用户应用" else "来源待确认"}  构建 ${item.version}",
+                value = if (outcomeFilter == AppOutcomeFilter.REMOVED) "已移除" else "已停用", icon = Glyph.Apps,
+                minHeight = 68.dp, last = index == items.lastIndex, enabled = !state.busy, onClick = { open(item.pkg) })
+        } }
+        }
+        return
+    }
     QtTextButton("停用建议",enabled=!state.busy,onClick=recommendations)
-    val changes = state.appChanges.filter { it.deviceKey == state.device?.key && it.user == state.device?.user }.distinctBy { it.pkg }
+    val changes = state.appChanges.filter { it.deviceKey == state.outcomeDeviceKey && it.user == state.outcomeUser }.distinctBy { it.pkg }
     val apps = if (filter == "已处理") changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
-        ?: ListedApp(change.pkg, false, change.backup?.label) }
+        ?: ListedApp(change.pkg, change.source == "SYSTEM", change.label ?: change.backup?.label) }
         else state.apps.filter { when (filter) { "用户应用" -> !it.system; "预装应用" -> it.system; else -> true } }
-    if (state.device == null) {
+    if (state.device == null && filter != "已处理") {
         QtGap(QtSpacing.Section)
         QtEmpty("电视未连接", "连接后查看电视应用。", illustration = EmptyIllustration.Connection)
         QtGap(QtSpacing.Section)
@@ -64,11 +91,12 @@ import kotlinx.coroutines.withContext
     }
     else {
         QtGap()
+        if (state.device == null) { QtNotice("当前显示处理记录，连接后核对应用状态。"); QtTextButton("连接电视", enabled = state.ready && !state.busy, onClick = connect) }
         state.appsMessage?.let { QtNotice(it); QtGap(QtSpacing.Related) }
-        if (state.appsRead && apps.isEmpty()) {
+        if ((state.appsRead || filter == "已处理") && apps.isEmpty()) {
             QtGap(QtSpacing.Related)
             QtEmpty(if (filter == "已处理") "暂无已处理应用" else "此分类暂无应用", "切换分类，查看其他应用。", illustration = EmptyIllustration.Apps)
-            if (filter != "全部") { QtGap(QtSpacing.Section); QtTextButton("查看全部应用") { filter = "全部" } }
+            if (filter != "全部") { QtGap(QtSpacing.Section); QtTextButton("查看全部应用") { selectFilter("全部") } }
         }
         QtGroup { apps.forEachIndexed { index, app ->
             val change = changes.firstOrNull { it.pkg == app.packageName }

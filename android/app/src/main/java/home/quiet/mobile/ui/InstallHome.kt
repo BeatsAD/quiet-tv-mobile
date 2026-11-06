@@ -23,12 +23,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.R
 import home.quiet.mobile.task.*
+import home.quiet.mobile.results.AppOutcomeFilter
 
-@Composable fun InstallHome(state: AssistantState, menu: () -> Unit, action: () -> Unit, guide: () -> Unit, screenshot: () -> Unit, stop: () -> Unit) {
+@Composable fun InstallHome(state: AssistantState, menu: () -> Unit, action: () -> Unit, guide: () -> Unit, screenshot: () -> Unit, stop: () -> Unit,
+    refreshOutcomes: () -> Unit = {}, openOutcomes: (AppOutcomeFilter) -> Unit = {}) {
     val c = LocalPrototypeColors.current; val setup = state.setup
     val connected = state.device != null
     val installing = state.busy && state.activeTask in setOf("INSTALL_APK", "DOWNLOAD_QUIETTV", "PREPARE_INSTALL", "PREPARE_HOME", "READ_SETUP", "CONFIGURE_HOME")
-    val complete = connected && state.installRead && setup?.complete == true && !state.hasPendingDesktopWrite()
+    val complete = connected && !installing && state.installRead && setup?.deviceKey == state.device?.key && setup?.complete == true && !state.hasPendingDesktopWrite()
     val installed = connected && state.installRead && setup != null
     val scene = connected && !complete && (installed || installing)
     val pending = state.hasPendingDesktopWrite() || !connected && state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)
@@ -46,9 +48,9 @@ import home.quiet.mobile.task.*
     ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(top = 8.dp), details = state.device?.let {
         "Android ${it.release}" + if (state.installRead) "  " + if (installed) "QuietTV 已安装" else "QuietTV 未安装" else ""
     })
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 16.dp).height(if (scene) 264.dp else 232.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 16.dp).height(if (scene) 264.dp else if (complete) 200.dp else 232.dp)
         .clickable(role = Role.Button) { if (complete) screenshot() else action() }, contentAlignment = Alignment.Center) {
-        val pictureWidth = if (scene) maxWidth * .88f else maxWidth
+        val pictureWidth = if (scene) maxWidth * .88f else if (complete) maxWidth * .9f else maxWidth
         val pictureHeight = pictureWidth * (992f / 1586f)
         Box(Modifier.align(if (scene) Alignment.TopEnd else Alignment.Center).padding(top = if (scene) 6.dp else 0.dp).requiredSize(pictureWidth, pictureHeight).graphicsLayer { if (scene) { rotationY = -5f; cameraDistance = 700f } }) {
             Image(painterResource(if (state.preferences.dark || complete) R.drawable.tv_coast_dark else R.drawable.tv_coast_light), "电视外观", Modifier.fillMaxSize())
@@ -100,12 +102,12 @@ import home.quiet.mobile.task.*
     }
     QtGap(QtSpacing.Section)
     if (complete) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.padding(bottom = 16.dp).size(52.dp).clip(CircleShape).background(c.good), contentAlignment = Alignment.Center) { QtIcon(Glyph.Check, color = c.background, size = 30.dp) }
-        Text(title, color = c.ink, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.4).sp)
-        Text(detail, color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
-        Box(Modifier.padding(top = 16.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(c.soft).clickable(role = Role.Button, onClick = action).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text(button, color = c.ink, fontSize = 14.sp, lineHeight = 22.sp); QtIcon(Glyph.Chevron, color = c.muted, size = 15.dp) }
+        Row(Modifier.heightIn(min = 48.dp).clickable(enabled = !state.busy, role = Role.Button, onClick = action),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QtIcon(Glyph.Success, color = c.good, size = 22.dp)
+            Text(title, color = c.ink, fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
         }
+        Text(detail, color = if (c.ink == Color.Black) Color(0xFF63636B) else c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
     } else {
         if (connected) Text("下一步", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(bottom = 8.dp))
         Text(title, color = c.ink, fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.SemiBold)
@@ -116,6 +118,10 @@ import home.quiet.mobile.task.*
         if (!connected) Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = guide).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
             Text("如何开启电视 ADB", color = c.accent, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium); QtIcon(Glyph.Chevron, color = c.accent, size = 18.dp)
         }
+    }
+    state.appOutcomes?.takeIf { complete }?.let { summary ->
+        QtGap(QtSpacing.Section)
+        HomeAppOutcomes(summary, connected, state.busy || state.deviceListBusy, refreshOutcomes, openOutcomes)
     }
 }
 @Composable private fun ByteProgress(fraction: Float, modifier: Modifier) {

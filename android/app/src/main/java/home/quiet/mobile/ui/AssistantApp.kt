@@ -37,6 +37,7 @@ import home.quiet.mobile.R
 import home.quiet.mobile.task.*
 import home.quiet.mobile.data.TaskEntry
 import home.quiet.mobile.ai.InstallTool
+import home.quiet.mobile.results.AppOutcomeFilter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -57,7 +58,10 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var pendingConnection by remember { mutableStateOf<ConnectionCommand?>(null) }
     var route by rememberSaveable { mutableStateOf("home") }
     var selected by rememberSaveable { mutableStateOf("home") }
-    val bodyScroll = rememberSaveable(route, saver = ScrollState.Saver) { ScrollState(0) }
+    val homeScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+    val appsScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+    val routeScroll = rememberSaveable(route, saver = ScrollState.Saver) { ScrollState(0) }
+    val bodyScroll = when (route) { "home" -> homeScroll; "apps" -> appsScroll; else -> routeScroll }
     val history = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf<String>() }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     var connectionSource by rememberSaveable { mutableStateOf<String?>(null) }
@@ -76,6 +80,11 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var allDeviceRecords by rememberSaveable { mutableStateOf(false) }
     var pendingPermission by remember { mutableStateOf("search") }
     var appPackage by rememberSaveable { mutableStateOf("") }
+    var appFilter by rememberSaveable { mutableStateOf("全部") }
+    var appOutcomeName by rememberSaveable { mutableStateOf<String?>(null) }
+    var outcomesFromHome by rememberSaveable { mutableStateOf(false) }
+    var appOutcomeTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val appOutcomeFilter = AppOutcomeFilter.entries.firstOrNull { it.name == appOutcomeName }
     var filePath by rememberSaveable { mutableStateOf("") }
     var fileDeviceKey by rememberSaveable { mutableStateOf("") }
     var report by remember { mutableStateOf("") }
@@ -97,7 +106,10 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             return
         }
         if (next !in setOf("connect", "authorize")) pairCode = ""
-        if (next in rootRoutes) { history.clear(); selected = next } else if (next != route) history.add(route)
+        if (next in rootRoutes) {
+            history.clear(); selected = next; outcomesFromHome = false
+            if (next == "apps") { appFilter = "全部"; appOutcomeName = null }
+        } else if (next != route) history.add(route)
         route = next
     }
     fun go(next: String) {
@@ -106,7 +118,16 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             else editorExit.leave(confirmation) { navigate(next) }
         }
     }
-    fun back() { editorExit.leave(confirmation) { focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected } }
+    fun back() { editorExit.leave(confirmation) {
+        focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected
+        if (route in rootRoutes) selected = route
+    } }
+    fun openOutcomes(filter: AppOutcomeFilter) {
+        if (state.busy || state.deviceListBusy) return
+        focus.clearFocus(); model.stopSearch(); appFilter = "已处理"; appOutcomeName = filter.name; outcomesFromHome = true
+        history.clear(); history.add("home"); selected = "apps"; route = "apps"
+        scope.launch { appsScroll.scrollTo(0) }
+    }
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             val name = withContext(Dispatchers.IO) { runCatching {
@@ -196,13 +217,24 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             if (flowVisible) sheet = if (route == "home" && source == "home") "home-plan" else null
             if (route != source) return@LaunchedEffect
             when {
+                route == "apps" && appOutcomeFilter != null -> model.readAppOutcomes()
                 route in setOf("apps","app-recommendations") -> model.readApps()
+                route == "app-detail" && appPackage.isNotBlank() -> model.readApp(appPackage)
                 route == "files" -> model.readFiles(if (connectionTarget == state.device?.key) connectionDirectory else home.quiet.mobile.adb.RemotePaths.DOWNLOAD)
                 route == "home" -> model.prepareHomeInstallation()
                 route.startsWith("personal") -> model.readInstallation()
                 route == "device" -> model.readDeviceInfo()
             }
         }
+    }
+    LaunchedEffect(state.ready, state.outcomeDeviceKey, state.outcomeUser) {
+        if (!state.ready) return@LaunchedEffect
+        val target = "${state.outcomeDeviceKey}:${state.outcomeUser}"
+        if (appOutcomeTarget != null && appOutcomeTarget != target) {
+            appFilter = "全部"; appOutcomeName = null; outcomesFromHome = false; appPackage = ""
+            if (route == "app-detail") navigate("apps")
+        }
+        appOutcomeTarget = target
     }
     LaunchedEffect(state.busy, state.setup) {
         if (!state.busy && state.error == null && state.setup != null && !state.hasPendingDesktopWrite()) {
@@ -298,7 +330,10 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
         Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = c.background, contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = { QtBottomBar(selected, true) { go(it) } }) { insets ->
+            bottomBar = { QtBottomBar(selected, true) { next ->
+                if (next == route) { history.clear(); outcomesFromHome = false; if (next == "apps") { appFilter = "全部"; appOutcomeName = null } }
+                else go(next)
+            } }) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
                 if (route == "home" || route !in rootRoutes) Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp)) {
                     if (route == "home") Row(Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
@@ -317,12 +352,16 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
                     if (route in setOf("apps", "app-recommendations", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
-                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) })
+                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) }, { model.readAppOutcomes() }, ::openOutcomes)
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
-                        "apps" -> AppListScreen(state, model::readApps, { appPackage = it; if (!state.busy) model.readApp(it); go("app-detail") }, { if (state.device == null) go("connect") else sheet = "package" }, { go("connect") }, {go("app-recommendations")})
+                        "apps" -> AppListScreen(state, { if (appOutcomeFilter != null) model.readAppOutcomes() else model.readApps() },
+                            { appPackage = it; if (!state.busy && state.device != null) model.readApp(it); go("app-detail") },
+                            { if (state.device == null) go("connect") else sheet = "package" }, { go("connect") }, {go("app-recommendations")},
+                            appFilter, { appFilter = it; appOutcomeName = null; if (it != "已处理" && !state.appsRead && state.device != null) model.readApps() }, appOutcomeFilter,
+                            { appOutcomeName = null; appFilter = "已处理" }, if (outcomesFromHome) ({ back() }) else null)
                         "app-recommendations" -> AppRecommendationsScreen(state,model,{appPackage=it;if(!state.busy)model.readApp(it);go("app-detail")},{go("connect")})
-                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" })
+                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") })
                         "files" -> FilesScreen(state, model, { go("file-transfers") }, { go("connect") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
