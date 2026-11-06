@@ -90,6 +90,28 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         if (code != 0) throw CommandRejectedException(code, diagnosticCode(raw.substring(0,result.range.first)))
         return raw.substring(0, result.range.first).trim()
     }
+    /** A real transport deadline: closes blocked reads/writes, not just a coroutine wrapper. */
+    @Synchronized fun <T> performanceDeadline(block: () -> T): T {
+        val timer = java.util.Timer("quiet-performance-deadline", true)
+        val timeout = object : java.util.TimerTask() { override fun run() { close() } }
+        timer.schedule(timeout, 60_000)
+        try { return block() } finally { timeout.cancel(); timer.cancel() }
+    }
+    @Synchronized fun performanceQuery(query: PerformanceQuery, user: Int = 0, pkg: String = "", pid: Int = 0): String {
+        require(user >= 0)
+        val command = when (query) {
+            PerformanceQuery.CPU -> "cat /proc/stat"
+            PerformanceQuery.MEMORY -> "cat /proc/meminfo"
+            PerformanceQuery.BOOT -> "cat /proc/sys/kernel/random/boot_id"
+            PerformanceQuery.FOREGROUND -> "dumpsys activity activities"
+            PerformanceQuery.HOME -> "cmd package resolve-activity --brief --user $user -a android.intent.action.MAIN -c android.intent.category.HOME"
+            PerformanceQuery.PACKAGE_UIDS -> "pm list packages -U --user $user"
+            PerformanceQuery.PROCESSES -> "ps -A -o UID,PID,NAME"
+            PerformanceQuery.PSS -> { require(pid in 1..4194304); "dumpsys meminfo $pid" }
+            PerformanceQuery.PACKAGE -> "dumpsys package ${PackageState.packageName(pkg)}"
+        }
+        return checked(command, query.limit)
+    }
     @Synchronized fun listDirectory(path: String): List<RemoteFile> {
         RemotePaths.directory(path)
         checkDirectory(path)
