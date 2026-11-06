@@ -586,3 +586,11 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 最终显示门槛收紧后再运行前端检查，并由原生界面专项验证状态组合；没有另开浏览器自动化轮次。浏览器所有电视连接、安装、验证及应用变更都是本地场景，未连接真实电视。
 - 原生Motorola Android14/API34、115%字体，最终构建63的20项手机专项及27项相关JVM通过。最终手机数据与产物边界见../../docs/OPTIMIZATION_RESULTS_AB.zh-CN.md。
 - 内置浏览器无响应后使用本地浏览器；截图和回执仅保存在忽略目录../../output/optimization-results-ab/，原生没有当前截图时保留明确未读取提示，不使用原型历史画面假装现场。
+
+## 2026-11-06 性能采集与前后对比
+
+- 原型和原生均保留最终完成态门槛，在两个名单入口下使用无卡片前后三列表。安装计划/应用操作前可选采集或跳过；测量浮窗显式确认场景、显示阶段、取消及折叠说明，不增加详情/报告页。
+- 独立浏览器TaskSpace40，iPhone、Pixel 10和深浅色检查：正常30秒交互采集基线，安装配置及验证完成后采集处理后数据，显示场景差异、前后桌面身份和实际方向；Pixel取消后保留两侧原值。读回scrollWidth不超过clientWidth。38.6%→9.8%、516→684MB和143→31MB为设计场景；没有电视网络请求，不迁入原生。
+- 截图：忽略目录 `output/performance-comparison/browser-home-dark.png`、`browser-home-light.png`、`browser-pixel-light-final.png`、`browser-pixel-dark-final.png`、`browser-pixel-cancel.png`。浅色新文字实际为rgb(99,99,107)，深色变好色为rgb(110,213,179)；末轮颜色修订后重新构建、读回并截图。
+- 模板28个受保护文件、TypeScript/Vite构建通过，既有主JS大于500KB提示保留。未改运行时或升级依赖；Ego Lite的更新提示未触发升级。最终结果页留在本地浏览器预览。
+- 原生构建65：53项JVM、31项手机专项、Lint/签名/ARM64/对齐通过，Motorola Android14/115%字体。含无基线、场景不匹配、真实变差方向、最终门槛、只读协议/截止时间、保存/中断/旧数据和重连草稿；原数据库及偏好/凭据保持。手机截图为内存受控状态，不是电视现场数据；完整边界见性能开发记录。

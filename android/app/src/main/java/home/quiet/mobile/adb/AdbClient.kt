@@ -91,10 +91,11 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         return raw.substring(0, result.range.first).trim()
     }
     /** A real transport deadline: closes blocked reads/writes, not just a coroutine wrapper. */
-    @Synchronized fun <T> performanceDeadline(block: () -> T): T {
+    @Synchronized internal fun <T> performanceDeadline(timeoutMs: Long = 60_000, block: () -> T): T {
+        require(timeoutMs in 1..60_000)
         val timer = java.util.Timer("quiet-performance-deadline", true)
         val timeout = object : java.util.TimerTask() { override fun run() { close() } }
-        timer.schedule(timeout, 60_000)
+        timer.schedule(timeout, timeoutMs)
         try { return block() } finally { timeout.cancel(); timer.cancel() }
     }
     @Synchronized fun performanceQuery(query: PerformanceQuery, user: Int = 0, pkg: String = "", pid: Int = 0): String {
@@ -110,7 +111,9 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
             PerformanceQuery.PSS -> { require(pid in 1..4194304); "dumpsys meminfo $pid" }
             PerformanceQuery.PACKAGE -> "dumpsys package ${PackageState.packageName(pkg)}"
         }
-        return checked(command, query.limit)
+        return try { checked(command, query.limit) } catch(e:IllegalArgumentException) {
+            if(e.message=="ADB 响应大小超限")throw PerformanceQueryUnavailable() else throw e
+        }
     }
     @Synchronized fun listDirectory(path: String): List<RemoteFile> {
         RemotePaths.directory(path)

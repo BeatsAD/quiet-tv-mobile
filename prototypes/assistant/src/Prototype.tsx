@@ -156,6 +156,8 @@ function ConnectionSummary({ status, method, children, showMethod = true }: { st
 }
 type Tab = "home" | "personal" | "apps" | "files" | "tools";
 type Page = Tab | "personal-wallpaper" | "personal-saver" | "personal-display" | "personal-greeting" | "connect" | "authorize" | "device" | "app-detail" | "file-detail" | "file-transfers" | "recovery" | "restore" | "restored" | "remote" | "remote-login" | "remote-bind" | "remote-tv-auth" | "remote-status" | "remote-check" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
+type PerfSample = { cpu: number; available: number; pss: number; desktop: string; scene: string; at: number };
+type PerfReport = { baseline?: PerfSample; after?: PerfSample; stale?: boolean; interrupted?: boolean };
 type AppState = "installed" | "disabled" | "removed";
 type AppItem = { id: string; name: string; pkg: string; version: string; source: "用户应用" | "预装应用"; state: AppState; handled?: "disabled" | "removed"; size: string; protected?: boolean; unknown?: boolean; exported?: boolean; icon: typeof BoxIcon; color: string };
 type TvFile = { id: string; name: string; kind: "image" | "apk" | "text" | "folder"; size: string; parent: string };
@@ -335,6 +337,14 @@ export default function Prototype() {
   const [checks, setChecks] = useState<string[]>(checkNames.map(() => "待验证"));
   const [checking, setChecking] = useState<number | null>(null);
   const [apps, setApps] = useState(initialApps);
+  const [performance, setPerformance] = useState<PerfReport>({});
+  const [performanceHistory, setPerformanceHistory] = useState<PerfReport[]>([]);
+  const [measuring, setMeasuring] = useState<"baseline" | "after" | null>(null);
+  const [measurementSeconds, setMeasurementSeconds] = useState(0);
+  const [measurementScene, setMeasurementScene] = useState("经典桌面  静态壁纸");
+  const [measurementConfirmed, setMeasurementConfirmed] = useState(false);
+  const [measurementReturn, setMeasurementReturn] = useState<"home-plan" | "package" | null>(null);
+  const [baselineSkipped, setBaselineSkipped] = useState(false);
   const [selectedApp, setSelectedApp] = useState("recommend");
   const [filter, setFilter] = useState("全部");
   const [outcomeFilter, setOutcomeFilter] = useState<"removed" | "disabled" | null>(null);
@@ -345,7 +355,7 @@ export default function Prototype() {
   const [selectedFile, setSelectedFile] = useState("wallpaper");
   const [transfers, setTransfers] = useState<string[]>([]);
   const [records, setRecords] = useState<RecordItem[]>([]);
-  const [sheet, setSheet] = useState<"devices" | "device-name" | "personal-connect" | "send" | "package" | "home-connect" | "home-authorize" | "home-guide" | "home-progress" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
+  const [sheet, setSheet] = useState<"performance" | "devices" | "device-name" | "personal-connect" | "send" | "package" | "home-connect" | "home-authorize" | "home-guide" | "home-progress" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [toast, setToast] = useState("");
   const [remoteSignedIn, setRemoteSignedIn] = useState(false);
@@ -387,7 +397,18 @@ export default function Prototype() {
   const avatarFile = useRef<HTMLInputElement>(null);
   const personalObjectUrls = useRef<string[]>([]);
   const recordId = useRef(1);
-  const busy = homeInstalling;
+  const busy = homeInstalling || measuring !== null;
+  useEffect(() => {
+    if (!measuring || !connected) return;
+    const timer = window.setInterval(() => setMeasurementSeconds(value => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [measuring, connected, activeTelevision]);
+  useEffect(() => {
+    if (!measuring || measurementSeconds < 30) return;
+    // Design-only values. Native code never imports this file.
+    const sample: PerfSample = { cpu: desktop ? 9.8 : 38.6, available: desktop ? 684 : 516, pss: desktop ? 31 : 143, desktop: desktop ? "home.quiet.tv" : "com.sony.dtv.tvx", scene: measurementScene, at: Date.now() };
+    setPerformance(previous => measuring === "baseline" ? { ...previous, baseline: sample, interrupted: false } : { ...previous, after: sample, stale: false, interrupted: false }); setMeasuring(null);
+  }, [measurementSeconds, measuring, desktop, measurementScene]);
   const setupComplete = installed && configured && desktop && checks.every(value => value === "已通过");
   const isRoot = ["home", "personal", "apps", "files", "tools"].includes(page);
   const currentApp = apps.find(item => item.id === selectedApp)!;
@@ -492,7 +513,7 @@ export default function Prototype() {
     return () => window.clearTimeout(timer);
   }, [installStage, homeInstalling]);
 
-  function captureTelevisionState() { return { installed, configured, desktop, desktopChoice, guard, keepAdb, installStage, homeInterrupted, checks, apps, files, fileDirectory, transfers, personal, personalConfirmed, personalLive, remoteBound, remoteEnabled, remoteScanned, remoteAdbAuthorized }; }
+  function captureTelevisionState() { return { performance, performanceHistory, installed, configured, desktop, desktopChoice, guard, keepAdb, installStage, homeInterrupted, checks, apps, files, fileDirectory, transfers, personal, personalConfirmed, personalLive, remoteBound, remoteEnabled, remoteScanned, remoteAdbAuthorized }; }
   const televisionStates = useRef<Record<string, ReturnType<typeof captureTelevisionState>>>({});
   function switchTelevision(target: SavedTelevision | null, connect = true) {
     keyboard.hide(); remoteReturn.current = null;
@@ -504,6 +525,7 @@ export default function Prototype() {
     setGuard(saved?.guard ?? true); setKeepAdb(saved?.keepAdb ?? true); setInstallStage(saved?.installStage ?? 0); setHomeInterrupted(saved?.homeInterrupted ?? false);
     setChecks(saved?.checks ?? checkNames.map(() => "待验证")); setApps(saved?.apps ?? initialApps); setFiles(saved?.files ?? initialFiles);
     setFilter("全部"); setOutcomeFilter(null); setOutcomesFromHome(false);
+    setPerformance(saved?.performance ?? {}); setPerformanceHistory(saved?.performanceHistory ?? []); setMeasuring(null); setMeasurementConfirmed(false); setBaselineSkipped(false);
     setFileDirectory(saved?.fileDirectory ?? "/sdcard/Download"); setTransfers(saved?.transfers ?? []); setSelectedApp("recommend"); setSelectedFile("wallpaper");
     setGreetingDraft(saved?.personal ?? initialPersonal); setPersonal(saved?.personal ?? initialPersonal); setPersonalConfirmed(saved?.personalConfirmed ?? initialPersonal); setPersonalLive(saved?.personalLive ?? true);
     setRemoteBound(saved?.remoteBound ?? false); setRemoteEnabled(saved?.remoteEnabled ?? false); setRemoteScanned(saved?.remoteScanned ?? false); setRemoteAdbAuthorized(saved?.remoteAdbAuthorized ?? false); setRemoteCheck("idle");
@@ -524,6 +546,7 @@ export default function Prototype() {
       } });
   }
   function addRecord(name: string, detail: string, kind: RecordItem["kind"], target?: string, device?: SavedTelevision) {
+    if (kind === "app" || kind === "desktop" || /安装|恢复|壁纸/.test(name)) setPerformance(previous => previous.after ? { ...previous, stale: true } : previous);
     setRecords(previous => [{ id: recordId.current++, name, detail, kind, target, deviceId: device?.id ?? activeTelevision ?? undefined, deviceName: device?.name ?? deviceName }, ...previous]);
   }
   function navigate(next: Page, viaRemote = false) {
@@ -751,7 +774,7 @@ export default function Prototype() {
     requestReconnect("局域网", () => { connectionRevision.current++; setConnection("lan"); setConnected(false); setConnectionFailure(""); setConnectionStatus("connecting"); go("authorize"); });
   }
   function rejectConnection(message: string) { setError(message); if (!connected) { setConnectionStatus("failed"); setConnectionFailure(message); } }
-  function disconnectConnection(next: ConnectionStatus = "disconnected") { setPersonalAuthorized(false); connectionRevision.current++; setConnected(false); setConnectionStatus(next); setConnectionFailure(""); }
+  function disconnectConnection(next: ConnectionStatus = "disconnected") { if (measuring) { setMeasuring(null); setPerformance(previous => ({ ...previous, interrupted: true })); } setPersonalAuthorized(false); connectionRevision.current++; setConnected(false); setConnectionStatus(next); setConnectionFailure(""); }
   function openApp(id: string) { setSelectedApp(id); go("app-detail"); }
   function previewFeedback() {
     keyboard.hide();
@@ -950,9 +973,30 @@ export default function Prototype() {
           <button disabled={busy} onClick={() => openOutcomes("removed")} aria-label={`预装已移除 ${removedApps.length} 个 查看对应名单`}><span className="qt-outcome-number"><strong>{removedApps.length}</strong><span>个</span><ChevronRightIcon /></span><span className="qt-outcome-caption">预装已移除</span></button>
           <button disabled={busy} onClick={() => openOutcomes("disabled")} aria-label={`已停用 ${disabledApps.length} 个 查看对应名单`}><span className="qt-outcome-number"><strong>{disabledApps.length}</strong><span>个</span><ChevronRightIcon /></span><span className="qt-outcome-caption">已停用</span></button>
         </div>
-        {!connected && <p className="qt-outcome-note">上次核对  连接后更新处理结果</p>}
+        {performanceTable()}<button className="qt-text-button" disabled={busy} onClick={openPerformance}>{performance.after ? "重新测量" : performance.baseline ? "测量处理后数据" : "采集处理前数据"}</button>{performance.after && <p className="qt-outcome-note">{performance.stale ? "上次测量后配置有变化，请重新测量" : "上次测量  " + new Date(performance.after.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</p>}
       </section>}
     </div>;
+  }
+
+  function openPerformance() {
+    keyboard.hide(); setMeasurementReturn(sheet === "home-plan" || sheet === "package" ? sheet : null);
+    setMeasurementConfirmed(false); setSheet("performance");
+  }
+  function closePerformance() {
+    if (measuring) { setMeasuring(null); setPerformance(previous => ({ ...previous, interrupted: true })); }
+    setSheet(measurementReturn); setMeasurementReturn(null);
+  }
+  function baselinePrompt() {
+    return !performance.baseline && !performance.after && !baselineSkipped && <><p className="qt-outcome-note">处理前可先采集性能，跳过后无法补采过去的数据。当前配置将作为新基线。</p><button className="qt-text-button" disabled={busy || !connected} onClick={openPerformance}>采集处理前数据</button><button className="qt-text-button" disabled={busy} onClick={() => setBaselineSkipped(true)}>跳过测量</button></>;
+  }
+  function performanceTable() {
+    const a = performance.baseline, b = performance.after;
+    const comparable = a && b && a.scene === b.scene;
+    return <div className="qt-performance"><h3>性能前后对比</h3><div className="qt-performance-row qt-outcome-note"><span /><span>处理前</span><span>处理后</span></div>{([ ["CPU 占用率", "cpu"], ["可用内存", "available"], ["桌面内存", "pss"] ] as const).map(([label,key]) => {
+      const format = (sample?: PerfSample) => sample ? `${sample[key].toFixed(key === "cpu" ? 1 : 0)}${key === "cpu" ? "%" : " MB"}` : "未采集";
+      const delta = a && b ? b[key] - a[key] : 0;
+      return <div key={key}><div className="qt-performance-row"><span>{label}</span><span>{format(a)}</span><span>{format(b)}</span></div>{comparable && <p className={`qt-performance-delta ${delta === 0 ? "" : (key === "available" ? delta > 0 : delta < 0) ? "improved" : "worse"}`}>{delta === 0 ? "无变化" : `${delta > 0 ? "增加" : "减少"} ${Math.abs(delta).toFixed(1)} ${key === "cpu" ? "个百分点" : "MB"}`}</p>}</div>;
+    })}<p className="qt-outcome-note">{!a ? "未采集处理前数据，不计算变化" : !b ? "处理前基线已保存，完成调整后再测量" : !comparable ? "条件不同，无法直接比较" : "变化表示本次测量差异，不代表单项操作的效果"}</p></div>;
   }
 
   function skillPanel(title: string) {
@@ -1097,7 +1141,7 @@ export default function Prototype() {
           {currentApp.state === "installed" && <><Primary secondary onClick={() => requireConnection(() => setToast("已打开应用，请在电视上观察"))}>在电视上打开</Primary><Primary secondary onClick={() => requireConnection(() => ask({ title: `停用${currentApp.name}？`, detail: "保留应用数据，可按记录恢复启用状态。", label: "确认停用", action: () => updateApp("disabled", "停用应用") }))}>停用应用</Primary><Primary secondary onClick={() => requireConnection(() => ask({ title: `移除${currentApp.name}？`, detail: currentApp.source === "用户应用" ? "移除当前用户的应用及数据。APK 副本不能恢复账号与进度。" : "仅移除当前用户安装，系统安装包保留。", label: currentApp.source === "用户应用" ? "确认卸载" : "仅当前用户移除", danger: true, action: () => updateApp("removed", currentApp.source === "用户应用" ? "卸载用户应用" : "移除预装应用") }))} danger>{currentApp.source === "用户应用" ? "卸载应用" : "从当前用户移除"}</Primary></>}
           {currentApp.state === "disabled" && <Primary onClick={() => requireConnection(() => restoreApp(currentApp.id))}>恢复原启用状态</Primary>}
           {currentApp.state === "removed" && (currentApp.source === "预装应用" ? <><Notice>可从系统保留包恢复安装。已删除的数据不在恢复范围内。</Notice><Primary onClick={() => requireConnection(() => restoreApp(currentApp.id))}>恢复当前用户安装</Primary></> : <><Notice warning>重新安装不会找回卸载前的数据。</Notice><Primary disabled={!currentApp.exported} onClick={() => requireConnection(() => { restoreApp(currentApp.id); setToast("已从 APK 副本重新安装，原应用数据未恢复"); })}>{currentApp.exported ? "从 APK 副本重新安装" : "没有已保存的 APK 副本"}</Primary><Primary secondary onClick={() => setSheet("package")}>选择安装包重新安装</Primary></>)}
-          {currentApp.state !== "removed" && <Row icon={DownloadIcon} title="导出 APK 副本" detail={currentApp.exported ? "手机安装包中已有副本" : "仅安装包，不含账号、进度或私有数据"} onClick={() => requireConnection(() => { setApps(previous => previous.map(item => item.id === selectedApp ? { ...item, exported: true } : item)); setTransfers(previous => [`${currentApp.name}.apk  已导出到手机`, ...previous]); addRecord("导出 APK", `${currentApp.name}  不包含应用数据`, "info"); setToast("已保存 APK 副本，不包含应用数据"); })} />}
+          {baselinePrompt()}{currentApp.state !== "removed" && <Row icon={DownloadIcon} title="导出 APK 副本" detail={currentApp.exported ? "手机安装包中已有副本" : "仅安装包，不含账号、进度或私有数据"} onClick={() => requireConnection(() => { setApps(previous => previous.map(item => item.id === selectedApp ? { ...item, exported: true } : item)); setTransfers(previous => [`${currentApp.name}.apk  已导出到手机`, ...previous]); addRecord("导出 APK", `${currentApp.name}  不包含应用数据`, "info"); setToast("已保存 APK 副本，不包含应用数据"); })} />}
         </div>}
         {skillPanel("应用评估")}<Row icon={StarIcon} title="询问这个应用" detail="AI 解释用途、影响与恢复条件" onClick={() => { setAiQuestion(`${currentApp.name}可以停用吗？`); setAiPlan(true); go("ai"); }} /></div>;
       case "files": return <div className="qt-page-body">
@@ -1276,7 +1320,7 @@ export default function Prototype() {
           <Row icon={DesktopIcon} title={deviceName} detail="Android 12  当前用户 0" />
           <Row icon={BoxIcon} title="QuietTV 适配安装包" detail="安卓 5 及以上  支持 32 位系统" />
           <details className="qt-disclosure"><summary>安装详情</summary><p className="qt-caption">签名与版本匹配，安装前保存原桌面状态。</p></details>
-          <Primary onClick={() => requireConnection(() => { setInstallStage(0); setHomeInterrupted(false); setHomeInstalling(true); setSheet("home-progress"); })}>确认安装</Primary>
+          {baselinePrompt()}<Primary onClick={() => requireConnection(() => { setInstallStage(0); setHomeInterrupted(false); setHomeInstalling(true); setSheet("home-progress"); })}>确认安装</Primary>
           {skillPanel("安装配置")}<button className="qt-text-button" onClick={() => setSheet(null)}>取消</button>
         </>}
         {sheet === "home-progress" && <>
@@ -1325,6 +1369,19 @@ export default function Prototype() {
     </BottomSheet>
     <BottomSheet open={sheet === "send"} onOpenChange={open => { if (!open) setSheet(null); }} title="选择要发送的文件" description="选择一个文件，发送到电视 Download 目录。" snap={0.52}>{[{ name: "旅行壁纸.jpg", kind: "image", size: "3.1 MB" }, { name: "云视听小电视_1.6.6.apk", kind: "apk", size: "68.4 MB" }] .map((item, index) => <Row key={item.name} icon={item.kind === "image" ? ImageIcon : BoxIcon} title={item.name} detail={item.size} onClick={() => { const name = files.some(file => file.name === item.name) ? item.name.replace(/(\.[^.]+)$/, `_${files.length}$1`) : item.name; setFiles(previous => [...previous, { ...item, name, parent: "/sdcard/Download", id: `sent-${Date.now()}-${index}`, kind: item.kind as TvFile["kind"] }]); setFileDirectory("/sdcard/Download"); setFileBrowseError(""); setTransfers(previous => [`${name}  已发到电视`, ...previous]); addRecord("发送文件", `${name}  仅传输，未安装或应用`, "info"); setSheet(null); setToast("传输完成，同名文件不会覆盖"); }} />)}<Notice>传到 Download 目录。APK 需另行确认安装。</Notice><button className="qt-text-button" onClick={() => setSheet(null)}>取消</button></BottomSheet>
     <BottomSheet open={sheet === "package"} onOpenChange={open => { if (!open) setSheet(null); }} title="安装包确认" description="确认应用、版本与签名后安装。" snap={0.55}><Row icon={BoxIcon} title={page === "app-detail" ? currentApp.name : "云视听小电视"} detail="APK 安装包" /><Row title="校验结果" value="签名与版本匹配" /><Notice>覆盖升级需核对包名与签名。重新安装不恢复已删除的数据。</Notice><Primary onClick={() => requireConnection(() => { const id = page === "app-detail" ? selectedApp : "player"; setApps(previous => previous.map(item => item.id === id ? { ...item, state: "installed", handled: undefined } : item)); addRecord("安装应用", `${apps.find(item => item.id === id)?.name}  安装包读回完成`, "info"); setSheet(null); setToast("应用已安装，未恢复旧数据"); })}>确认安装</Primary><button className="qt-text-button" onClick={() => setSheet(null)}>取消</button></BottomSheet>
+    <BottomSheet open={sheet === "performance"} onOpenChange={open => { if (!open) closePerformance(); }} title="性能采集与对比" snap={0.78}>
+      <Row icon={DesktopIcon} title={deviceName} detail="当前用户 0" />
+      {measuring ? <><p role="status" className="qt-flow-phase">{measurementSeconds < 15 ? "静置等待 15 秒，请勿操作电视" : measurementSeconds < 25 ? `采集 CPU  ${measurementSeconds - 15} / 10 秒` : "采集内存  3 组"}</p><p className="qt-caption">请保持电视停在桌面，不操作、不播放视频。预计30～45秒，最多60秒。</p><Primary onClick={() => { setMeasuring(null); setPerformance(previous => ({ ...previous, interrupted: true })); }}>取消测量</Primary></> : <>
+        {performanceTable()}{performance.stale && <Notice>上次测量后配置有变化，请重新测量</Notice>}{!performance.baseline && !performance.after && <p className="qt-outcome-note">新基线采集于当前配置，不能还原此前的状态。</p>}{performance.interrupted && <Notice warning>上次测量已中断，原数据保留，请重新发起</Notice>}
+        <details className="qt-disclosure"><summary>测量说明</summary>{performance.baseline && <p className="qt-caption">处理前  {performance.baseline.desktop}  {performance.baseline.scene}</p>}{performance.after && <p className="qt-caption">处理后  {performance.after.desktop}  {performance.after.scene}</p>}<p className="qt-caption">静置15秒后采集10个CPU区间，内存采集3次取中位数。MB按1,000,000字节；桌面内存为完整进程PSS，不含全部系统服务。</p></details>
+        <div className="qt-segment" aria-label="测量桌面模式">{["经典桌面", "艺术画廊", "其他桌面"].map(mode => <button key={mode} aria-pressed={measurementScene.startsWith(mode)} onClick={() => { setMeasurementScene(`${mode}  ${measurementScene.split("  ")[1]}`); setMeasurementConfirmed(false); }}>{mode}</button>)}</div>
+        <div className="qt-segment" aria-label="测量壁纸类型">{["静态壁纸", "动态壁纸", "无壁纸"].map(wallpaper => <button key={wallpaper} aria-pressed={measurementScene.endsWith(wallpaper)} onClick={() => { setMeasurementScene(`${measurementScene.split("  ")[0]}  ${wallpaper}`); setMeasurementConfirmed(false); }}>{wallpaper}</button>)}</div>
+        <Row title="已确认场景，电视停在桌面且未播放视频"><button className="qt-switch" role="switch" aria-label="确认测量场景" aria-checked={measurementConfirmed} onClick={() => setMeasurementConfirmed(!measurementConfirmed)}><span /></button></Row>
+        <Primary disabled={!measurementConfirmed || !connected} onClick={() => { setMeasurementSeconds(0); setMeasuring(performance.baseline || performance.after ? "after" : "baseline"); setMeasurementConfirmed(false); }}>{performance.after ? "重新测量处理后数据" : performance.baseline ? "测量处理后数据" : "采集处理前数据"}</Primary>
+        {!performance.baseline && !performance.after && <button className="qt-text-button" disabled={!measurementConfirmed || !connected} onClick={() => { setMeasurementSeconds(0); setMeasuring("after"); setMeasurementConfirmed(false); }}>仅测量当前数据</button>}
+        {(performance.baseline || performance.after) && <button className="qt-text-button" disabled={busy} onClick={() => ask({ title: "开始新的对比？", detail: "将以当前配置建立新基线，旧报告保留。电视上的配置不会改变。", label: "建立新对比", action: () => { setPerformanceHistory(previous => [...previous, performance]); setPerformance({}); setMeasurementConfirmed(false); } })}>开始新的对比</button>}
+      </>}<button className="qt-text-button" onClick={closePerformance}>返回</button>
+    </BottomSheet>
     <ConfirmationDialog value={confirm} dismiss={() => { pendingConfirmation.current = null; setConfirm(null); }} accept={acceptConfirmation} />
 
   </div>;

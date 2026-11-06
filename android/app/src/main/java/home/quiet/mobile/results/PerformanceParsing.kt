@@ -4,19 +4,20 @@ import home.quiet.mobile.adb.PackageState
 
 class PerformanceUnavailable(message: String) : IllegalArgumentException(message)
 internal fun unavailable(message: String): Nothing = throw PerformanceUnavailable(message)
-data class CpuTicks(val counters: List<Long>)
+data class CpuTicks(val counters: List<Long>, val fields: Int = 8)
 object PerformanceParsing {
     fun cpu(raw: String): CpuTicks {
         val line = raw.lineSequence().filter { it.startsWith("cpu ") || it.startsWith("cpu\t") }.singleOrNull() ?: unavailable("不支持")
         val fields = line.trim().split(Regex("\\s+")).drop(1)
         if (fields.size !in 4..10) unavailable("不支持")
         val ticks = fields.map { it.toLongOrNull()?.takeIf { n -> n >= 0 } ?: unavailable("计数无效") }
-        return CpuTicks((ticks.take(8) + List(8) { 0L }).take(8)) // guest already included in user/nice
+        return CpuTicks((ticks.take(8) + List(8) { 0L }).take(8), minOf(8,ticks.size)) // guest already included in user/nice
     }
     fun cpuPercent(samples: List<CpuTicks>): Double {
         if (samples.size != 11) unavailable("采样不完整")
         var total = 0.0; var busy = 0.0
         samples.zipWithNext().forEach { (a,b) ->
+            if(a.fields!=b.fields || a.counters.size!=8 || b.counters.size!=8)unavailable("计数口径变化")
             val d = a.counters.zip(b.counters).map { (x,y) -> if (y < x) unavailable("计数倒退") else (y-x).toDouble() }
             val t = d.sum(); if (t <= 0) unavailable("计数未前进")
             total += t; busy += t-d[3]-d[4]
@@ -57,6 +58,7 @@ object PerformanceParsing {
                 f[0].toIntOrNull()?.takeIf { it >= 0 } ?: unavailable("不支持此进程格式"), f[2])
         }
         if (all.map { it.pid }.distinct().size != all.size) unavailable("进程枚举不完整")
+        if (all.any { it.uid != uid && it.uid / 100000 == uid / 100000 && (it.name == pkg || it.name.startsWith("$pkg:")) }) unavailable("存在无法归属的隔离进程")
         val own = all.filter { it.uid == uid }
         if (own.isEmpty()) unavailable("未运行")
         if (own.size > 32 || own.any { it.name != pkg && !it.name.startsWith("$pkg:") }) unavailable("进程无法明确归属")

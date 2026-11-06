@@ -52,7 +52,8 @@ class AppOutcomeUiTest {
         try {
             ui.runOnUiThread { flow.value = fixture(before).copy(preferences = before.preferences.copy(dark = true)) }
             removed().performScrollTo().assertIsEnabled(); disabled().assertIsEnabled()
-            ui.onNodeWithText("详情").assertDoesNotExist(); ui.onNodeWithText("CPU 占用率").assertDoesNotExist()
+            ui.onNodeWithText("详情").assertDoesNotExist(); ui.onNodeWithText("CPU 占用率").assertExists()
+            ui.onNodeWithText("未采集处理前数据，不计算变化").assertExists()
             ui.onNodeWithText("+269").assertDoesNotExist(); capture("qa-outcomes-home-dark.png")
             ui.runOnUiThread { flow.value = flow.value.copy(preferences = flow.value.preferences.copy(dark = false)) }
             removed().assertIsEnabled(); capture("qa-outcomes-home-light.png")

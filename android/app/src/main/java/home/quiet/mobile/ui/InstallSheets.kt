@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
 
-@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}, onRecovery:()->Unit = {}) {
+@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}, onRecovery:()->Unit = {}, performance:()->Unit = {}) {
     val c = LocalPrototypeColors.current
     val confirmation = LocalConfirmation.current
     val stage = if (sheet == "home-configuring") "home-configure" else sheet
@@ -44,6 +44,7 @@ import home.quiet.mobile.task.*
             Text(state.phase, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 16.dp))
             androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), color = c.accent, trackColor = c.soft)
         }
+        PerformanceBaselinePrompt(state,performance)
         if (plan != null) { QtGap(); QtButton("确认安装", enabled = !state.busy && device?.uniqueIdentity == true && !state.hasPendingDesktopWrite()) { model.installPrepared(); if (sheet == "home-plan") show("home-progress") else close() } }
         else {
             if (artifact != null) { QtGap(); QtButton("核对安装条件", enabled = !state.busy && device != null && !artifact.splitRequired, onClick = model::prepareInstall) }

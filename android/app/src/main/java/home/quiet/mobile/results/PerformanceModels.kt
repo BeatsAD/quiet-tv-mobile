@@ -19,7 +19,7 @@ data class PerformanceSample(val startedAt: Long, val endedAt: Long, val boot: S
 data class PerformanceReport(val id: String, val deviceKey: String, val fingerprintHash: String, val user: Int,
     val createdAt: Long, val baseline: PerformanceSample? = null, val after: PerformanceSample? = null,
     val phase: String = "IDLE", val message: String = "", val updatedAt: Long = createdAt) {
-    val comparable get() = baseline != null && after != null && baseline.method == after.method && baseline.scene == after.scene
+    val comparable get() = baseline != null && after != null && baseline.method == PERFORMANCE_METHOD && baseline.method == after.method && baseline.scene == after.scene
     fun stale(tasks: List<TaskEntry>, revision: String?): Boolean = after?.let { sample ->
         tasks.any { it.id > sample.writeTaskId && it.deviceKey == deviceKey && it.androidUser == user && it.writeOperation && it.sent } ||
             revision != null && revision != sample.setupRevision

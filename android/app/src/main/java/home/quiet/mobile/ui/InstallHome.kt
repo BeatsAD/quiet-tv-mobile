@@ -26,7 +26,7 @@ import home.quiet.mobile.task.*
 import home.quiet.mobile.results.AppOutcomeFilter
 
 @Composable fun InstallHome(state: AssistantState, menu: () -> Unit, action: () -> Unit, guide: () -> Unit, screenshot: () -> Unit, stop: () -> Unit,
-    refreshOutcomes: () -> Unit = {}, openOutcomes: (AppOutcomeFilter) -> Unit = {}) {
+    refreshOutcomes: () -> Unit = {}, openOutcomes: (AppOutcomeFilter) -> Unit = {}, performance: () -> Unit = {}) {
     val c = LocalPrototypeColors.current; val setup = state.setup
     val connected = state.device != null
     val installing = state.busy && state.activeTask in setOf("INSTALL_APK", "DOWNLOAD_QUIETTV", "PREPARE_INSTALL", "PREPARE_HOME", "READ_SETUP", "CONFIGURE_HOME")
@@ -122,6 +122,7 @@ import home.quiet.mobile.results.AppOutcomeFilter
     state.appOutcomes?.takeIf { complete }?.let { summary ->
         QtGap(QtSpacing.Section)
         HomeAppOutcomes(summary, connected, state.busy || state.deviceListBusy, refreshOutcomes, openOutcomes)
+        HomePerformance(state,performance)
     }
 }
 @Composable private fun ByteProgress(fraction: Float, modifier: Modifier) {

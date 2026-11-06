@@ -84,6 +84,8 @@ data class AssistantState(
     val appChanges: List<AppChange> = emptyList(),
     val appChangesIncomplete: Int = 0,
     val appOutcomeEvidence: AppOutcomeEvidence? = null,
+    val performanceReport: PerformanceReport? = null,
+    val performanceProgress: PerformanceProgress? = null,
     val desktopPlans: List<DesktopPlan> = emptyList(),
     val desktopJournal: DesktopJournal? = null,
     val desktopService: DesktopServiceStatus? = null,
@@ -98,6 +100,8 @@ data class AssistantState(
 ) {
     val outcomeDeviceKey get() = device?.key ?: selectedDevice?.identityKey
     val outcomeUser get() = device?.user ?: selectedDevice?.androidUser?.toIntOrNull()
+    val performance get() = performanceReport?.takeIf { it.deviceKey == outcomeDeviceKey && it.user == outcomeUser &&
+        (device == null || device.uniqueIdentity && it.fingerprintHash == device.fingerprintHash) }
     val appOutcomes: AppOutcomeSummary? get() {
         val key = outcomeDeviceKey ?: return null
         val user = outcomeUser ?: return null
@@ -133,6 +137,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     private val app = application as QuietApplication
     private val dao = app.database.assistantDao()
     private val outcomeStore = AppOutcomeStore(dao)
+    private val performanceStore = PerformanceStore(dao)
     private val mutable = MutableStateFlow(AssistantState())
     val state = mutable.asStateFlow()
     private val discovery = DeviceDiscovery(app)
@@ -193,6 +198,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                 connectionStatus = if (stored.first.any { r -> r.state == "UNKNOWN" && r.writeOperation && r.deviceKey == selected?.identityKey }) ConnectionStatus.Pending else it.connectionStatus) }
             val outcomes = withContext(Dispatchers.IO) { outcomeStore.records() to selected?.androidUser?.toIntOrNull()?.let { user -> outcomeStore.load(selected.identityKey, user) } }
             mutable.update { it.copy(appChanges = outcomes.first.changes, appChangesIncomplete = outcomes.first.incomplete, appOutcomeEvidence = outcomes.second) }
+            val performance = withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { performanceStore.recovered(selected.identityKey,it) } }
+            mutable.update { if (it.outcomeDeviceKey == selected?.identityKey) it.copy(performanceReport=performance) else it }
             val remote = withContext(Dispatchers.IO) { selected?.let { remoteForDevice(it.identityKey) } }
             mutable.update { if (it.selectedDevice?.identityKey == selected?.identityKey) it.copy(remoteBinding = remote) else it }
             val ai = withContext(Dispatchers.IO) { val config = dao.item("ai-config")?.json?.let { runCatching { AiConfig.parse(it) }.getOrNull() }; val key = config?.let { runCatching { SecretStore(app).read(it.credentialName) }.getOrNull() }; val has = key!=null; key?.fill(0); val search=runCatching{SecretStore(app).read(WebResearch.CREDENTIAL)}.getOrNull();val hasSearch=search!=null;search?.fill(0); AiState(config=config,hasKey=has,hasSearchKey=hasSearch,session=selected?.let{loadAgent(it.identityKey)}) }
@@ -236,7 +243,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                     Triple(restored.first, restored.second, key?.let(::remoteForDevice))
                 }
                 val outcome = withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { user -> outcomeStore.load(selected.identityKey, user) } }
-                mutable.update { it.copy(selectedDevice = selected, remoteBinding = result.third, setup = null, artifact = null, appDetails = null, appOutcomeEvidence = outcome,
+                val performance = withContext(Dispatchers.IO) { selected?.androidUser?.toIntOrNull()?.let { performanceStore.recovered(selected.identityKey,it) } }
+                mutable.update { it.copy(selectedDevice = selected, remoteBinding = result.third, setup = null, artifact = null, appDetails = null, appOutcomeEvidence = outcome, performanceReport=performance,performanceProgress=null,
                     personalLink = PersonalLink(), ai = it.ai.copy(answer = "", targetKey = null, session = null, proposal = null, routes = null, handoff = null),
                     preferences = it.preferences.copy(personal = result.first ?: PersonalSettings(), personalPreviewAvailable = true,
                         personalDirty = result.second, personalReadAt = 0, personalSource = ""), deviceListBusy = false) }
@@ -316,7 +324,10 @@ class AssistantViewModel internal constructor(application: Application, private 
         if (!mutable.value.personalSettingsReady || mutable.value.busy) return
         viewModelScope.launch { app.preferences.setLive(value) }
     }
-    fun setUiActive(value: Boolean) { uiActive = value; if (!value) personalLiveJob?.cancel() }
+    fun setUiActive(value: Boolean) { uiActive = value; if (!value) {
+        personalLiveJob?.cancel()
+        if (mutable.value.activeTask == "MEASURE_PERFORMANCE") disconnect("测量已中断，请回到前台后重新发起")
+    } }
     private fun schedulePersonal() {
         personalLiveJob?.cancel()
         if (!uiActive || !mutable.value.preferences.live || !mutable.value.personalSettingsReady || personalFields.isEmpty()) return
@@ -1026,7 +1037,9 @@ class AssistantViewModel internal constructor(application: Application, private 
                     if (result.uniqueIdentity) outcomeStore.refresh(session, result) { coroutineContext.ensureActive() } else null
                 }
                 ensureActive()
+                val performance = withContext(Dispatchers.IO) { if (result.uniqueIdentity) performanceStore.recovered(result.key,result.user) else null }
                 mutable.update { it.copy(device = result,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
+                mutable.update { it.copy(performanceReport=performance,performanceProgress=null) }
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
             catch (failure: Exception) {
                 session.close()
@@ -1669,9 +1682,12 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val records = dao.tasks(); val changes = outcomeStore.records();val pending=dao.pendingDesktopWrites(device.key,device.user)
                     val target = mutable.value.let { it.outcomeDeviceKey to it.outcomeUser }
                     val evidence = target.first?.let { key -> target.second?.let { user -> outcomeStore.load(key, user) } }
+                    val performance = target.first?.let { key -> target.second?.let { user -> performanceStore.load(key,user) } }
                     mutable.update { it.copy(records = records,pendingDesktopTasks=if(it.device==null || it.device.key==device.key)pending else it.pendingDesktopTasks,
                         appChanges = changes.changes, appChangesIncomplete = changes.incomplete,
                         appOutcomeEvidence = if (it.outcomeDeviceKey == target.first && it.outcomeUser == target.second) evidence else it.appOutcomeEvidence,
+                        performanceReport = if (it.outcomeDeviceKey == target.first && it.outcomeUser == target.second) performance else it.performanceReport,
+                        performanceProgress = if(kind=="MEASURE_PERFORMANCE" && it.performanceProgress?.reportId==performance?.id) null else it.performanceProgress,
                         connectionStatus = if (sent && !finished && it.device == null && it.connectionStatus in setOf(ConnectionStatus.Disconnected, ConnectionStatus.Interrupted)) ConnectionStatus.Pending else it.connectionStatus) }
                 }
                 if(agent!=null && id!=null)viewModelScope.launch { finishAgentNative(agent,id!!) }
@@ -1783,6 +1799,45 @@ class AssistantViewModel internal constructor(application: Application, private 
             }, apply = { files -> mutable.update { it.copy(files = files, filesRead = true, fileDirectory = RemotePaths.DOWNLOAD) } })
     }
     fun foregroundTaskId(): String? = app.foregroundTransfer?.id
+    fun newPerformanceComparison() {
+        val state=mutable.value;val d=state.device ?: return
+        if(state.busy || state.deviceListBusy || !state.ready)return
+        mutable.update { it.copy(busy=true,activeTask="NEW_COMPARISON",operationRevision=it.operationRevision+1,error=null) }
+        viewModelScope.launch {
+            try {
+                val report=withContext(Dispatchers.IO){performanceStore.create(d)}
+                mutable.update { if(it.device?.key==d.key && it.device.user==d.user)it.copy(performanceReport=report) else it }
+            } catch(e:Exception) { mutable.update { it.copy(error=errorMessage(e)) } }
+            finally { mutable.update { it.copy(busy=false,activeTask=null) } }
+        }
+    }
+    fun collectPerformance(baseline:Boolean,scene:PerformanceScene) {
+        personalLiveJob?.cancel()
+        execute("MEASURE_PERFORMANCE","采集桌面性能",summary="性能数据已保存  未修改电视",
+            work={session,d,controls ->
+                if(!d.uniqueIdentity || d.fingerprintHash.isBlank())throw TaskPreconditionException("缺少稳定设备身份，暂不能建立对比")
+                val previous=performanceStore.load(d.key,d.user) ?: performanceStore.create(d)
+                if(previous.fingerprintHash!=d.fingerprintHash)throw TaskPreconditionException("固件身份不同，请开始新的对比")
+                val report=try { performanceStore.begin(previous,baseline) } catch(e:IllegalArgumentException){throw TaskPreconditionException(e.message ?: "请开始新的对比")}
+                val watermark=dao.latestSentWrite(d.key,d.user)
+                val revision=mutable.value.setup?.takeIf { it.deviceKey==d.key }?.revision.orEmpty()
+                mutable.update { it.copy(performanceReport=report,performanceProgress=PerformanceProgress(report.id,"正在核对桌面与场景")) }
+                try {
+                    val sample=session.performanceDeadline {
+                        PerformanceCollector(AdbPerformanceSource(session,d)).collect(d,scene,revision,watermark,{
+                            controls.checkActive()
+                            require(client===session && mutable.value.device?.key==d.key && mutable.value.device?.user==d.user) { "目标已变化，本轮未保存" }
+                            require(dao.latestSentWrite(d.key,d.user)==watermark) { "测量期间有新的操作，本轮未保存" }
+                        },{stage -> mutable.update { if(it.performanceProgress?.reportId==report.id)it.copy(phase=stage,performanceProgress=PerformanceProgress(report.id,stage)) else it }})
+                    }
+                    performanceStore.finish(report,sample)
+                } catch(e:Exception) {
+                    performanceStore.interrupt(d.key,d.user,report.id,if(e is CancellationException)"测量已中断，原数据保留" else errorMessage(e))
+                    when(e) { is CancellationException -> throw e; is IllegalArgumentException, is IllegalStateException, is CommandRejectedException -> throw TaskPreconditionException(e.message ?: "场景无法核对，请调整后重试"); else -> throw e }
+                }
+            },apply={report -> mutable.update { if(it.outcomeDeviceKey==report.deviceKey && it.outcomeUser==report.user)it.copy(performanceReport=report) else it }})
+    }
+    fun cancelPerformance() { if(mutable.value.activeTask=="MEASURE_PERFORMANCE")disconnect("测量已取消，原数据保留") }
     fun disconnect(reason: String = "已断开手机连接", intentional: Boolean = true) {
         phoneEpoch++
         stopAi()

@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,9 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     val bodyScroll = when (route) { "home" -> homeScroll; "apps" -> appsScroll; else -> routeScroll }
     val history = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf<String>() }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    var performanceReturn by rememberSaveable { mutableStateOf<String?>(null) }
+    val performanceDrafts=rememberSaveableStateHolder()
+    fun openPerformance() { performanceReturn=sheet;sheet="performance" }
     var connectionSource by rememberSaveable { mutableStateOf<String?>(null) }
     var connectionDirectory by rememberSaveable { mutableStateOf(home.quiet.mobile.adb.RemotePaths.DOWNLOAD) }
     var connectionTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -214,6 +218,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             val source = connectionSource
             connectionSource = null
             val flowVisible = sheet in setOf("home-connect", "home-authorize", "home-guide")
+            if (source == "performance") { if(flowVisible)sheet="performance"; return@LaunchedEffect }
             if (flowVisible) sheet = if (route == "home" && source == "home") "home-plan" else null
             if (route != source) return@LaunchedEffect
             when {
@@ -233,6 +238,8 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         if (appOutcomeTarget != null && appOutcomeTarget != target) {
             appFilter = "全部"; appOutcomeName = null; outcomesFromHome = false; appPackage = ""
             if (route == "app-detail") navigate("apps")
+            if(sheet=="performance")sheet=null
+            performanceReturn=null
         }
         appOutcomeTarget = target
     }
@@ -352,7 +359,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
                     if (route in setOf("apps", "app-recommendations", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
-                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) }, { model.readAppOutcomes() }, ::openOutcomes)
+                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) }, { model.readAppOutcomes() }, ::openOutcomes, ::openPerformance)
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
                         "apps" -> AppListScreen(state, { if (appOutcomeFilter != null) model.readAppOutcomes() else model.readApps() },
@@ -361,7 +368,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                             appFilter, { appFilter = it; appOutcomeName = null; if (it != "已处理" && !state.appsRead && state.device != null) model.readApps() }, appOutcomeFilter,
                             { appOutcomeName = null; appFilter = "已处理" }, if (outcomesFromHome) ({ back() }) else null)
                         "app-recommendations" -> AppRecommendationsScreen(state,model,{appPackage=it;if(!state.busy)model.readApp(it);go("app-detail")},{go("connect")})
-                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") })
+                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") }, ::openPerformance)
                         "files" -> FilesScreen(state, model, { go("file-transfers") }, { go("connect") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
@@ -412,7 +419,10 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 }
             }
         }
-        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") })
+        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") }, ::openPerformance)
+        if(sheet=="performance")performanceDrafts.SaveableStateProvider("performance:${state.outcomeDeviceKey}:${state.outcomeUser}") {
+            PerformanceSheet(state,model,{sheet=performanceReturn;performanceReturn=null},{initializeConnection("performance");sheet="home-connect"})
+        }
         if (sheet == "devices") QtSheet("你的电视", "选择电视进行管理，左滑移除设备。", { sheet = null }) {
             fun choose(key: String?) {
                 val previousDirectory = state.fileDirectory

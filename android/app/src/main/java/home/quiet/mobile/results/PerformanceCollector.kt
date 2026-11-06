@@ -41,18 +41,24 @@ class PerformanceCollector internal constructor(private val source: PerformanceS
         waitFor(15_000); guard()
         fun metric(read: () -> Double): PerformanceMetric = try { PerformanceMetric(read(), "") }
             catch (_: CommandRejectedException) { PerformanceMetric(reason = "不支持") }
+            catch (_: PerformanceQueryUnavailable) { PerformanceMetric(reason = "响应不完整") }
+            catch (_: ArithmeticException) { PerformanceMetric(reason = "数值超限") }
             catch (e: PerformanceUnavailable) { PerformanceMetric(reason = e.message ?: "无法核对") }
-        val ticks = mutableListOf<CpuTicks>(); var cpuReason: String? = null
+        val ticks = mutableListOf<CpuTicks>(); var cpuReason: String? = null;var lastCpuAt:Long?=null
+        var cpuIntervalsValid=true
         fun readCpu() { if (cpuReason == null) {
-            try { ticks += PerformanceParsing.cpu(q(PerformanceQuery.CPU)) }
+            try { ticks += PerformanceParsing.cpu(q(PerformanceQuery.CPU));val at=monotonic()
+                if(lastCpuAt!=null && at-lastCpuAt!! !in 1000..2500)cpuIntervalsValid=false
+                lastCpuAt=at }
             catch (_: CommandRejectedException) { cpuReason = "不支持" }
+            catch (_: PerformanceQueryUnavailable) { cpuReason = "响应不完整" }
             catch (e: PerformanceUnavailable) { cpuReason = e.message }
         } }
         progress("采集 CPU  0 / 10 秒")
         readCpu(); val cpuStarted = monotonic()
         repeat(10) { index -> waitFor(1000); guard(); readCpu(); progress("采集 CPU  ${index + 1} / 10 秒") }
         val cpuDuration = monotonic() - cpuStarted
-        val cpu = if (cpuReason != null) PerformanceMetric(reason = cpuReason!!) else if (cpuDuration !in 10_000..20_000) PerformanceMetric(reason = "采样间隔过长") else metric { PerformanceParsing.cpuPercent(ticks) }
+        val cpu = if (cpuReason != null) PerformanceMetric(reason = cpuReason!!) else if (!cpuIntervalsValid || cpuDuration !in 10_000..20_000) PerformanceMetric(reason = "采样间隔无效") else metric { PerformanceParsing.cpuPercent(ticks) }
         val memory = mutableListOf<PerformanceMetric>(); val pss = mutableListOf<PerformanceMetric>()
         var processScope = emptyList<DesktopProcess>()
         repeat(3) { index ->

@@ -27,7 +27,7 @@ import home.quiet.mobile.task.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit, connect: () -> Unit = {}) {
+@Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit, connect: () -> Unit = {}, performance: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
     val detail = state.appDetails?.takeIf { it.state.packageName == pkg && it.deviceKey == state.device?.key }
     val changes = state.appChanges.filter { it.deviceKey == state.outcomeDeviceKey && it.user == state.outcomeUser && it.pkg == pkg }
@@ -89,6 +89,7 @@ import kotlinx.coroutines.withContext
         QtNotice(listOf(recommendation.purpose,recommendation.impact,recommendation.reason,recommendation.source,recommendation.recovery).joinToString("\n"))
         if (detail.eligibility.reasons.isNotEmpty()) { QtGap(QtSpacing.Related); QtNotice(detail.eligibility.reasons.joinToString("\n"), true) }
         QtGap()
+        PerformanceBaselinePrompt(state,performance)
         Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         if (AppAction.OPEN in actions && archive?.launchers?.isNotEmpty() == true) QtButton("打开应用", enabled = enabled) { confirm(AppAction.OPEN) }
         if (AppAction.STOP in actions) QtButton("结束运行", secondary = true, enabled = enabled) { confirm(AppAction.STOP) }
