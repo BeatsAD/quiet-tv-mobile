@@ -45,6 +45,7 @@
 - [开发与协作规则](AGENTS.md)
 - [完整功能设计](docs/FUNCTIONAL_DESIGN.zh-CN.md)
 - [具体开发方案与里程碑](docs/DEVELOPMENT_PLAN.zh-CN.md)
+- [优化成果与性能前后对比开发方案](docs/OPTIMIZATION_RESULTS_PLAN.zh-CN.md)
 - [视觉、交互与 Android 设计规范](docs/DESIGN_SPEC.zh-CN.md)
 - [开发 APK 所需准备、当前缺口与放行条件](docs/APK_READINESS.zh-CN.md)
 - [Android 工程与构建](android/README.md)
