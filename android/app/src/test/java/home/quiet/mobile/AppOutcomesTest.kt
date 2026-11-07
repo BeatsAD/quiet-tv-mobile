@@ -122,4 +122,18 @@ class AppOutcomesTest {
         val rechecked = summarize(listOf(c), listOf(observation(c).copy(checkedAt = 12000)), listOf(task(c), install))
         assertEquals(1, rechecked.disabledItems.size)
     }
+    @Test fun sameVersionDifferentSignerOverridesHistoricalSourceAndEnabledState() {
+        val c = change(source = "USER")
+        val identity = AppOutcomes.identity(c, listOf("b".repeat(64)), c.version)
+        val result = summarize(listOf(c), listOf(observation(c).copy(identity = identity)))
+        assertEquals(AppOutcomeIdentity.MISMATCH, identity)
+        assertTrue(result.disabledItems.isEmpty()); assertEquals(setOf(c.pkg), result.pendingPackages)
+        assertEquals(AppOutcomeIdentity.MATCH, AppOutcomes.identity(c, c.signers, c.version))
+        assertEquals(AppOutcomeIdentity.UNKNOWN, AppOutcomes.identity(c, null, c.version))
+    }
+    @Test fun identityConflictAlsoBlocksPreinstalledRemoval() {
+        val c = change(action = "UNINSTALL")
+        val result = summarize(listOf(c), listOf(observation(c).copy(identity = AppOutcomeIdentity.MISMATCH)))
+        assertTrue(result.removedItems.isEmpty()); assertEquals(1, result.pendingCount)
+    }
 }

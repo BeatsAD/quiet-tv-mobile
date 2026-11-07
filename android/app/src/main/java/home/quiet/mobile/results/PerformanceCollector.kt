@@ -20,7 +20,14 @@ class PerformanceCollector internal constructor(private val source: PerformanceS
         active: () -> Unit, progress: (String) -> Unit): PerformanceSample {
         val began = now(); val clock = monotonic()
         fun check() { active(); if (monotonic() - clock >= 60_000) unavailable("测量超时，原结果保留") }
-        fun waitFor(ms: Long) { val until = monotonic() + ms; while (monotonic() < until) { check(); sleep(minOf(100, until - monotonic()).coerceAtLeast(1)) }; check() }
+        fun waitFor(ms: Long, monitor: () -> Unit = {}) {
+            val until = monotonic() + ms; var next = monotonic() + 1000
+            while (monotonic() < until) {
+                check(); sleep(minOf(100, until - monotonic()).coerceAtLeast(1)); check()
+                if (monotonic() >= next) { monitor(); next = monotonic() + 1000 }
+            }
+            check()
+        }
         fun q(query: PerformanceQuery, pkg: String = "", pid: Int = 0): String { check(); return source.query(query, target.user, pkg, pid).also { check() } }
         fun identity() { check(); val d = source.identity(); require(d.uniqueIdentity && d.key == target.key && d.user == target.user && d.fingerprintHash == target.fingerprintHash) { "设备、用户或固件已变化，本轮未保存" } }
         identity()
@@ -38,7 +45,7 @@ class PerformanceCollector internal constructor(private val source: PerformanceS
         }
         val version = packageVersion()
         progress("静置等待 15 秒，请勿操作电视")
-        waitFor(15_000); guard()
+        waitFor(15_000, ::guard); guard()
         fun metric(read: () -> Double): PerformanceMetric = try { PerformanceMetric(read(), "") }
             catch (_: CommandRejectedException) { PerformanceMetric(reason = "不支持") }
             catch (_: PerformanceQueryUnavailable) { PerformanceMetric(reason = "响应不完整") }
@@ -66,15 +73,18 @@ class PerformanceCollector internal constructor(private val source: PerformanceS
             memory += metric { PerformanceParsing.available(q(PerformanceQuery.MEMORY)).toDouble() }
             pss += metric {
                 val uid = PerformanceParsing.uid(q(PerformanceQuery.PACKAGE_UIDS), desktop, target.user)
-                val processes = PerformanceParsing.processes(q(PerformanceQuery.PROCESSES), desktop, uid)
+                fun processes() = PerformanceParsing.processes(q(PerformanceQuery.PROCESSES), desktop, uid).map { p ->
+                    p.copy(startTicks = PerformanceParsing.startTicks(q(PerformanceQuery.PROCESS_STAT, pid = p.pid), p.pid))
+                }
+                val processes = processes()
                 if (processScope.isNotEmpty() && processScope != processes) unavailable("进程已变化")
                 processScope = processes
                 var total = 0L
                 processes.forEach { p -> total = Math.addExact(total, PerformanceParsing.pss(q(PerformanceQuery.PSS, pid = p.pid), p)) }
-                if (PerformanceParsing.processes(q(PerformanceQuery.PROCESSES), desktop, uid) != processes) unavailable("进程已变化")
+                if (processes() != processes) unavailable("进程已变化")
                 total.toDouble()
             }
-            if (index < 2) waitFor(2000)
+            if (index < 2) waitFor(2000, ::guard)
         }
         identity(); guard()
         require(PerformanceParsing.home(q(PerformanceQuery.HOME)) == desktop && packageVersion() == version) { "桌面身份已变化，本轮未保存" }

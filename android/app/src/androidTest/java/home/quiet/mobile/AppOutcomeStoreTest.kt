@@ -59,6 +59,21 @@ class AppOutcomeStoreTest {
             assertNull(store.load(d.key, 0)); assertNull(store.load("other-tv", d.user))
         } finally { db.close() }
     }
+    @Test fun identityConflictPersistsUntilExplicitMatchAndLegacyCacheStaysUnknown() {
+        val db=database()
+        try {
+            val store=AppOutcomeStore(db.assistantDao());val c=change()
+            val d=DeviceSnapshot(c.deviceKey,"qa","fixture",31,"12","arm64-v8a",c.user,Endpoint("127.0.0.1",1),1,true)
+            val state=PackageState(c.pkg,true,true,7,"1",3,false,emptyList())
+            val conflict=store.observe(d,c,state,identity=AppOutcomeIdentity.MISMATCH)
+            assertEquals(AppOutcomeIdentity.MISMATCH,store.load(d.key,d.user)!!.observations.single().identity)
+            assertEquals(AppOutcomeIdentity.MISMATCH,store.observe(d,c,null).observations.single().identity)
+            assertEquals(AppOutcomeIdentity.MATCH,store.observe(d,c,state,"SYSTEM",AppOutcomeIdentity.MATCH).observations.single().identity)
+            val legacy=JSONObject(AppOutcomeStore.json(conflict)).put("schema",1)
+            legacy.getJSONArray("observations").getJSONObject(0).remove("identity")
+            assertEquals(AppOutcomeIdentity.UNKNOWN,AppOutcomeStore.parse(legacy.toString()).observations.single().identity)
+        } finally { db.close() }
+    }
     @Test fun refreshUsesOnlyFixedReadQueriesAndNeverUploadsHelperOrMutatesPackages() {
         val db = database(); val executor = Executors.newSingleThreadExecutor()
         try {
@@ -104,10 +119,13 @@ class AppOutcomeStoreTest {
                 AdbClient().use { client ->
                     val key = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
                     client.connect(endpoint, AdbIdentity(key)) {}
-                    val store = AppOutcomeStore(dao); val e = store.refresh(client, device) {}
+                    val store = AppOutcomeStore(dao)
+                    store.observe(device,disabled,PackageState(disabled.pkg,true,true,7,"1",3,false,emptyList()),identity=AppOutcomeIdentity.MISMATCH)
+                    val e = store.refresh(client, device) {}
                     val result = AppOutcomes.summarize(store.records().changes, dao.tasks(), device.key, 10, e)
                     assertEquals(listOf(removed.pkg), result.removedItems.map { it.pkg })
-                    assertEquals(listOf(disabled.pkg), result.disabledItems.map { it.pkg })
+                    assertTrue(result.disabledItems.isEmpty());assertEquals(setOf(disabled.pkg),result.pendingPackages)
+                    assertEquals(AppOutcomeIdentity.MISMATCH,e.observations.single { it.pkg==disabled.pkg }.identity)
                 }
                 future.get(5, TimeUnit.SECONDS)
                 assertEquals(8, requests.size)

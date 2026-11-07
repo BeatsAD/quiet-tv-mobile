@@ -52,7 +52,7 @@ class PerformanceStore(private val dao: AssistantDao) {
         private fun metric(m:PerformanceMetric)=JSONObject().put("value",m.value ?: JSONObject.NULL).put("reason",m.reason)
         private fun sample(s:PerformanceSample)=JSONObject().put("startedAt",s.startedAt).put("endedAt",s.endedAt).put("boot",s.boot)
             .put("scene",JSONObject().put("mode",s.scene.mode).put("wallpaper",s.scene.wallpaper)).put("desktop",s.desktop).put("desktopVersion",s.desktopVersion)
-            .put("processes",JSONArray(s.processes.map { JSONObject().put("pid",it.pid).put("uid",it.uid).put("name",it.name) })).put("setupRevision",s.setupRevision)
+            .put("processes",JSONArray(s.processes.map { JSONObject().put("pid",it.pid).put("uid",it.uid).put("name",it.name).put("startTicks",it.startTicks ?: JSONObject.NULL) })).put("setupRevision",s.setupRevision)
             .put("cpu",metric(s.cpu)).put("available",metric(s.available)).put("pss",metric(s.pss)).put("writeTaskId",s.writeTaskId).put("method",s.method)
         fun json(r:PerformanceReport)=JSONObject().put("schema",1).put("id",r.id).put("deviceKey",r.deviceKey).put("fingerprintHash",r.fingerprintHash).put("user",r.user)
             .put("createdAt",r.createdAt).put("baseline",r.baseline?.let(::sample) ?: JSONObject.NULL).put("after",r.after?.let(::sample) ?: JSONObject.NULL)
@@ -67,7 +67,7 @@ class PerformanceStore(private val dao: AssistantDao) {
             val start=j.getLong("startedAt");val end=j.getLong("endedAt");require(start>=0 && end>=start)
             return PerformanceSample(start,end,j.getString("boot").also { require(it.length<=64) },PerformanceScene(scene.getString("mode"),scene.getString("wallpaper")),
                 PackageState.packageName(j.getString("desktop")),j.getLong("desktopVersion"),
-                (0 until processes.length()).map { i -> processes.getJSONObject(i).let { p -> DesktopProcess(p.getInt("pid").also { require(it>0) },p.getInt("uid").also { require(it>=0) },p.getString("name").also { require(it.length<=256) }) } },
+                (0 until processes.length()).map { i -> processes.getJSONObject(i).let { p -> DesktopProcess(p.getInt("pid").also { require(it>0) },p.getInt("uid").also { require(it>=0) },p.getString("name").also { require(it.length<=256) },if(p.isNull("startTicks"))null else p.getLong("startTicks").also { require(it>0) }) } },
                 j.getString("setupRevision"),metric(j.getJSONObject("cpu"),true),metric(j.getJSONObject("available")),metric(j.getJSONObject("pss")),j.getLong("writeTaskId"),j.getString("method"))
         }
         fun parse(raw:String):PerformanceReport {

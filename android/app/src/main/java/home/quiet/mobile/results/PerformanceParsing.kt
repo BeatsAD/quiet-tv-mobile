@@ -64,6 +64,15 @@ object PerformanceParsing {
         if (own.size > 32 || own.any { it.name != pkg && !it.name.startsWith("$pkg:") }) unavailable("进程无法明确归属")
         return own.sortedBy { it.pid }
     }
+    fun startTicks(raw: String, pid: Int): Long {
+        val line = raw.trim()
+        val end = line.lastIndexOf(')')
+        if (!line.startsWith("$pid (") || end < 0 || '\n' in line || '\r' in line) unavailable("进程启动标识无法核对")
+        // comm (field 2) can contain spaces and parentheses; fields after its final ')' start with state (3).
+        val fields = line.substring(end + 1).trim().split(Regex("\\s+"))
+        if (fields.size < 20 || !fields[0].matches(Regex("[A-Za-z]"))) unavailable("进程启动标识无法核对")
+        return fields[19].toLongOrNull()?.takeIf { it > 0 } ?: unavailable("进程启动标识无法核对")
+    }
     fun pss(raw: String, process: DesktopProcess): Long {
         if (!raw.contains("** MEMINFO in pid ${process.pid} [${process.name}] **")) unavailable("进程已变化")
         val summary = Regex("(?m)^\\s*TOTAL PSS:\\s*([0-9]+)").findAll(raw).toList().singleOrNull()?.groupValues?.get(1)?.toLongOrNull()

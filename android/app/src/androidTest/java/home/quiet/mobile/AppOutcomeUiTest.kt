@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assume.assumeTrue
 
 /** UI state is injected in memory. The fake television has no transport; no TV connection or writes. */
 class AppOutcomeUiTest {
@@ -45,6 +46,61 @@ class AppOutcomeUiTest {
         ui.waitForIdle()
         val image = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         java.io.File(ui.activity.cacheDir, name).outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; image.recycle()
+    }
+    @Test fun installedTalkBackCanFocusAndActivateTheRemovedCount() {
+        val instrumentation=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        assumeTrue("Requires an explicitly enabled phone TalkBack session",androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("talkback")=="true")
+        val automation=instrumentation.getUiAutomation(android.app.UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val flow=flow();val before=flow.value
+        try {
+            val manager=ui.activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+            ui.waitUntil(10000) { manager.isTouchExplorationEnabled && manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_SPOKEN).any { it.id.contains("com.google.android.marvin.talkback") } }
+            automation.waitForIdle(1000,10000)
+            val root=automation.rootInActiveWindow
+            if(root?.packageName?.toString()?.endsWith("permissioncontroller")==true && root.findAccessibilityNodeInfosByText("Android 无障碍套件").isNotEmpty()) {
+                // Dismiss TalkBack's first-run notification request without granting another permission.
+                automation.injectInputEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_BACK),true)
+                automation.injectInputEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_BACK),true)
+                automation.waitForIdle(500,10000)
+            }
+            ui.runOnUiThread { flow.value=fixture(before) }
+            removed().performScrollTo();ui.waitForIdle()
+            val label="预装已移除  1 个  查看对应名单"
+            fun node():android.view.accessibility.AccessibilityNodeInfo? {
+                val queue=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
+                automation.rootInActiveWindow?.let(queue::add)
+                var visited=0
+                while(queue.isNotEmpty() && visited++<512) {
+                    val n=queue.removeFirst()
+                    if(n.contentDescription?.toString()==label) {
+                        // Compose exposes the description as a child of the actionable button.
+                        var actionNode=n
+                        while(!actionNode.isClickable)actionNode=actionNode.parent ?: return null
+                        return actionNode
+                    }
+                    repeat(n.childCount) { index -> n.getChild(index)?.let(queue::add) }
+                }
+                return null
+            }
+            ui.waitUntil(10000) { node()!=null }
+            assertTrue(node()!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+            ui.waitUntil(5000) { automation.rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)==node() }
+            val focused=node()!!
+            instrumentation.sendStatus(0,android.os.Bundle().apply {
+                putString("accessibility_node", "window=${automation.rootInActiveWindow?.packageName} clickable=${focused.isClickable} enabled=${focused.isEnabled} actions=${focused.actionList} parent=${focused.parent?.actionList} busy=${flow.value.busy}")
+            })
+            val clicked=focused.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+            instrumentation.sendStatus(0,android.os.Bundle().apply { putBoolean("accessibility_click_returned",clicked) })
+            assertTrue(clicked)
+            val screenshot=automation.takeScreenshot()
+            java.io.File(ui.activity.cacheDir,"qa-talkback-after-action.png").outputStream().use { screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) };screenshot.recycle()
+            ui.onNodeWithText("已移除预装  1 个").performScrollTo().assertIsDisplayed();ui.onNodeWithText("移除应用").assertExists();ui.onNodeWithText("停用应用").assertDoesNotExist()
+            capture("qa-talkback-removed.png")
+            assertNull(AssistantViewModel::class.java.getDeclaredField("client").apply { isAccessible=true }.let { field ->
+                var client:Any?=null;ui.activityRule.scenario.onActivity { client=field.get(ViewModelProvider(it)[AssistantViewModel::class.java]) };client
+            })
+            ui.onNodeWithText("返回电视").performClick()
+        } finally { ui.runOnUiThread { flow.value=before } }
     }
 
     @Test fun homeShowsOnlyImplementedOutcomesInBothThemes() {

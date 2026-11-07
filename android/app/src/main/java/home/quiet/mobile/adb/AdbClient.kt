@@ -110,6 +110,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
             PerformanceQuery.PROCESSES -> "ps -A -o UID,PID,NAME"
             PerformanceQuery.PSS -> { require(pid in 1..4194304); "dumpsys meminfo $pid" }
             PerformanceQuery.PACKAGE -> "dumpsys package ${PackageState.packageName(pkg)}"
+            PerformanceQuery.PROCESS_STAT -> { require(pid in 1..4194304); "cat /proc/$pid/stat" }
         }
         return try { checked(command, query.limit) } catch(e:IllegalArgumentException) {
             if(e.message=="ADB 响应大小超限")throw PerformanceQueryUnavailable() else throw e

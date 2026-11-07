@@ -1089,9 +1089,10 @@ class AssistantViewModel internal constructor(application: Application, private 
     private fun observeAppOutcome(device: DeviceSnapshot, pkg: String, details: AppDetails?) {
         val latest = AppOutcomes.latest(appChanges(), dao.tasks(), device.key, device.user).firstOrNull { it.pkg == pkg } ?: return
         if (latest.status != "APPLIED" || latest.action !in setOf("DISABLE", "UNINSTALL")) return
-        val verified = if (details?.archive?.signers == latest.signers && details.state.versionCode == latest.version)
+        val identity = AppOutcomes.identity(latest, details?.archive?.signers, details?.state?.versionCode)
+        val verified = if (identity == AppOutcomeIdentity.MATCH && details != null)
             if (details.state.system) "SYSTEM" else "USER" else "UNKNOWN"
-        outcomeStore.observe(device, latest, details?.state, verified)
+        outcomeStore.observe(device, latest, details?.state, verified, identity)
     }
     fun readAppOutcomes() = execute("READ_APP_OUTCOMES", "核对已处理应用", summary = "已核对当前用户的处理记录与应用状态  未修改电视应用",
         work = { session, device, controls ->
@@ -1827,13 +1828,16 @@ class AssistantViewModel internal constructor(application: Application, private 
     fun newPerformanceComparison() {
         val state=mutable.value;val d=state.device ?: return
         if(state.busy || state.deviceListBusy || !state.ready)return
-        mutable.update { it.copy(busy=true,activeTask="NEW_COMPARISON",operationRevision=it.operationRevision+1,error=null) }
+        val revision=state.operationRevision+1
+        fun current(s:AssistantState)=s.operationRevision==revision && s.activeTask=="NEW_COMPARISON" &&
+            s.device?.key==d.key && s.device.user==d.user && s.device.fingerprintHash==d.fingerprintHash
+        mutable.update { it.copy(busy=true,activeTask="NEW_COMPARISON",operationRevision=revision,error=null) }
         viewModelScope.launch {
             try {
                 val report=withContext(Dispatchers.IO){performanceStore.create(d)}
-                mutable.update { if(it.device?.key==d.key && it.device.user==d.user)it.copy(performanceReport=report) else it }
-            } catch(e:Exception) { mutable.update { it.copy(error=errorMessage(e)) } }
-            finally { mutable.update { it.copy(busy=false,activeTask=null) } }
+                mutable.update { if(current(it))it.copy(performanceReport=report) else it }
+            } catch(e:Exception) { if(e is CancellationException)throw e;mutable.update { if(current(it))it.copy(error=errorMessage(e)) else it } }
+            finally { mutable.update { if(current(it))it.copy(busy=false,activeTask=null) else it } }
         }
     }
     fun collectPerformance(baseline:Boolean,scene:PerformanceScene) {

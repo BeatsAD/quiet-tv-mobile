@@ -14,11 +14,16 @@ data class AppOutcomeSummary(val removedItems: List<AppOutcomeItem> = emptyList(
 }
 
 /** Each observation is bound to the exact change it checked; old cache cannot validate a new write. */
+enum class AppOutcomeIdentity { UNKNOWN, MATCH, MISMATCH }
 data class AppOutcomeObservation(val pkg: String, val changeId: String, val installed: Boolean?, val enabled: Int?, val version: Long?,
-    val system: Boolean?, val checkedAt: Long, val verifiedSource: String = "UNKNOWN")
+    val system: Boolean?, val checkedAt: Long, val verifiedSource: String = "UNKNOWN", val identity: AppOutcomeIdentity = AppOutcomeIdentity.UNKNOWN)
 data class AppOutcomeEvidence(val deviceKey: String, val user: Int, val observations: List<AppOutcomeObservation>)
 
 object AppOutcomes {
+    fun identity(change: AppChange, signers: List<String>?, version: Long?): AppOutcomeIdentity =
+        if (signers.isNullOrEmpty() || version == null) AppOutcomeIdentity.UNKNOWN
+        else if (signers == change.signers && version == change.version) AppOutcomeIdentity.MATCH else AppOutcomeIdentity.MISMATCH
+
     fun latest(changes: List<AppChange>, tasks: List<TaskEntry>, deviceKey: String, user: Int): List<AppChange> {
         val sent = tasks.associateBy { it.id }
         return changes.filter { it.deviceKey == deviceKey && it.user == user && it.status != "NOT_SENT" }
@@ -38,6 +43,7 @@ object AppOutcomes {
             if (change.status != "APPLIED") { pending.add(change.pkg); continue }
             if (change.action !in setOf("UNINSTALL", "DISABLE")) continue
             val observed = observations[change.pkg]?.takeIf { it.changeId == change.id && it.checkedAt >= change.createdAt }
+            if (observed?.identity == AppOutcomeIdentity.MISMATCH) { pending.add(change.pkg); continue }
             if (observed?.installed == null) { pending.add(change.pkg); continue }
             // Installing another APK must invalidate older outcome evidence without adding RPCs to the installation transaction.
             if (tasks.any { it.kind == "INSTALL_APK" && it.sent && it.deviceKey == deviceKey && it.androidUser == user &&

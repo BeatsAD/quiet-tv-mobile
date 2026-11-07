@@ -11,7 +11,7 @@ data class PerformanceScene(val mode: String, val wallpaper: String) {
 data class PerformanceMetric(val value: Double? = null, val reason: String = "未采集") {
     init { require(value == null || value.isFinite() && value >= 0) }
 }
-data class DesktopProcess(val pid: Int, val uid: Int, val name: String)
+data class DesktopProcess(val pid: Int, val uid: Int, val name: String, val startTicks: Long? = null)
 data class PerformanceSample(val startedAt: Long, val endedAt: Long, val boot: String, val scene: PerformanceScene,
     val desktop: String, val desktopVersion: Long, val processes: List<DesktopProcess>, val setupRevision: String,
     val cpu: PerformanceMetric, val available: PerformanceMetric, val pss: PerformanceMetric,

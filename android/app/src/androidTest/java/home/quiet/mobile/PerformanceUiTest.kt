@@ -3,11 +3,20 @@ package home.quiet.mobile
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.room.Room
+import home.quiet.mobile.data.AssistantDatabase
 import home.quiet.mobile.adb.*
 import home.quiet.mobile.data.DeviceEntry
 import home.quiet.mobile.results.*
 import home.quiet.mobile.task.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -80,5 +89,37 @@ class PerformanceUiTest {
             assertFalse(f.value.busy);assertNull(f.value.activeTask)
             ui.onNodeWithText("返回").performClick()
         } finally {ui.runOnUiThread{f.value=before}}
+    }
+    @Test fun delayedNewComparisonCannotClearOrOverwriteANewerConnectionTask() {
+        val f=flow();val before=f.value
+        lateinit var model:AssistantViewModel
+        ui.activityRule.scenario.onActivity { model=ViewModelProvider(it)[AssistantViewModel::class.java] }
+        val field=AssistantViewModel::class.java.getDeclaredField("performanceStore").apply { isAccessible=true }
+        val original=field.get(model)
+        val db=Room.inMemoryDatabaseBuilder(ui.activity,AssistantDatabase::class.java).build()
+        val pool=Executors.newSingleThreadExecutor();val entered=CountDownLatch(1);val release=CountDownLatch(1)
+        var job:Job?=null
+        try {
+            val lock=pool.submit { db.runInTransaction { entered.countDown();check(release.await(10,TimeUnit.SECONDS)) } }
+            assertTrue(entered.await(10,TimeUnit.SECONDS))
+            ui.runOnUiThread {
+                field.set(model,PerformanceStore(db.assistantDao()));f.value=fixture(before)
+                val oldJobs=model.viewModelScope.coroutineContext[Job]!!.children.toSet()
+                model.newPerformanceComparison()
+                job=model.viewModelScope.coroutineContext[Job]!!.children.single { it !in oldJobs }
+                assertEquals("NEW_COMPARISON",f.value.activeTask)
+                model.disconnect()
+                f.value=f.value.copy(device=fixture(before).device,busy=true,activeTask="CONNECT",error="新任务状态",operationRevision=f.value.operationRevision+1)
+            }
+            release.countDown();lock.get(10,TimeUnit.SECONDS)
+            runBlocking { withTimeout(10000) { job!!.join() } }
+            assertTrue(f.value.busy);assertEquals("CONNECT",f.value.activeTask);assertEquals("新任务状态",f.value.error)
+            assertEquals(fixture(before).performanceReport,f.value.performanceReport)
+            assertNotNull(PerformanceStore(db.assistantDao()).load(fixture(before).device!!.key,0))
+        } finally {
+            release.countDown();runBlocking { withTimeout(10000) { job?.join() } }
+            ui.runOnUiThread { field.set(model,original);f.value=before }
+            pool.shutdownNow();db.close()
+        }
     }
 }
