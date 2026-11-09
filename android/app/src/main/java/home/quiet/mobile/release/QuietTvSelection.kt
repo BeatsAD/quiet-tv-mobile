@@ -55,6 +55,16 @@ fun SignedCatalog.select(api: Int, abis: List<String>, installed: ApkArtifact? =
     if(best.code==installed.versionCode) return ReleaseSelection(ReleaseStatus.CURRENT)
     return ReleaseSelection(ReleaseStatus.AVAILABLE,best)
 }
+/** Local selection also cannot replace a newer semantic test version with an older public build. */
+fun requireQuietTvUpgrade(candidate:ApkArtifact,installed:ApkArtifact) {
+    require(candidate.packageName==installed.packageName && candidate.versionCode>=installed.versionCode) { "安装包身份或构建号不符合覆盖条件" }
+    if(candidate.versionName==installed.versionName)return
+    val before=version(installed.versionName)
+    val after=version(candidate.versionName)
+    require(before!=null && after!=null) { "版本名称无法比较，停止覆盖，请先核对版本来源" }
+    val order=(0..3).map{after[it].compareTo(before[it])}.firstOrNull{it!=0} ?: 0
+    require(order>=0) { "安装包软件版本低于电视现有版本，停止降级" }
+}
 private fun version(value: String): List<Long>? {
     val parts=value.split('.')
     if(parts.size !in 3..4 || parts.any{it.toLongOrNull()==null || it.toLong()<0}) return null

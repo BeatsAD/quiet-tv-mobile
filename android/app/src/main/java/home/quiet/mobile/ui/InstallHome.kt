@@ -66,7 +66,7 @@ import home.quiet.mobile.results.AdKind
                     Text(if (!connected) state.connectionStatus.label else if (complete) "设置完成" else title,
                         color = if (!connected) connectionColor(state.connectionStatus, darkSurface = true) else Color(0xFFF5F7FA), fontSize = if (scene) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold)
                     if (!connected) Text(state.connectionStatus.hint, color = Color(0xFFBDC6D5), fontSize = 11.sp, textAlign = TextAlign.Center)
-                    if (connected) Text(when { complete -> "尚未读取当前电视画面"; installing -> state.phase.substringBefore("  "); setup?.configured == true -> "验证通过 ${setup.passedChecks}/4 项"; receipt!=null -> "安装已核对  可直接打开"; else -> "下一步配置桌面与权限" }, color = Color(0xFFBDC6D5), fontSize = if (scene) 10.sp else 11.sp)
+                    if (connected) Text(when { complete -> "尚未读取当前电视画面"; installing -> state.phase.substringBefore("  "); setup?.configured == true -> "验证通过 ${setup.passedChecks}/4 项"; receipt!=null -> if(receipt.canOpen) "安装已核对  可直接打开" else "安装已核对  当前不可打开"; else -> "下一步配置桌面与权限" }, color = Color(0xFFBDC6D5), fontSize = if (scene) 10.sp else 11.sp)
                     state.progress?.takeIf { installing }?.let { progress ->
                         Text("${(progress.fraction * 100).toInt()}%", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         ByteProgress(progress.fraction, Modifier.width(pictureWidth * .62f).height(4.dp))

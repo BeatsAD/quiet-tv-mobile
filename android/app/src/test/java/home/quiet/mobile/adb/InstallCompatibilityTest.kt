@@ -68,6 +68,22 @@ class InstallCompatibilityTest {
             assertThrows(OpenRejectedException::class.java){it.startApplication(component,0,31)}
         }
     }
+    @Test fun legacyFreeSpaceUsesKnownUnitsAndConservativeRoundedLowerBound() {
+        val header="Filesystem Size Used Free Blksize\n"
+        assertEquals(128L*1024*1024,legacyInstallSpace(header+"/data 1G 512M 128M 4096"))
+        assertEquals(11L*1024*1024*1024/10,legacyInstallSpace(header+"/data 2.0G 0.8G 1.2G 4096"))
+        assertEquals(0L,legacyInstallSpace(header+"/data 1.0G 1.0G 0.0M 4096"))
+        for(row in listOf("/data 1G 512M 100Z 4096","/data 1G 512M 100 4096","/data 1G 512M 128M 0","/other 1G 512M 128M 4096","/data 1G 512M 128M 4096\n/data 1G 512M 128M 4096"))
+            assertTrue(runCatching{legacyInstallSpace(header+row)}.isFailure)
+    }
+    @Test fun newerApiWithToolboxDfFallsBackToVerifiedLegacyOutput() {
+        peer(listOf<(String)->String>({"Vendor"},{"ToolboxTV"},{"21"},{"5.0"},{"armeabi-v7a"},{"vendor/device/build"},{"serial"},{"10"},
+            {command->assertTrue(command.contains("df -k /data"));"df: Unknown option -k"},
+            {command->assertTrue(command.contains("df /data"));"Filesystem Size Used Free Blksize\n/data 2.0G 0.8G 1.2G 4096"})) {
+            assertEquals(21,it.inspect(Endpoint("127.0.0.1",5555)).api)
+            assertEquals(11L*1024*1024*1024/10,it.installSpace())
+        }
+    }
     @Test fun api14CanInspectInstallAndOpenWithoutAnyUserOptionOrHomeLookup() {
         val answers=listOf<(String)->String>(
             {"Vendor"},{"LegacyTV"},{"14"},{"4.0"},{"armeabi-v7a"},{"vendor/legacy/build"},{"legacy-serial"},
@@ -80,6 +96,7 @@ class InstallCompatibilityTest {
                   stopped=false enabled=0
             """.trimIndent()},
             {command->assertTrue(command.contains("pm path home.quiet.tv"));"package:/data/app/home.quiet.tv-1.apk"},
+            {command->assertTrue(command.contains("df /data"));assertFalse(command.contains("df -k"));"Filesystem Size Used Free Blksize\n/data 1G 512M 128M 4096"},
             {command->assertTrue(command.contains("pm install -r '"));assertFalse(command.contains("--user"));"Success"},
             {command->assertTrue(command.contains("am start -W -n"));assertFalse(command.contains("--user"));"Status: ok"},
             {"mResumedActivity: ActivityRecord{x home.quiet.tv/.HomeActivity}"}
@@ -87,6 +104,7 @@ class InstallCompatibilityTest {
         peer(answers) { client ->
             val d=client.inspect(Endpoint("127.0.0.1",5555));assertEquals(14,d.api);assertEquals(0,d.user)
             assertTrue(client.packageState("home.quiet.tv",0)!!.installed)
+            assertEquals(128L*1024*1024,client.installSpace())
             client.installStagedApk(path,14,0);client.startApplication(component,0,14)
         }
     }

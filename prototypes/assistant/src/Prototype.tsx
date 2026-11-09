@@ -325,6 +325,7 @@ export default function Prototype() {
   const [connectViaRemote, setConnectViaRemote] = useState(false);
   const [error, setError] = useState("");
   const [installed, setInstalled] = useState(false);
+  const [quietLaunchVerified, setQuietLaunchVerified] = useState(false);
   const [configured, setConfigured] = useState(false);
   const [desktop, setDesktop] = useState(false);
   const [desktopChoice, setDesktopChoice] = useState(true);
@@ -539,7 +540,7 @@ export default function Prototype() {
     setFilter("全部"); setOutcomeFilter(null); setOutcomesFromHome(false);
     setPerformance(saved?.performance ?? {}); setPerformanceHistory(saved?.performanceHistory ?? []); setMeasuring(null); setMeasurementConfirmed(false); setBaselineSkipped(false);
     setAdObservations(saved?.adObservations ?? {}); setAdRevision(saved?.adRevision ?? 0); setAdDraft(null); setAdTarget(null);
-    setApkLocalName(""); setFileDirectory(saved?.fileDirectory ?? "/sdcard/Download"); setTransfers(saved?.transfers ?? []); setSelectedApp("recommend"); setSelectedFile("wallpaper");
+    setApkLocalName(""); setQuietLaunchVerified(false); setFileDirectory(saved?.fileDirectory ?? "/sdcard/Download"); setTransfers(saved?.transfers ?? []); setSelectedApp("recommend"); setSelectedFile("wallpaper");
     setGreetingDraft(saved?.personal ?? initialPersonal); setPersonal(saved?.personal ?? initialPersonal); setPersonalConfirmed(saved?.personalConfirmed ?? initialPersonal); setPersonalLive(saved?.personalLive ?? true);
     setRemoteBound(saved?.remoteBound ?? false); setRemoteEnabled(saved?.remoteEnabled ?? false); setRemoteScanned(saved?.remoteScanned ?? false); setRemoteAdbAuthorized(saved?.remoteAdbAuthorized ?? false); setRemoteCheck("idle");
     setSheet(connect ? "home-connect" : "devices");
@@ -1353,7 +1354,7 @@ export default function Prototype() {
           <input ref={apkFile} className="qt-file-input" type="file" accept=".apk,application/vnd.android.package-archive" aria-label="选择本地 QuietTV APK" onChange={event => { const file=event.target.files?.[0]; if(file) setApkLocalName(file.name); event.target.value=""; }} />
           <Primary secondary onClick={() => apkFile.current?.click()}>选择本地 APK</Primary>
           <details className="qt-disclosure"><summary>安装详情</summary><p className="qt-caption">签名与版本匹配，安装前保存原桌面状态。</p></details>
-          {baselinePrompt()}<Primary onClick={() => requireConnection(() => { setInstallStage(0); setHomeInterrupted(false); setHomeInstalling(true); setSheet("home-progress"); })}>确认安装</Primary>
+          {installed && !apkLocalName ? <Notice>当前版本保留，可选择本地 APK 更新或重新安装。</Notice> : <>{baselinePrompt()}<Primary onClick={() => requireConnection(() => { setQuietLaunchVerified(false); setInstallStage(0); setHomeInterrupted(false); setHomeInstalling(true); setSheet("home-progress"); })}>确认安装</Primary></>}
           {skillPanel("安装配置")}<button className="qt-text-button" onClick={() => setSheet(null)}>取消</button>
         </>}
         {sheet === "home-progress" && <>
@@ -1368,9 +1369,10 @@ export default function Prototype() {
           <Row icon={DesktopIcon} title={deviceName} detail="当前用户 0" />
           <Row icon={BoxIcon} title="QuietTV" detail={apps.find(item => item.id === "quiettv")?.version ?? "版本已核对"} />
           <Notice>安装结果已读回并保存。</Notice>
-          <Primary disabled={!connected || busy} onClick={() => requireConnection(() => { addRecord("打开 QuietTV", "当前用户前台已核对", "info"); setToast("已核对 QuietTV 位于前台"); })}>打开 QuietTV</Primary>
+          {quietLaunchVerified && <Notice>已核对 QuietTV 位于前台</Notice>}
+          <Primary disabled={!connected || busy} onClick={() => requireConnection(() => { setQuietLaunchVerified(true); addRecord("打开 QuietTV", "当前用户前台已核对", "info"); })}>打开 QuietTV</Primary>
           <Primary secondary onClick={() => setSheet(null)}>完成</Primary>
-          <button className="qt-text-button" disabled={busy} onClick={() => setToast("当前版本保留，可选择可信本地 APK 更新")}>检查 QuietTV 更新</button>
+          <button className="qt-text-button" disabled={busy} onClick={() => { setApkLocalName(""); setSheet("home-plan"); }}>检查 QuietTV 更新</button>
           <button className="qt-text-button" disabled={busy} onClick={() => { keyboard.hide(); setSheet("home-configure"); }}>设置默认桌面</button>
           {configured && <button className="qt-text-button" onClick={() => setSheet("home-verify")}>查看使用验证</button>}
         </>}

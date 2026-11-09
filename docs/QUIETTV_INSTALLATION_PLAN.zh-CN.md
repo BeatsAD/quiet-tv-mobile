@@ -1,12 +1,12 @@
 # QuietTV 专用安装流程开发方案
 
-日期：2026-11-09。状态：待实施。
+日期：2026-11-09。状态：安装专项A至E已实施，F电视验收暂停；具体证据与剩余项见[开发记录](QUIETTV_INSTALLATION_DEVELOPMENT.zh-CN.md)。下方第1节保留方案制定时的基线。
 
 目标是让用户用安卓手机完成“连接电视 → 识别系统与已有 QuietTV → 获取适配包 → 确认安装或升级 → 核对安装结果 → 打开 QuietTV”。主要参考 Tellyscope 的手机安装流程，结合 CleanYourTV 的系统条件检查和安装失败处理，复用手机助手已有的 ADB、签名核验、安装、记录和读回能力。
 
 安装按系统能力和包身份判断，不以补齐全部电视型号为前置条件。默认桌面设置保留为安装后的可选操作；预装精简、原桌面停用、厂商接管、异地组网和电视端接口改造不进入本专项。现有其他模块继续沿用原行为。
 
-## 1 当前基线与已实现能力
+## 1 实施前基线与已有能力
 
 检查基线为手机仓库 `codex/ae-completion-fixes` 的 `64e1ab50686c2be8207c410d3745d53ad8513a21`，源码构建号68；本地 main 为 `17b89f15558f28aebbaead65f42d8f086182ba36`，构建号67。构建68的复核修复尚未合入 main。本文在从 main 建立的独立文档分支保存，不包含业务代码合并。后续实施须先核对这两个基线及期间新增改动，明确纳入的已完成修复，保留当前任务、数据和历史。
 
@@ -153,4 +153,4 @@
 
 整体退出条件：在明确目标及用户下完成可信包选择、用户确认、安装后身份读回和独立结果展示；能够主动打开QuietTV并分别报告启动结果；进程重开和网络中断不丢失已完成记录、不自动重放写入；默认桌面和原完整设置流程仍可按原规则继续。
 
-本次仅制定方案，未实施A至F。文档分支为 `codex/quiettv-install-plan`，工作目录为 `/Users/changwenbin/.codex/worktrees/quiet-tv-mobile-install-plan-20261109`。方案后续纳入实施分支或本地main后，该文档worktree列入可退役清单；按仓库删除约束由用户手动处理，不清理其他目录。
+方案制定时未实施A至F，随后按用户指令在`codex/quiettv-installation`依次开发；当前实施与验收结果见[开发记录](QUIETTV_INSTALLATION_DEVELOPMENT.zh-CN.md)。F仍暂停。原文档分支为 `codex/quiettv-install-plan`，工作目录为 `/Users/changwenbin/.codex/worktrees/quiet-tv-mobile-install-plan-20261109`；文档已纳入实施分支，该文档worktree可列入退役清单，按仓库删除约束由用户手动处理，不清理其他目录。

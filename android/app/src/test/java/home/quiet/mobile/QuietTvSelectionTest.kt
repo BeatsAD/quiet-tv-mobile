@@ -57,4 +57,11 @@ class QuietTvSelectionTest {
         assertEquals(ReleaseStatus.UNKNOWN_PROFILE,catalog.select(31,listOf("arm64-v8a"),installed(version="developer")).status)
         assertEquals(ReleaseStatus.NO_COMPATIBLE,catalog.select(31,listOf("arm64-v8a"),channel="stable").status)
     }
+    @Test fun localSelectionAlsoRejectsSemanticDowngradeDespiteHigherBuildCode() {
+        val public=installed(296,version="1.3.6")
+        assertThrows(IllegalArgumentException::class.java){requireQuietTvUpgrade(public,installed(178,version="1.3.7.1"))}
+        assertThrows(IllegalArgumentException::class.java){requireQuietTvUpgrade(public,installed(55,version="2.0.0"))}
+        assertThrows(IllegalArgumentException::class.java){requireQuietTvUpgrade(public,installed(version="unknown"))}
+        requireQuietTvUpgrade(public,installed());requireQuietTvUpgrade(public,public)
+    }
 }

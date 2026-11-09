@@ -40,6 +40,21 @@ internal fun installUserArguments(api:Int,user:Int,users:String=""):String {
     return ""
 }
 
+/** AOSP toolbox df has no -k option. Its decimal display is rounded; use a lower bound. */
+internal fun legacyInstallSpace(output:String):Long {
+    val lines=output.lineSequence().map{it.trim().split(Regex("\\s+"))}.toList()
+    require(lines.any{it==listOf("Filesystem","Size","Used","Free","Blksize")}) { "旧系统可用空间格式无法核对，停止安装" }
+    val row=lines.filter{it.firstOrNull()=="/data"}.singleOrNull()
+    require(row!=null && row.size==5 && row[4].toIntOrNull()?.let{it in 512..1048576 && (it and (it-1))==0}==true) { "旧系统可用空间无法唯一核对，停止安装" }
+    val free=Regex("([0-9]{1,12})(\\.[0-9])?([KMG])").matchEntire(row[3]) ?: error("旧系统可用空间单位无法核对，停止安装")
+    val unit=when(free.groupValues[3]){"K"->1024L;"M"->1024L*1024;else->1024L*1024*1024}
+    val value=(free.groupValues[1]+free.groupValues[2]).toBigDecimal()
+    val lower=if(free.groupValues[2].isEmpty())value else value.subtract(java.math.BigDecimal("0.1")).max(java.math.BigDecimal.ZERO)
+    val bytes=lower.multiply(java.math.BigDecimal(unit))
+    require(bytes<=java.math.BigDecimal(Long.MAX_VALUE)) { "旧系统空间数值超出范围" }
+    return bytes.toLong()
+}
+
 internal fun foregroundMatches(output: String, component: String, user: Int, api: Int): Boolean {
     PackageState.component(component);require(user>=0)
     val rows=Regex("(?m)^\\s*(?:mResumedActivity|mFocusedActivity|topResumedActivity)\\s*[:=]\\s*ActivityRecord\\{([^\\r\\n}]*)")

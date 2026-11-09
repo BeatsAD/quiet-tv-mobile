@@ -1332,7 +1332,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         require(artifact.minimumSdk <= device.api) { "安装包最低需要 Android API ${artifact.minimumSdk}，此电视为 ${device.api}" }
         val verified = ApkInspector(app).inspect(File(artifact.path), device.api, artifact.name)
         require(verified.sha256 == artifact.sha256 && verified.packageName == artifact.packageName && verified.signers == artifact.signers) { "手机安装包已变化，请重新选择" }
-        if(purpose==InstallPurpose.QUIET_TV) {
+        if(purpose==InstallPurpose.QUIET_TV || verified.packageName in QuietTvIdentity.packages) {
             val catalog=ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L)
             try { QuietTvIdentity.requireTrusted(verified,catalog) } catch(e:IllegalArgumentException) { throw TaskPreconditionException(e.message.orEmpty()) }
         }
@@ -1345,10 +1345,14 @@ class AssistantViewModel internal constructor(application: Application, private 
             require(change.deviceKey == device.key && change.user == device.user && change.pkg == artifact.packageName && change.status == "APPLIED" &&
                 change.backup?.sha256 == artifact.sha256 && existing?.installed != true) { "APK 恢复来源与当前设备、用户或应用状态不同" }
         }
-        val signers = existing?.let { installedArtifact(session, it, device, active).signers }.orEmpty()
+        val installed=existing?.let { installedArtifact(session, it, device, active) }
+        val signers = installed?.signers.orEmpty()
         require(existing == null || !existing.system) { "目标包属于系统应用，需精确固件适配后才能替换" }
         require(signers.isEmpty() || signers == artifact.signers) { "安装包签名与已安装应用不同，停止覆盖升级" }
         require(existing == null || artifact.versionCode >= existing.versionCode) { "安装包构建号低于现有版本，停止降级" }
+        if(installed!=null && verified.packageName in QuietTvIdentity.packages) {
+            try { requireQuietTvUpgrade(verified,installed) } catch(e:IllegalArgumentException) { throw TaskPreconditionException(e.message.orEmpty()) }
+        }
         val free = session.installSpace()
         require(free >= artifact.bytes * 3 + 64L * 1024 * 1024) { "可用空间不足，需预留传输、系统安装与解包空间" }
         val home = session.defaultHome(device.user, device.api)
@@ -1451,10 +1455,14 @@ class AssistantViewModel internal constructor(application: Application, private 
         val receipt=mutable.value.installation ?: return
         if(mutable.value.hasPendingDesktopWrite() || !receipt.canOpen)return
         execute("OPEN_QUIETTV","打开 QuietTV",write=true,summary="已核对 QuietTV 位于当前用户前台",work={s,d,c->
-            val pkg=s.packageState(receipt.packageName,d.user) ?: throw TaskPreconditionException("QuietTV 已不在当前用户，请重新核对安装")
+            val pkg=s.packageState(receipt.packageName,d.user) ?: run {
+                c.checkActive();mutable.update{if(it.device===d)it.copy(installation=null) else it}
+                throw TaskPreconditionException("QuietTV 已不在当前用户，请重新核对安装")
+            }
             val apk=installedArtifact(s,pkg,d,c::checkActive)
             if(!receipt.matches(d,pkg,apk)) { mutable.update{it.copy(installation=null)};throw TaskPreconditionException("QuietTV 身份或启用状态已变化，请重新核对安装") }
             QuietTvIdentity.requireTrusted(apk,ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L))
+            c.checkActive();s.assertCurrentUser(d.user)
             val next=receipt.copy(launch=LaunchStatus.PENDING,launchTaskId=c.taskId)
             c.checkActive();saveInstallation(next,d)
             c(receipt.component!!,"versionCode=${receipt.versionCode}","sha256=${receipt.sha256}")

@@ -2,6 +2,8 @@
 
 日期：2026-11-09。实施分支：`codex/quiettv-installation`。
 
+状态：安装专项A至E已开发并通过下述本机/手机范围检查，交付构建72；F真实电视验收继续暂停。没有合入main、推送、发布或修改父级电视工程。
+
 从手机本地main建立分支，纳入构建68复核修复`64e1ab5`及安装方案`a44dbeb`。本地main、父级电视仓库与电视设备保持独立。
 
 ## A 安装用途与独立结果
@@ -10,7 +12,7 @@
 
 13项HomeWorkflow JVM专项通过，含无HOME/配置记录仍能有安装结果、未知写入阻断、跨用户/设备拒绝及过期选择器回执。初轮新增用例暴露无配置记录时先进入未安装分支，调整判定顺序后复验通过。日志在忽略目录`output/quiettv-install-20261109/`。未运行电视操作。
 
-B至E继续实施，F电视专项暂停。
+A阶段结束时B至E待实施；后续进度见下文，F电视专项继续暂停。
 
 ## B QuietTV身份与选包
 
@@ -33,3 +35,43 @@ B至E继续实施，F电视专项暂停。
 依据为[AOSP 4.0包状态](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-4.0.4_r2.1/services/java/com/android/server/pm/Settings.java)、[4.1包管理命令](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-4.1.2_r1/cmds/pm/src/com/android/commands/pm/Pm.java)、[4.2包管理命令](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-4.2.2_r1/cmds/pm/src/com/android/commands/pm/Pm.java)、[4.4包管理命令](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-4.4.4_r2/cmds/pm/src/com/android/commands/pm/Pm.java)与[5.0包管理命令](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-5.0.2_r1/cmds/pm/src/com/android/commands/pm/Pm.java)。没有复制这些项目的实现。
 
 44项JVM检查通过，包括8项新增兼容/启动协议检查与4项包状态检查，以及原HOME、选包和协议专项。受控API14链路核对无用户参数查询、安装、打开；启动延迟、前台不明和拒绝均证明未重发启动。仍无真实电视验收。
+
+## E 手机验收与边界复核
+
+验收中补充三项业务边界：本地QuietTV包同样拒绝版本名倒退，即使新包构建号更大；通用入口选择QuietTV包也需可信发行者；打开前发现包已被移除时撤回旧结果并提供重新读取。打开在APK身份核对结束后、发送命令前再次核对当前用户，防止核对期间用户变化仍发送启动。已停用包的首页画面不再提示可直接打开。
+
+对照[AOSP 4.0 df](https://github.com/aosp-mirror/platform_system_core/blob/android-4.0.4_r2.1/toolbox/df.c)与[4.4 df](https://github.com/aosp-mirror/platform_system_core/blob/android-4.4.4_r2/toolbox/df.c)，补旧toolbox不支持-k及带单位空间输出。已知旧API直接读取df /data，新API在标准输出不支持时只回退到严格匹配的旧格式。小数四舍五入值减一个显示精度后取保守下界，格式或单位不明仍停止，不作为精确容量测量。没有加入厂商机型白名单。
+
+受控协议用真实签名的公开257/274 APK完成首装、升级、安装身份读回；传输损坏不调用安装器，上传/安装回执/读回中断后重新核对不重发，安装返回Success但实际包不匹配不记为成功。打开拒绝、前台不明、外部移除及核对期间用户变化均单列。服务只监听手机127.0.0.1，原生执行器使用隔离内存DAO；没有连接电视，也没有把电视APK安装到手机。
+
+另有独立磁盘QA库的两阶段跨进程检查：第一阶段保存257的已完成记录并在274安装回执丢失时留待核对；停止助手进程后，新PID先看到旧记录与未知任务，实际重读后确认274，不发送安装、上传或打开。QA库不接触生产assistant.db，保留在手机以备复核，不执行清理。
+
+早期测试服务端未接受正常连接重置、断言早于任务最终记账；文件选择器取消用例先修正过渡窗口识别，随后定位到零时间戳返回事件未完成取消，改用当前时间与键盘来源后专项通过。空间换算用例初次预期数值填写错误，按整数计算改正。失败日志与最终日志分别保留，没有把初轮失败计入通过。
+
+原型同步了更新后的本地回退入口和持续可见的打开结果；28个保护文件检查和浏览器构建通过，双主题及Pixel/iPhone交互证据见design-qa。
+
+### 最终检查
+
+| 检查 | 结果与范围 |
+| --- | --- |
+| JVM | 53项通过：原首页13、选包10、包状态4、协议10、安装兼容10、同步传输6 |
+| 手机专项 | Motorola Android14/API34 ARM64、115%字体，46项全部通过，无跳过 |
+| 手机专项组成 | 安装协议8、安装结果UI8、原配置UI9、共享连接UI6、任务账本1、签名清单3、真实APK检查4、桌面规则/恢复6、原成果区门槛1 |
+| 跨进程 | 同一独立磁盘QA库的persist/verify各1次通过，PID确实改变；验证阶段安装/上传/打开均为0次 |
+| APK | 生产包与仪器包构建、独立手机签名、仅arm64-v8a、16KB ZIP对齐通过 |
+| Lint | 0错误、40警告、1提示；未抑制规则 |
+| 原型 | 28文件运行时保护、TypeScript/Vite构建通过；浏览器检查不是电视证据 |
+
+最终生产包为`QuietTV助手_0.1.0-72_安卓8及以上_arm64-v8a_测试版.apk`，applicationId为`home.quiet.mobile.debug`，版本0.1.0/72，最低API26，53,517,414字节。SHA-256为`636433805fbd68901c14a2e42eac8b3b36d4ab3184c99e4c5351ed558e808c0d`。手机从构建68保留数据覆盖更新，经69/70/71候选复核后使用最终72；每个已归档生产包保持原字节，没有覆盖旧归档。中间候选不作为最终验收结果。
+
+原始备份、失败/最终检查日志、APK与截图只保存在忽略目录`output/quiettv-install-20261109/`，不进入提交。真实APK夹具为公开的257/274/296及legacy258，均仅供读取与受控传输；手机没有安装电视包。
+
+### 数据与安装字节核对
+
+完整备份构建68的手机内部资料后，最终72再次逐文件、逐表比较。原197个内部文件无缺失；134个加密凭据文件、DataStore与共享偏好共136个文件摘要不变。生产库394条任务、2台设备、41项资料及其他原表逐行一致，SQLite序列、表结构、Room身份及其他原数据库保持。新增2个文件为本轮独立跨进程QA库，单独保留；没有改写生产任务。
+
+唯一变化的原非数据库文件是AndroidX [ProfileVerifier](https://github.com/androidx/androidx/blob/b7d993590d1dce9dea5be0fa65f0d55024633d92/profileinstaller/profileinstaller/src/main/java/androidx/profileinstaller/ProfileVerifier.java)的`files/profileInstalled`编译状态缓存，其24字节字段中的安装更新时间已与系统lastUpdateTime核对一致。没有把运行缓存变化当作用户偏好变化，也没有仅凭数据库文件摘要判断内容丢失。最终手机安装APK的SHA-256与归档72一致，首次安装时间保留；检查结束后打开原未连接首页，没有保留受控电视界面。
+
+### 剩余边界
+
+手机最低API26实际运行、完整TalkBack体验仍待对应环境验收；本轮实际手机为API34。API14至各系统组仅有源码与受控协议依据，不按整个品牌宣称电视支持。真实QuietTV首装、实际电视升级的数据保留、打开及断连核对列入F；当前不连接任何电视，不进行HOME、重启、待机或预装操作。精确固件审核规则仍为空，不影响本专项按能力安装的实现，也不因此开放厂商接管。

@@ -223,10 +223,11 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         return values
     }
     @Synchronized fun installSpace(): Long {
-        val output = checked("df -k /data")
+        if(inspectedApi<21)return legacyInstallSpace(checked("df /data"))
+        val output = try { checked("df -k /data") } catch(_:CommandRejectedException) { "" }
         val lines = output.lineSequence().map { it.trim().split(Regex("\\s+")) }.toList()
         val row = lines.lastOrNull { it.size >= 4 && it[1].toLongOrNull() != null && it[2].toLongOrNull() != null && it[3].toLongOrNull() != null }
-            ?: throw IOException("电视可用空间无法核对，停止安装")
+            ?: return legacyInstallSpace(checked("df /data"))
         return requireNotNull(row[3].toLongOrNull()).also { require(it >= 0 && it <= Long.MAX_VALUE / 1024) } * 1024
     }
     @Synchronized fun defaultHome(user: Int, api: Int): String? {
