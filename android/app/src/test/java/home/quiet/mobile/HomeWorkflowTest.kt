@@ -68,6 +68,27 @@ class HomeWorkflowTest {
         assertEquals(HomeStep.Configure,connected.copy(installRead=true,setup=configured.copy(desiredHome=null,observedHome=null)).homeStep())
     }
 
+    @Test fun installationResultDoesNotRequireHomeOrPhysicalChecks() {
+        val receipt=InstallationReceipt(device.key,0,device.fingerprintHash,"home.quiet.tv",257,"1.3.3",listOf("a".repeat(64)),"b".repeat(64),0,"home.quiet.tv/.HomeActivity",42,1)
+        val installed=connected.copy(installRead=true,installation=receipt)
+        assertEquals(HomeStep.Result,installed.homeStep())
+        assertEquals(HomeStep.Result,installed.copy(setup=setup.copy(desiredHome=null,observedHome=null)).homeStep())
+        assertEquals(HomeStep.Reconcile,installed.copy(pendingDesktopTasks=listOf(unknown())).homeStep())
+        assertEquals(HomeStep.Install,installed.copy(device=device.copy(user=10)).homeStep())
+        assertEquals(HomeStep.Install,installed.copy(device=device.copy(key="another")).homeStep())
+        assertEquals(HomeStep.Complete,installed.copy(setup=setup.copy(configured=true,observedHome=setup.desiredHome,
+            checks=List(4){UsageCheck("PASS",1)},coldBoot=UsageCheck("PASS",1))).homeStep())
+        assertFalse(setup.complete)
+    }
+    @Test fun pickerResultExpiresOnReconnectAnotherOperationOrBusyState() {
+        val picker=ApkSelection(device.key,0,connected.operationRevision,InstallPurpose.QUIET_TV)
+        assertTrue(picker.matches(connected))
+        assertFalse(picker.matches(connected.copy(operationRevision=8)))
+        assertFalse(picker.matches(connected.copy(device=device.copy(user=10))))
+        assertFalse(picker.matches(connected.copy(busy=true)))
+        assertFalse(picker.matches(connected.copy(device=null)))
+    }
+
     @Test fun unknownSentWritesTakePriorityOverInstallationAndCompletion() {
         val pending=unknown()
         assertEquals(HomeStep.Reconcile,connected.copy(installRead=true,records=listOf(pending)).homeStep())

@@ -3,7 +3,7 @@ package home.quiet.mobile.task
 import home.quiet.mobile.data.TaskEntry
 import home.quiet.mobile.adb.sameHome
 
-enum class HomeStep { Connect, Inspect, Reconcile, Install, Configure, Verify, Complete }
+enum class HomeStep { Connect, Inspect, Reconcile, Install, Result, Configure, Verify, Complete }
 
 /** Keeping an observed selection needs no set-home command; changing it still does. */
 fun canConfigureDefaultHome(observed: String?, desired: String?, canSetHome: Boolean) =
@@ -24,8 +24,9 @@ fun AssistantState.homeStep(): HomeStep = when {
     device == null -> HomeStep.Connect
     hasPendingDesktopWrite() -> HomeStep.Reconcile
     !installRead -> HomeStep.Inspect
+    setup?.complete == true -> HomeStep.Complete
+    installation?.belongsTo(device) == true -> HomeStep.Result
     setup == null -> HomeStep.Install
-    setup.complete -> HomeStep.Complete
     !setup.configured || !setup.routeMatched -> HomeStep.Configure
     else -> HomeStep.Verify
 }

@@ -75,6 +75,8 @@ data class AssistantState(
     val identityConflict: IdentityConflict? = null,
     val artifact: ApkArtifact? = null,
     val installPlan: InstallPlan? = null,
+    val artifactPurpose: InstallPurpose = InstallPurpose.GENERAL,
+    val installation: InstallationReceipt? = null,
     val setup: DesktopSetup? = null,
     val installRead: Boolean = false,
     val homeSupported: Boolean = false,
@@ -1049,7 +1051,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 ensureActive()
                 val performance = withContext(Dispatchers.IO) { if (result.uniqueIdentity) performanceStore.recovered(result.key,result.user) else null }
                 val ads=withContext(Dispatchers.IO) { if(result.uniqueIdentity)adStore.load(result.key,result.user) else null }
-                mutable.update { it.copy(device = result,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, remoteConnected = remote != null, remoteCheckedAt = 0) }
+                mutable.update { it.copy(device = result,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, installation = null, remoteConnected = remote != null, remoteCheckedAt = 0) }
                 mutable.update { it.copy(performanceReport=performance,performanceProgress=null,adObservations=ads) }
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
             catch (failure: Exception) {
@@ -1132,7 +1134,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         val change = mutable.value.appChanges.firstOrNull { it.id == id && it.deviceKey == mutable.value.device?.key && it.status == "APPLIED" } ?: return
         if (change.action == "UNINSTALL" && change.backup != null) {
             val artifact = change.backup.copy(origin = "RECOVERY:$id")
-            mutable.update { it.copy(artifact = artifact, installPlan = null) }; prepareInstall()
+            mutable.update { it.copy(artifact = artifact, artifactPurpose=InstallPurpose.GENERAL, installPlan = null) }; prepareInstall()
         } else readApp(change.pkg)
     }
     fun reconcileAppChange(id: String) = execute("CHECK_APP_CHANGE", "重新核对应用变更", summary = "已读取当前应用状态并核对记录  未重发变更指令",
@@ -1183,7 +1185,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 require(bytes == file.bytes && s.listDownload().firstOrNull { it.path == file.path } == file) { "读取期间文件发生变化，请重新核对" }
                 val artifact = ApkInspector(app).inspect(target, d.api, file.name).copy(origin = "TV_DOWNLOAD")
                 saveDocument("artifact:${artifact.id}", "ARTIFACT", artifact.json()); buildInstallPlan(s, d, artifact, c::checkActive)
-            }, apply = { plan -> mutable.update { it.copy(artifact = plan.artifact, installPlan = plan) } })
+            }, apply = { plan -> mutable.update { it.copy(artifact = plan.artifact, artifactPurpose=InstallPurpose.GENERAL, installPlan = plan) } })
     }
     private suspend fun beginForeground(title: String): ForegroundTransfer {
         val transfer = ForegroundTransfer(title) { disconnect("任务已停止，重新连接后先核对已发出的操作") }
@@ -1295,7 +1297,11 @@ class AssistantViewModel internal constructor(application: Application, private 
             val records = dao.tasks(); mutable.update { it.copy(records = records) }
         } } catch (e: Exception) { if (e is CancellationException) throw e; mutable.update { it.copy(error = "助手更新结果暂时无法核对，原记录保留") } }
     } }
-    fun chooseApk(uri: Uri, name: String) {
+    fun apkSelection(purpose: InstallPurpose) = mutable.value.let { ApkSelection(it.device?.key, it.device?.user, it.operationRevision, purpose) }
+    fun chooseApk(uri: Uri, name: String, selection: ApkSelection? = null) {
+        if (selection != null && !selection.matches(mutable.value)) return
+        val expected = mutable.value
+        val purpose = selection?.purpose ?: InstallPurpose.GENERAL
         if (mutable.value.busy || !mutable.value.ready) return
         mutable.update { it.copy(busy = true, error = null, installPlan = null, phase = "正在读取手机安装包") }
         operation = viewModelScope.launch {
@@ -1306,14 +1312,18 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val file = inspector.copy(uri, { n -> mutable.update { it.copy(phase = "正在准备安装包  $n 字节") } }, context::ensureActive)
                     inspector.inspect(file, displayName = name).also { saveDocument("artifact:${it.id}", "ARTIFACT", it.json()) }
                 }
-                mutable.update { it.copy(artifact = artifact, busy = false, phase = "安装包已读取", feedback = "完整签名已核验  连接后核对目标兼容性") }
+                mutable.update { if (it.operationRevision == expected.operationRevision && it.device === expected.device) it.copy(artifact = artifact, artifactPurpose = purpose, busy = false, phase = "安装包已读取", feedback = "完整签名已核验  连接后核对目标兼容性") else it }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { mutable.update { it.copy(busy = false, error = errorMessage(e), phase = "安装包读取未完成") } }
+            catch (e: Exception) { mutable.update { if (it.operationRevision == expected.operationRevision && it.device === expected.device) it.copy(busy = false, error = errorMessage(e), phase = "安装包读取未完成") else it } }
         }
+    }
+    private fun saveInstallation(receipt: InstallationReceipt) {
+        saveDocument("installation:${receipt.deviceKey}", "INSTALLATION", receipt.json())
+        mutable.update { if (it.device?.let(receipt::belongsTo) == true) it.copy(installation=receipt) else it }
     }
     private fun installedArtifact(session: AdbClient, pkg: PackageState, device: DeviceSnapshot, active: () -> Unit, identityOnly: Boolean = false): ApkArtifact =
         app.installedApks.read(session, device, pkg, active, identityOnly)
-    private fun buildInstallPlan(session: AdbClient, device: DeviceSnapshot, artifact: ApkArtifact, active: () -> Unit): InstallPlan {
+    private fun buildInstallPlan(session: AdbClient, device: DeviceSnapshot, artifact: ApkArtifact, active: () -> Unit, purpose: InstallPurpose = InstallPurpose.GENERAL): InstallPlan {
         if(artifact.packageName in setOf("home.quiet.tv","com.coocaa.quiettv") && desktopJournal(device.key)?.status in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN"))
             throw TaskPreconditionException("请先恢复专项桌面接管，再升级 QuietTV，避免使原恢复记录失效")
         active(); require(!artifact.splitRequired) { "此文件属于分包应用，需要完整分包集合，当前不执行" }
@@ -1337,12 +1347,13 @@ class AssistantViewModel internal constructor(application: Application, private 
         require(free >= artifact.bytes * 3 + 64L * 1024 * 1024) { "可用空间不足，需预留传输、系统安装与解包空间" }
         val home = session.defaultHome(device.user, device.api)
         val inspected=verified.copy(id=artifact.id,origin=artifact.origin,revision=artifact.revision)
-        return InstallPlan(inspected, device.key, device.user, existing, signers, home, home!=null && inspected.defaultHome(home)!=null && session.canSetHome(device.api), free, abis, System.currentTimeMillis())
+        return InstallPlan(inspected, device.key, device.user, existing, signers, home, home!=null && inspected.defaultHome(home)!=null && session.canSetHome(device.api), free, abis, System.currentTimeMillis(), purpose)
     }
     fun prepareInstall() {
         val artifact = mutable.value.artifact ?: return
+        val purpose = mutable.value.artifactPurpose
         execute("PREPARE_INSTALL", "核对安装条件", summary = "安装计划已核对  尚未向电视发送安装写入",
-            work = { s, d, c -> buildInstallPlan(s, d, artifact, c::checkActive) }, apply = { plan -> mutable.update { it.copy(installPlan = plan, homeSupported = plan.homeSupported) } })
+            work = { s, d, c -> buildInstallPlan(s, d, artifact, c::checkActive, purpose) }, apply = { plan -> mutable.update { it.copy(installPlan = plan, homeSupported = plan.homeSupported) } })
     }
     private fun <T> fromInstallSource(work:()->T):T = try { work() }
         catch(e:CancellationException){throw e}
@@ -1371,10 +1382,10 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         }
         saveDocument("artifact:${artifact.id}","ARTIFACT",artifact.json())
-        return buildInstallPlan(s,d,artifact,c::checkActive)
+        return buildInstallPlan(s,d,artifact,c::checkActive,InstallPurpose.QUIET_TV)
     }
     fun prepareRecommended() = execute("DOWNLOAD_QUIETTV","获取 QuietTV 适配安装包",summary="官方签名清单、文件摘要和安装条件已核对  尚未安装",
-        work={s,d,c->recommendedPlan(s,d,c)},apply={plan->mutable.update{it.copy(artifact=plan.artifact,installPlan=plan,homeSupported=plan.homeSupported)}})
+        work={s,d,c->recommendedPlan(s,d,c)},apply={plan->mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
     fun prepareHomeInstallation() = execute("PREPARE_HOME","核对并准备安装",summary="首页安装条件已读取  安装与桌面写入仍需确认",
         work={s,d,c->
             val result=readDesktopSetup(s,d,c)
@@ -1382,7 +1393,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             c.checkActive()
             mutable.update{if(it.device===d)it.copy(setup=result.first,installRead=true,homeSupported=result.second,installPlan=null,artifact=null) else it}
             if(result.first==null && dao.pendingDesktopWrites(d.key,d.user).isEmpty()) recommendedPlan(s,d,c) else null
-        },apply={plan->if(plan!=null)mutable.update{it.copy(artifact=plan.artifact,installPlan=plan,homeSupported=plan.homeSupported)}})
+        },apply={plan->if(plan!=null)mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
     fun installPrepared() {
         if(mutable.value.hasPendingDesktopWrite()) { mutable.update{it.copy(error="有结果未知的写入，请先重新核对。不会重复安装。")};return }
         val plan = mutable.value.installPlan ?: return
@@ -1391,9 +1402,10 @@ class AssistantViewModel internal constructor(application: Application, private 
         }
         execute("INSTALL_APK", "安装并读回应用", write = true, summary = "系统安装成功  包名、版本与签名已读回  未清除旧版数据",
             work = { s, d, c ->
-                val fresh = buildInstallPlan(s, d, plan.artifact, c::checkActive)
+                val fresh = buildInstallPlan(s, d, plan.artifact, c::checkActive, plan.purpose)
                 require(fresh.existing?.json() == plan.existing?.json() && fresh.existingSigners == plan.existingSigners && sameHome(fresh.originalHome,plan.originalHome)) { "安装前状态已变化，请重新确认计划" }
                 val artifact = plan.artifact
+                saveDocument("install-plan:${c.taskId}", "INSTALL_PLAN", JSONObject().put("purpose",plan.purpose.name).put("deviceKey",d.key).put("user",d.user).put("artifactId",artifact.id).toString())
                 c("${artifact.packageName}  ${artifact.sha256}", plan.baseline + "  HOME=" + plan.originalHome.orEmpty(), "versionCode=${artifact.versionCode}  signer=" + artifact.signers.joinToString(","))
                 val path = File(artifact.path).inputStream().use { input -> s.stageApk(UUID.randomUUID().toString(), input, artifact.bytes) { n -> c.checkActive(); mutable.update { it.copy(phase = "正在传输安装包  $n / ${artifact.bytes} 字节", progress = TransferProgress(n, artifact.bytes)) } } }
                 c.checkActive(); mutable.update { it.copy(phase = "正在读回传输文件", progress = null) }
@@ -1409,6 +1421,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     saveAppChange(change.copy(status = "RESTORED"))
                 }
                 if (artifact.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv")) {
+                    saveInstallation(InstallationReceipt.observed(d,installed,readback,c.taskId))
                     val previous = dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
                     val observed=s.defaultHome(d.user,d.api)
                     val desired=artifact.defaultHome(observed)
@@ -1431,6 +1444,11 @@ class AssistantViewModel internal constructor(application: Application, private 
         val pkg=packages.singleOrNull()
         val home=s.defaultHome(d.user,d.api)
         val artifact=pkg?.let{installedArtifact(s,it,d,c::checkActive)}
+        val receipt = if(pkg != null && artifact != null) {
+            val old=dao.item("installation:${d.key}")?.json?.let(InstallationReceipt::parse)
+            (old?.takeIf{it.matches(d,pkg,artifact)}?.copy(readAt=System.currentTimeMillis()) ?: InstallationReceipt.observed(d,pkg,artifact)).also(::saveInstallation)
+        } else null
+        mutable.update{if(it.device===d)it.copy(installation=receipt) else it}
         val previous=dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
         var setup=artifact?.let{
             val desired=it.defaultHome(home)
@@ -1873,7 +1891,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, homeSupported = false, progress = null, activeTask = null,
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, installation = null, homeSupported = false, progress = null, activeTask = null,
             mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }

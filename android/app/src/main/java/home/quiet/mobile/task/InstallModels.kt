@@ -10,7 +10,7 @@ import java.util.UUID
 
 data class InstallPlan(val artifact: ApkArtifact, val deviceKey: String, val user: Int, val existing: PackageState?,
     val existingSigners: List<String>, val originalHome: String?, val homeSupported: Boolean, val freeBytes: Long,
-    val abis: List<String>, val createdAt: Long) {
+    val abis: List<String>, val createdAt: Long, val purpose: InstallPurpose = InstallPurpose.GENERAL) {
     val baseline get() = existing?.json() ?: "当前用户未安装此应用"
 }
 val checkNames = listOf("实体 HOME 键", "重启与冷启动", "待机与唤醒", "网络恢复后重连")
