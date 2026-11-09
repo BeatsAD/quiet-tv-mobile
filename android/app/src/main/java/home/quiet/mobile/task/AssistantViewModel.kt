@@ -1353,9 +1353,8 @@ class AssistantViewModel internal constructor(application: Application, private 
         val inspected=verified.copy(id=artifact.id,origin=artifact.origin,revision=artifact.revision)
         return InstallPlan(inspected, device.key, device.user, existing, signers, home, home!=null && inspected.defaultHome(home)!=null && session.canSetHome(device.api), free, abis, System.currentTimeMillis(), purpose)
     }
-    fun prepareInstall() {
+    fun prepareInstall(purpose: InstallPurpose = mutable.value.artifactPurpose) {
         val artifact = mutable.value.artifact ?: return
-        val purpose = mutable.value.artifactPurpose
         execute("PREPARE_INSTALL", "核对安装条件", summary = "安装计划已核对  尚未向电视发送安装写入",
             work = { s, d, c -> buildInstallPlan(s, d, artifact, c::checkActive, purpose) }, apply = { plan -> mutable.update { it.copy(installPlan = plan, homeSupported = plan.homeSupported) } })
     }
@@ -1388,8 +1387,12 @@ class AssistantViewModel internal constructor(application: Application, private 
         saveDocument("artifact:${artifact.id}","ARTIFACT",artifact.json())
         return buildInstallPlan(s,d,artifact,c::checkActive,InstallPurpose.QUIET_TV)
     }
-    fun prepareRecommended() = execute("DOWNLOAD_QUIETTV","获取 QuietTV 适配安装包",summary="官方签名清单、文件摘要和安装条件已核对  尚未安装",
+    fun prepareRecommended(): Job? {
+        if(mutable.value.busy)return null
+        mutable.update{it.copy(artifact=null,installPlan=null)}
+        return execute("DOWNLOAD_QUIETTV","获取 QuietTV 适配安装包",summary="官方签名清单、文件摘要和安装条件已核对  尚未安装",
         work={s,d,c->recommendedPlan(s,d,c)},apply={plan->mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
+    }
     fun prepareHomeInstallation() = execute("PREPARE_HOME","核对并准备安装",summary="首页安装条件已读取  安装与桌面写入仍需确认",
         work={s,d,c->
             val result=readDesktopSetup(s,d,c)
@@ -1442,6 +1445,22 @@ class AssistantViewModel internal constructor(application: Application, private 
                     personalLink = if (setup != null) PersonalLink(message = "QuietTV 已更新，请重新核对设置服务") else it.personalLink) }
             })
     }
+    fun openQuietTv() {
+        val receipt=mutable.value.installation ?: return
+        if(mutable.value.hasPendingDesktopWrite() || !receipt.canOpen)return
+        execute("OPEN_QUIETTV","打开 QuietTV",write=true,summary="已核对 QuietTV 位于当前用户前台",work={s,d,c->
+            val pkg=s.packageState(receipt.packageName,d.user) ?: throw TaskPreconditionException("QuietTV 已不在当前用户，请重新核对安装")
+            val apk=installedArtifact(s,pkg,d,c::checkActive)
+            if(!receipt.matches(d,pkg,apk))throw TaskPreconditionException("QuietTV 身份或启用状态已变化，请重新核对安装")
+            QuietTvIdentity.requireTrusted(apk,ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L))
+            val next=receipt.copy(launch=LaunchStatus.PENDING,launchTaskId=c.taskId)
+            saveInstallation(next)
+            c(receipt.component!!,"versionCode=${receipt.versionCode}","sha256=${receipt.sha256}")
+            try { s.startApplication(receipt.component,d.user,d.api) }
+            catch(e:Exception) { saveInstallation(next.copy(launch=LaunchStatus.UNCONFIRMED));throw e }
+            next.copy(launch=LaunchStatus.VERIFIED).also(::saveInstallation)
+        },apply={receipt->mutable.update{it.copy(installation=receipt)}})
+    }
     private fun readDesktopSetup(s:AdbClient,d:DeviceSnapshot,c:TaskExecution):Pair<DesktopSetup?,Boolean> {
         val packages=listOfNotNull(s.packageState("home.quiet.tv",d.user),s.packageState("com.coocaa.quiettv",d.user)).filter{it.installed}
         if(packages.size>1)throw TaskPreconditionException("存在两个 QuietTV 包，请在应用中心分别核对")
@@ -1449,6 +1468,8 @@ class AssistantViewModel internal constructor(application: Application, private 
         val home=s.defaultHome(d.user,d.api)
         val artifact=pkg?.let{installedArtifact(s,it,d,c::checkActive)}
         val receipt = if(pkg != null && artifact != null) {
+            try { QuietTvIdentity.requireTrusted(artifact,ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L)) }
+            catch(e:IllegalArgumentException) { mutable.update{if(it.device===d)it.copy(installation=null) else it};throw TaskPreconditionException(e.message.orEmpty()) }
             val old=dao.item("installation:${d.key}")?.json?.let(InstallationReceipt::parse)
             (old?.takeIf{it.matches(d,pkg,artifact)}?.copy(readAt=System.currentTimeMillis()) ?: InstallationReceipt.observed(d,pkg,artifact)).also(::saveInstallation)
         } else null

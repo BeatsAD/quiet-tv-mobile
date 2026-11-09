@@ -13,6 +13,11 @@ enum class LaunchStatus { NOT_REQUESTED, PENDING, VERIFIED, UNCONFIRMED, REFUSED
 data class ApkSelection(val deviceKey: String?, val user: Int?, val revision: Long, val purpose: InstallPurpose) {
     fun matches(state: AssistantState) = !state.busy && !state.deviceListBusy && state.operationRevision == revision &&
         state.device?.key == deviceKey && state.device?.user == user
+    fun json() = JSONObject().put("key",deviceKey ?: JSONObject.NULL).put("user",user ?: JSONObject.NULL)
+        .put("revision",revision).put("purpose",purpose.name).toString()
+    companion object { fun parse(raw:String): ApkSelection { val j=JSONObject(raw); return ApkSelection(
+        if(j.isNull("key"))null else j.getString("key"), if(j.isNull("user"))null else j.getInt("user"),
+        j.getLong("revision"),InstallPurpose.valueOf(j.getString("purpose"))) } }
 }
 
 /** A verified installation is independent of HOME configuration and physical remote checks. */
@@ -24,7 +29,7 @@ data class InstallationReceipt(val deviceKey: String, val user: Int, val fingerp
     fun belongsTo(device: DeviceSnapshot) = device.uniqueIdentity && deviceKey == device.key && user == device.user && fingerprint == device.fingerprintHash
     fun matches(device: DeviceSnapshot, state: PackageState, apk: ApkArtifact) = belongsTo(device) && state.installed &&
         packageName == state.packageName && packageName == apk.packageName && versionCode == state.versionCode &&
-        versionCode == apk.versionCode && signers == apk.signers && sha256 == apk.sha256 && enabled == state.enabled
+        versionCode == apk.versionCode && signers == apk.signers && sha256 == apk.sha256 && enabled == state.enabled && component == apk.defaultHome(null)
     fun json() = JSONObject().put("schema", 1).put("deviceKey", deviceKey).put("user", user).put("fingerprint", fingerprint)
         .put("packageName", packageName).put("versionCode", versionCode).put("versionName", versionName).put("signers", JSONArray(signers))
         .put("sha256", sha256).put("enabled", enabled).put("component", component ?: JSONObject.NULL).put("taskId", taskId)

@@ -22,7 +22,7 @@ import home.quiet.mobile.task.*
             QtRow(device?.model ?: "尚未连接电视", device?.let { "Android ${it.release}  当前用户 ${it.user}" }, icon = Glyph.Tv)
             QtRow(artifact?.label ?: "QuietTV 适配安装包", artifact?.let { "${it.versionName}  构建 ${it.versionCode}" }, icon = Glyph.Package, last = true)
         }
-        if (plan != null) QtRow("安装方式", value = if (plan.existing?.installed == true) "覆盖升级  保留现有数据" else "当前用户安装", last = true)
+        if (plan != null) QtRow("安装方式", value = if(plan.existing?.versionCode==plan.artifact.versionCode) "同版重新安装  保留现有数据" else if (plan.existing?.installed == true) "覆盖升级  保留现有数据" else "当前用户安装", last = true)
         if (artifact != null) {
             QtTextButton(if (details) "收起安装详情" else "安装详情") { details = !details }
             if (details) QtGroup {
@@ -45,9 +45,9 @@ import home.quiet.mobile.task.*
             androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), color = c.accent, trackColor = c.soft)
         }
         PerformanceBaselinePrompt(state,performance)
-        if (plan != null) { QtGap(); QtButton("确认安装", enabled = !state.busy && device?.uniqueIdentity == true && !state.hasPendingDesktopWrite()) { model.installPrepared(); if (sheet == "home-plan") show("home-progress") else close() } }
+        if (plan != null) { QtGap(); QtButton("确认安装", enabled = !state.busy && device?.uniqueIdentity == true && !state.hasPendingDesktopWrite() && (sheet!="home-plan" || plan.purpose==InstallPurpose.QUIET_TV)) { model.installPrepared(); if (sheet == "home-plan") show("home-progress") else close() } }
         else {
-            if (artifact != null) { QtGap(); QtButton("核对安装条件", enabled = !state.busy && device != null && !artifact.splitRequired, onClick = model::prepareInstall) }
+            if (artifact != null) { QtGap(); QtButton("核对安装条件", enabled = !state.busy && device != null && !artifact.splitRequired, onClick = { model.prepareInstall(if(sheet=="home-plan") InstallPurpose.QUIET_TV else InstallPurpose.GENERAL) }) }
             if (sheet == "home-plan" && artifact == null) { QtGap(); QtButton("获取官方适配包", enabled = !state.busy && device != null, onClick = model::prepareRecommended) }
         }
         if(state.hasPendingDesktopWrite()) {
@@ -78,6 +78,37 @@ import home.quiet.mobile.task.*
         if(!state.busy)AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Diagnosis,onAgentHandoff)
         QtTextButton("收起", onClick = close)
         if (state.busy) QtTextButton("停止后续步骤") { confirmation.stopTask(state, model) }
+    }
+    if(sheet=="home-result") QtSheet("QuietTV 已安装", "", close) {
+        val receipt=state.installation?.takeIf { r->state.device?.let(r::belongsTo)==true }
+        if(receipt!=null && state.installRead) {
+            QtGroup {
+                QtRow(state.targetName,"当前用户 ${receipt.user}",icon=Glyph.Tv)
+                QtRow("QuietTV", "${receipt.versionName}  构建 ${receipt.versionCode}",icon=Glyph.Package,last=true)
+            }
+            QtNotice(if(receipt.taskId>0) "安装结果已读回并保存。" else "已读取此电视的安装状态。")
+            if(receipt.enabled !in 0..1) QtNotice("QuietTV 当前已停用，保留原状态，不会自动启用。")
+            val launchText=when(receipt.launch) {
+                LaunchStatus.VERIFIED->"已核对 QuietTV 位于前台"
+                LaunchStatus.PENDING->"打开请求已准备，结果需核对"
+                LaunchStatus.UNCONFIRMED->"安装已完成，打开结果尚未确认"
+                LaunchStatus.REFUSED->"安装已完成，电视未接受打开请求"
+                else->null
+            }
+            launchText?.let{QtNotice(it)}
+            state.error?.let{QtNotice(it,true)}
+            QtGap()
+            QtButton(if(state.busy) "正在处理" else "打开 QuietTV",enabled=receipt.canOpen && !state.busy && !state.hasPendingDesktopWrite(),onClick=model::openQuietTv)
+            QtGap(QtSpacing.Related)
+            QtButton("完成",secondary=true,enabled=!state.busy,onClick=close)
+            QtTextButton("检查 QuietTV 更新",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-plan");model.prepareRecommended() }
+            QtTextButton("设置默认桌面",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-configure") }
+            if(state.setup?.configured==true) QtTextButton("查看使用验证",enabled=!state.busy) { show("home-verify") }
+        } else {
+            QtNotice("先重新核对此电视的安装状态。")
+            QtButton("核对安装状态",enabled=!state.busy && state.device!=null,onClick=model::readInstallation)
+        }
+        if(state.hasPendingDesktopWrite()) QtTextButton("核对操作结果",enabled=!state.busy,onClick=model::readInstallation)
     }
     if (sheet == "home-configure" || sheet == "home-configuring") DesktopConfigureSheet(state,model,close,show,onAgentHandoff,onRecovery)
     if (sheet == "home-verify") QtSheet(checking?.let { checkNames[it] } ?: if (state.setup?.complete == true) "设置已完成" else "验证使用效果", "", { if (checking != null) checking = null else close() }) {

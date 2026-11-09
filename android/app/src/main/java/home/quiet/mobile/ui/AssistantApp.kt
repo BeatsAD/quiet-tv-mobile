@@ -148,22 +148,25 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         history.clear(); history.add("home"); selected = "apps"; route = "apps"
         scope.launch { appsScroll.scrollTo(0) }
     }
+    var apkSelectionData by rememberSaveable { mutableStateOf<String?>(null) }
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        val selection=apkSelectionData?.let { runCatching{ApkSelection.parse(it)}.getOrNull() }; apkSelectionData=null
+        if (uri != null && selection != null) scope.launch {
             val name = withContext(Dispatchers.IO) { runCatching {
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
             }.getOrNull() } ?: "手机安装包.apk"
-            model.chooseApk(uri, name)
+            model.chooseApk(uri, name, selection)
         }
     }
     fun homeAction() {
-        if (state.busy) { sheet = if (state.device == null && state.connectionStatus.inProgress) "home-authorize" else "home-progress"; return }
+        if (state.busy) { sheet = if (state.device == null && state.connectionStatus.inProgress) "home-authorize" else if(state.activeTask=="OPEN_QUIETTV") "home-result" else "home-progress"; return }
         if (state.device == null) { go("connect"); return }
         go("home")
         when(state.homeStep()) {
             HomeStep.Reconcile -> { sheet="home-progress";model.readInstallation() }
             HomeStep.Inspect -> { sheet="home-plan";model.prepareHomeInstallation() }
-            HomeStep.Install -> { sheet="home-plan";if(state.installPlan==null)model.prepareHomeInstallation() }
+            HomeStep.Install -> { sheet="home-plan";if(state.installPlan?.purpose!=InstallPurpose.QUIET_TV)model.prepareHomeInstallation() }
+            HomeStep.Result -> sheet="home-result"
             HomeStep.Configure -> sheet="home-configure"
             else -> sheet="home-verify"
         }
@@ -265,13 +268,13 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     }
     LaunchedEffect(state.busy, state.setup) {
         if (!state.busy && state.error == null && state.setup != null && !state.hasPendingDesktopWrite()) {
-            if (sheet == "home-progress") sheet = "home-configure"
+            if (sheet == "home-progress") sheet = if(state.installation!=null) "home-result" else "home-configure"
             else if (sheet == "home-configuring") sheet = if(state.homeStep()==HomeStep.Configure) "home-configure" else "home-verify"
         }
     }
     LaunchedEffect(state.busy,state.installRead) {
         if(!state.busy && state.installRead && route=="home" && sheet=="home-plan" && state.setup!=null && state.artifact==null && !state.hasPendingDesktopWrite())
-            sheet=if(state.homeStep()==HomeStep.Configure) "home-configure" else "home-verify"
+            sheet=when(state.homeStep()){ HomeStep.Result->"home-result"; HomeStep.Configure->"home-configure";else->"home-verify" }
     }
     LaunchedEffect(state.preferences.dark) {
         val style = if (state.preferences.dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -439,7 +442,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 }
             }
         }
-        InstallSheets(sheet, state, model, { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") }, ::openPerformance)
+        InstallSheets(sheet, state, model, { apkSelectionData=model.apkSelection(if(sheet=="home-plan") InstallPurpose.QUIET_TV else InstallPurpose.GENERAL).json(); apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") }, ::openPerformance)
         if(sheet=="performance")performanceDrafts.SaveableStateProvider("performance:${state.outcomeDeviceKey}:${state.outcomeUser}") {
             PerformanceSheet(state,model,{sheet=performanceReturn;performanceReturn=null},{initializeConnection("performance");sheet="home-connect"})
         }

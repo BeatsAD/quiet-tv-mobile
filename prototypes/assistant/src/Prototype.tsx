@@ -365,7 +365,7 @@ export default function Prototype() {
   const [selectedFile, setSelectedFile] = useState("wallpaper");
   const [transfers, setTransfers] = useState<string[]>([]);
   const [records, setRecords] = useState<RecordItem[]>([]);
-  const [sheet, setSheet] = useState<"ad-observation" | "performance" | "devices" | "device-name" | "personal-connect" | "send" | "package" | "home-connect" | "home-authorize" | "home-guide" | "home-progress" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
+  const [sheet, setSheet] = useState<"ad-observation" | "performance" | "devices" | "device-name" | "personal-connect" | "send" | "package" | "home-connect" | "home-authorize" | "home-guide" | "home-progress" | "home-result" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [toast, setToast] = useState("");
   const [remoteSignedIn, setRemoteSignedIn] = useState(false);
@@ -403,6 +403,8 @@ export default function Prototype() {
   const [personalSync, setPersonalSync] = useState<"preview" | "sending" | "synced" | "interrupted">("preview");
   const [personalFadeKey, setPersonalFadeKey] = useState(0);
   const [greetingDraft, setGreetingDraft] = useState(initialPersonal);
+  const apkFile = useRef<HTMLInputElement>(null);
+  const [apkLocalName, setApkLocalName] = useState("");
   const personalFile = useRef<HTMLInputElement>(null);
   const avatarFile = useRef<HTMLInputElement>(null);
   const personalObjectUrls = useRef<string[]>([]);
@@ -517,7 +519,7 @@ export default function Prototype() {
         setInstalled(true);
         addRecord("安装 QuietTV", "安装与包信息读回完成", "info");
         setHomeInstalling(false);
-        setSheet(previous => previous === "home-progress" ? "home-configure" : previous);
+        setSheet(previous => previous === "home-progress" ? "home-result" : previous);
       }
     }, 4000);
     return () => window.clearTimeout(timer);
@@ -537,7 +539,7 @@ export default function Prototype() {
     setFilter("全部"); setOutcomeFilter(null); setOutcomesFromHome(false);
     setPerformance(saved?.performance ?? {}); setPerformanceHistory(saved?.performanceHistory ?? []); setMeasuring(null); setMeasurementConfirmed(false); setBaselineSkipped(false);
     setAdObservations(saved?.adObservations ?? {}); setAdRevision(saved?.adRevision ?? 0); setAdDraft(null); setAdTarget(null);
-    setFileDirectory(saved?.fileDirectory ?? "/sdcard/Download"); setTransfers(saved?.transfers ?? []); setSelectedApp("recommend"); setSelectedFile("wallpaper");
+    setApkLocalName(""); setFileDirectory(saved?.fileDirectory ?? "/sdcard/Download"); setTransfers(saved?.transfers ?? []); setSelectedApp("recommend"); setSelectedFile("wallpaper");
     setGreetingDraft(saved?.personal ?? initialPersonal); setPersonal(saved?.personal ?? initialPersonal); setPersonalConfirmed(saved?.personalConfirmed ?? initialPersonal); setPersonalLive(saved?.personalLive ?? true);
     setRemoteBound(saved?.remoteBound ?? false); setRemoteEnabled(saved?.remoteEnabled ?? false); setRemoteScanned(saved?.remoteScanned ?? false); setRemoteAdbAuthorized(saved?.remoteAdbAuthorized ?? false); setRemoteCheck("idle");
     setSheet(connect ? "home-connect" : "devices");
@@ -718,7 +720,7 @@ export default function Prototype() {
       const source = remoteReturn.current; remoteReturn.current = null;
       if (source) { setPage(source.page); setTab(source.tab); setHistory(source.history); }
       if (connectViaRemote) { setRemoteAdbAuthorized(true); setRemoteCheck("idle"); setConnectViaRemote(false); setInstalled(true); }
-      setSheet((source?.page ?? page) === "home" ? configured && desktop ? "home-verify" : installed ? "home-configure" : "home-plan" : null);
+      setSheet((source?.page ?? page) === "home" ? setupComplete ? "home-verify" : installed ? "home-result" : "home-plan" : null);
       return;
     }
     if (page !== "authorize" && page !== "connect") return;
@@ -767,7 +769,7 @@ export default function Prototype() {
     root("home");
     if (connected && !homeInterrupted) {
       if (configured && !desktop) setDesktopChoice(true);
-      setSheet(configured && desktop ? "home-verify" : installed ? "home-configure" : "home-plan");
+      setSheet(setupComplete ? "home-verify" : installed ? "home-result" : "home-plan");
     }
   }
   function openConnectionDiagnostics() {
@@ -820,7 +822,7 @@ export default function Prototype() {
     if (connectionInProgress(status)) { go("authorize"); return; }
     if (!connected) { go("connect", connection === "remote"); return; }
     if (configured && !desktop) setDesktopChoice(true);
-    setSheet(configured && desktop ? "home-verify" : installed ? "home-configure" : "home-plan");
+    setSheet(setupComplete ? "home-verify" : installed ? "home-result" : "home-plan");
   }
 
   function closeHomeCheck() {
@@ -932,11 +934,11 @@ export default function Prototype() {
     const completed = connected && setupComplete && !homeInstalling && !homeInterrupted;
     const progressVisible = !waitingForConnection && !completed && (homeInstalling || homeInterrupted || installed);
     const phoneLogs = homeInterrupted ? [...installLogs[installStage].slice(0, 4), "! channel lost", "> verify on resume"] : homeInstalling ? installLogs[installStage] : ["$ package inspect", "> home.quiet.tv", "> version matched", "> restore saved", configured ? "> config saved" : "$ next: configure", completed ? "> checks: 4/4" : "> ready"];
-    const title = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接中断，先核对结果" : !connected ? "开始使用 QuietTV" : completed ? "设置已完成" : configured && !desktop ? "设为默认桌面" : configured ? "验证使用效果" : installed ? "继续配置 QuietTV" : "安装 QuietTV";
-    const description = homeInstalling ? "进度显示在电视画面中，请保持连接" : homeInterrupted ? "先重新读取安装状态，再继续未完成的步骤" : !connected ? connection === "remote" ? "检查内置远程通道与电视绑定，再核对管理授权。" : "手机与电视接入同一局域网，并在电视上开启 ADB 调试。" : configured && !desktop ? "QuietTV 已安装，设为默认桌面后继续验证。" : configured ? "配置已保存，请分别确认 HOME、启动与待机表现" : installed ? "QuietTV 已安装，继续完成桌面与权限配置" : "已识别电视，按适配方案安装与配置";
-    const action = homeInstalling ? "正在安装" : connectionInProgress(status) ? connectionView.label : homeInterrupted ? "重新连接并核对" : !connected ? status === "failed" ? "重新连接" : "连接电视" : configured && !desktop ? "设为默认桌面" : configured ? "验证使用效果" : installed ? "继续配置" : "开始安装";
+    const title = homeInstalling ? "正在安装 QuietTV" : homeInterrupted ? "连接中断，先核对结果" : !connected ? "开始使用 QuietTV" : completed ? "设置已完成" : installed ? "QuietTV 已安装" : "安装 QuietTV";
+    const description = homeInstalling ? "进度显示在电视画面中，请保持连接" : homeInterrupted ? "先重新读取安装状态，再继续未完成的步骤" : !connected ? connection === "remote" ? "检查内置远程通道与电视绑定，再核对管理授权。" : "手机与电视接入同一局域网，并在电视上开启 ADB 调试。" : installed ? "安装身份已核对，可直接打开 QuietTV。" : "已识别电视，按适配方案安装与配置";
+    const action = homeInstalling ? "正在安装" : connectionInProgress(status) ? connectionView.label : homeInterrupted ? "重新连接并核对" : !connected ? status === "failed" ? "重新连接" : "连接电视" : installed ? "查看安装结果" : "开始安装";
     const tvTitle = !connected ? connectionView.label : homeInstalling ? "正在安装 QuietTV" : completed ? "设置完成" : configured && !desktop ? "待设置默认桌面" : configured ? "配置已保存" : "安装完成";
-    const tvDetail = !connected ? connectionView.hint : homeInstalling ? installSteps[installStage] : homeInterrupted ? "任务结果待核对" : completed ? "已设为默认桌面" : configured && !desktop ? "下一步设置 QuietTV 为默认桌面" : configured ? `验证通过 ${checks.filter(value => value === "已通过").length}/4 项` : "下一步配置桌面与权限";
+    const tvDetail = !connected ? connectionView.hint : homeInstalling ? installSteps[installStage] : homeInterrupted ? "任务结果待核对" : completed ? "已设为默认桌面" : installed ? "安装已核对  可直接打开" : "下一步安装 QuietTV";
     return <div className="qt-home qt-install-home">
       <button className="qt-home-device" disabled={busy} onClick={() => setSheet("devices")}><h1>{television?.name ?? "尚未连接电视"}</h1><ChevronRightIcon /></button>
       <div className="qt-home-meta"><ConnectionSummary status={status} method={connection}>{connected && <><span>Android 12</span><span>{installed ? "QuietTV 已安装" : "QuietTV 未安装"}</span></>}</ConnectionSummary></div>
@@ -1147,7 +1149,7 @@ export default function Prototype() {
         <div className="qt-device-summary"><IconBox icon={DesktopIcon} /><h1>客厅索尼电视</h1></div><ConnectionSummary status={status} method={connection} />
         <div className="qt-info-table"><Row title="型号" value="KD-65X9000H" /><Row title="系统" value="Android 12  API 31" /><Row title="局域网地址" value={`${ip}:${port}`} /><Row title="可用空间" value="3.2 GB / 4.4 GB" /><Row title="当前桌面" value={desktop ? "QuietTV" : "索尼当贝桌面"} /></div>
         <details className="qt-disclosure"><summary>详细信息</summary><div className="qt-info-table"><Row title="设备标识" value="BRAVIA VH1" /><Row title="固件" value="STT2.230505.001.S137" /><Row title="安卓用户" value="当前用户 0" /><Row title="系统架构" value="armeabi-v7a" /><Row title="网络接入" value="有线以太网" /><Row title="物理面板" value="3840 × 2160" /><Row title="应用界面" value="1920 × 1080" /></div></details>
-        <Primary onClick={openHomeTask}>{homeInterrupted ? "核对安装任务" : configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "查看使用验证" : installed ? "继续配置 QuietTV" : "安装 QuietTV"}</Primary>
+        <Primary onClick={openHomeTask}>{homeInterrupted ? "核对安装任务" : configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "查看使用验证" : installed ? "查看安装结果" : "安装 QuietTV"}</Primary>
       </div>;
       case "apps": return <div className="qt-page-body">
         {outcomesFromHome && <button className="qt-text-button qt-outcome-back" onClick={back}>返回电视</button>}
@@ -1166,7 +1168,7 @@ export default function Prototype() {
       </div>;
 
       case "app-detail": return <div className="qt-page-body"><div className="qt-device-summary"><IconBox icon={currentApp.icon} color={currentApp.color} /><h1>{currentApp.name}</h1><p className="qt-package-name">{currentApp.pkg}</p></div><div className="qt-info-table"><Row title="应用来源" value={currentApp.source} /><Row title="当前用户状态" value={currentApp.state === "installed" ? "已安装并启用" : currentApp.state === "disabled" ? "已停用" : "当前用户已移除"} /></div>
-        {currentApp.protected || currentApp.unknown ? <><Notice warning>{currentApp.id === "desktop" ? "原桌面通过专用恢复流程处理，不在应用列表直接停用或卸载。" : currentApp.id === "quiettv" ? "QuietTV 的桌面接管与恢复通过专用流程管理。" : "该组件的依赖或用途尚未确认，保持只读。"}</Notice>{currentApp.id === "desktop" && <Primary secondary onClick={() => go("restore")}>进入桌面恢复流程</Primary>}{currentApp.id === "quiettv" && <Primary secondary onClick={openHomeTask}>{configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "查看使用验证" : "继续配置 QuietTV"}</Primary>}</> : <div className="qt-action-stack">
+        {currentApp.protected || currentApp.unknown ? <><Notice warning>{currentApp.id === "desktop" ? "原桌面通过专用恢复流程处理，不在应用列表直接停用或卸载。" : currentApp.id === "quiettv" ? "QuietTV 的桌面接管与恢复通过专用流程管理。" : "该组件的依赖或用途尚未确认，保持只读。"}</Notice>{currentApp.id === "desktop" && <Primary secondary onClick={() => go("restore")}>进入桌面恢复流程</Primary>}{currentApp.id === "quiettv" && <Primary secondary onClick={openHomeTask}>{configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "查看使用验证" : "查看安装结果"}</Primary>}</> : <div className="qt-action-stack">
           {currentApp.state === "installed" && <><Primary secondary onClick={() => requireConnection(() => setToast("已打开应用，请在电视上观察"))}>在电视上打开</Primary><Primary secondary onClick={() => requireConnection(() => ask({ title: `停用${currentApp.name}？`, detail: "保留应用数据，可按记录恢复启用状态。", label: "确认停用", action: () => updateApp("disabled", "停用应用") }))}>停用应用</Primary><Primary secondary onClick={() => requireConnection(() => ask({ title: `移除${currentApp.name}？`, detail: currentApp.source === "用户应用" ? "移除当前用户的应用及数据。APK 副本不能恢复账号与进度。" : "仅移除当前用户安装，系统安装包保留。", label: currentApp.source === "用户应用" ? "确认卸载" : "仅当前用户移除", danger: true, action: () => updateApp("removed", currentApp.source === "用户应用" ? "卸载用户应用" : "移除预装应用") }))} danger>{currentApp.source === "用户应用" ? "卸载应用" : "从当前用户移除"}</Primary></>}
           {currentApp.state === "disabled" && <Primary onClick={() => requireConnection(() => restoreApp(currentApp.id))}>恢复原启用状态</Primary>}
           {currentApp.state === "removed" && (currentApp.source === "预装应用" ? <><Notice>可从系统保留包恢复安装。已删除的数据不在恢复范围内。</Notice><Primary onClick={() => requireConnection(() => restoreApp(currentApp.id))}>恢复当前用户安装</Primary></> : <><Notice warning>重新安装不会找回卸载前的数据。</Notice><Primary disabled={!currentApp.exported} onClick={() => requireConnection(() => { restoreApp(currentApp.id); setToast("已从 APK 副本重新安装，原应用数据未恢复"); })}>{currentApp.exported ? "从 APK 副本重新安装" : "没有已保存的 APK 副本"}</Primary><Primary secondary onClick={() => setSheet("package")}>选择安装包重新安装</Primary></>)}
@@ -1255,7 +1257,7 @@ export default function Prototype() {
         {remoteConnected ? <Primary disabled={remoteCheck === "checking"} onClick={() => { if (remoteCheck === "done") { go("remote-status"); return; } setRemoteCheck("checking"); }}>{remoteCheck === "done" ? "返回远程状态" : remoteCheck === "checking" ? "正在检查" : "已切换移动网络，开始检查"}</Primary> : <Primary disabled={!remoteReady} onClick={startRemoteConnection}>先连接电视</Primary>}
         <Primary secondary onClick={() => { setRemoteCheck("idle"); back(); }}>{remoteCheck === "checking" ? "取消检查" : "稍后检查"}</Primary>
       </div>;
-      case "ai": return <div className="qt-page-body"><div className="qt-ai-heading"><IconBox icon={StarIcon} /><div><h1>一起把电视设置好</h1><p>客厅索尼电视  {aiConfigured ? model : "AI 助手"}</p></div></div><Notice>可协助核对并准备安装。安装、桌面变更和恢复仍需你确认。</Notice><div className="qt-ai-answer"><StarIcon /><div><strong>{aiPlan ? "这是我的建议" : "你想先做什么？"}</strong><p>{aiPlan ? aiQuestion.includes("停用") ? "先查看应用来源与适配资格。已保护或未知的系统组件保持只读；允许停用时保存原启用状态。" : aiQuestion.includes("失败") ? "先检查目标地址与网络互通，再确认电视是否允许调试授权，最后核对设备身份。若内置通道已就绪但 ADB 不可达，继续核对设备绑定、本机接口和手机授权。" : homeInterrupted ? "安装任务已中断。先重新核对结果，再继续未完成的步骤。" : !connected ? "先连接电视并核对身份，再查看这台电视的安装与配置进度。" : configured && !desktop ? "QuietTV 已安装，接下来设为默认桌面，再逐项验证使用效果。" : setupComplete ? "QuietTV 设置已完成，已设为默认桌面，四项使用验证均已通过。可以查看已记录的结果。" : configured ? "配置已经保存，无需重复安装。接下来逐项确认 HOME、重启、待机和重连。" : installed ? "QuietTV 已安装，无需重复安装。继续选择桌面与连接配置，再验证使用效果。" : "先核对电视身份与安装包，再安装和配置，最后逐项验证使用效果。" : "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。"}</p></div></div><div className="qt-ai-prompts">{[configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证 QuietTV" : installed ? "继续配置 QuietTV" : "帮我安装 QuietTV", "这个应用可以停用吗？", "分析连接失败"].map(value => <button key={value} onClick={() => { setAiQuestion(value); setAiPlan(true); }}>{value}<ArrowRightIcon /></button>)}</div><label className="qt-field">你的问题<KeyboardInput aria-label="向 AI 提问" value={aiQuestion} placeholder="例如：帮我配置电视桌面" onChange={event => setAiQuestion(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="协助安装配置" detail="允许读取安装状态并准备官方包"><button type="button" className="qt-switch" role="switch" aria-checked={aiTools} aria-label="协助安装配置" onClick={() => setAiTools(!aiTools)}><span /></button></Row><Primary disabled={!aiQuestion.trim()} onClick={() => { keyboard.hide(); setAiPlan(true); }}>{aiTools ? "生成并准备方案" : "生成建议"}</Primary>{aiPlan && <Primary secondary onClick={() => aiQuestion.includes("停用") ? root("apps") : aiQuestion.includes("失败") ? openConnectionDiagnostics() : openHomeTask()}>{aiQuestion.includes("停用") ? "查看应用" : aiQuestion.includes("失败") ? "打开连接诊断" : homeInterrupted ? "核对安装任务" : !connected ? "返回首页连接电视" : configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证" : installed ? "继续配置" : "查看安装计划"}</Primary>}{skillPanel("安装配置")}<Row icon={GearIcon} title="模型设置" onClick={() => go("ai-settings")} /><button className="qt-text-button" onClick={() => { setFloating(true); root("home"); }}>收为应用内小浮窗</button></div>;
+      case "ai": return <div className="qt-page-body"><div className="qt-ai-heading"><IconBox icon={StarIcon} /><div><h1>一起把电视设置好</h1><p>客厅索尼电视  {aiConfigured ? model : "AI 助手"}</p></div></div><Notice>可协助核对并准备安装。安装、桌面变更和恢复仍需你确认。</Notice><div className="qt-ai-answer"><StarIcon /><div><strong>{aiPlan ? "这是我的建议" : "你想先做什么？"}</strong><p>{aiPlan ? aiQuestion.includes("停用") ? "先查看应用来源与适配资格。已保护或未知的系统组件保持只读；允许停用时保存原启用状态。" : aiQuestion.includes("失败") ? "先检查目标地址与网络互通，再确认电视是否允许调试授权，最后核对设备身份。若内置通道已就绪但 ADB 不可达，继续核对设备绑定、本机接口和手机授权。" : homeInterrupted ? "安装任务已中断。先重新核对结果，再继续未完成的步骤。" : !connected ? "先连接电视并核对身份，再查看这台电视的安装与配置进度。" : configured && !desktop ? "QuietTV 已安装，接下来设为默认桌面，再逐项验证使用效果。" : setupComplete ? "QuietTV 设置已完成，已设为默认桌面，四项使用验证均已通过。可以查看已记录的结果。" : configured ? "配置已经保存，无需重复安装。接下来逐项确认 HOME、重启、待机和重连。" : installed ? "QuietTV 已安装，可直接打开；默认桌面设置可稍后进行。" : "先核对电视身份与安装包，再安装和配置，最后逐项验证使用效果。" : "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。"}</p></div></div><div className="qt-ai-prompts">{[configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证 QuietTV" : installed ? "查看安装结果" : "帮我安装 QuietTV", "这个应用可以停用吗？", "分析连接失败"].map(value => <button key={value} onClick={() => { setAiQuestion(value); setAiPlan(true); }}>{value}<ArrowRightIcon /></button>)}</div><label className="qt-field">你的问题<KeyboardInput aria-label="向 AI 提问" value={aiQuestion} placeholder="例如：帮我配置电视桌面" onChange={event => setAiQuestion(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="协助安装配置" detail="允许读取安装状态并准备官方包"><button type="button" className="qt-switch" role="switch" aria-checked={aiTools} aria-label="协助安装配置" onClick={() => setAiTools(!aiTools)}><span /></button></Row><Primary disabled={!aiQuestion.trim()} onClick={() => { keyboard.hide(); setAiPlan(true); }}>{aiTools ? "生成并准备方案" : "生成建议"}</Primary>{aiPlan && <Primary secondary onClick={() => aiQuestion.includes("停用") ? root("apps") : aiQuestion.includes("失败") ? openConnectionDiagnostics() : openHomeTask()}>{aiQuestion.includes("停用") ? "查看应用" : aiQuestion.includes("失败") ? "打开连接诊断" : homeInterrupted ? "核对安装任务" : !connected ? "返回首页连接电视" : configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证" : installed ? "查看安装结果" : "查看安装计划"}</Primary>}{skillPanel("安装配置")}<Row icon={GearIcon} title="模型设置" onClick={() => go("ai-settings")} /><button className="qt-text-button" onClick={() => { setFloating(true); root("home"); }}>收为应用内小浮窗</button></div>;
       case "ai-settings": return <div className="qt-page-body"><div className="qt-heading"><h1>你的模型，你来选择</h1><p>基础功能无需 AI，可按需添加模型服务。</p></div><label className="qt-field">服务地址<KeyboardInput aria-label="模型 API 服务地址" value={apiUrl} placeholder="请输入 HTTPS 服务地址" onChange={event => setApiUrl(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">模型名称<KeyboardInput aria-label="模型名称" placeholder="请输入模型名称" value={model} onChange={event => setModel(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="API Key" detail="用于连接模型服务的访问凭据" value="未设置" /><Notice>填写服务地址和模型名称。调用模型前还需完成密钥配置。</Notice>{error && <p className="qt-error" role="alert">{error}</p>}<Primary onClick={() => { keyboard.hide(); if (!/^https:\/\/.+/.test(apiUrl) || !model.trim()) { setError("请填写 HTTPS 服务地址和模型名称"); return; } setError(""); setAiConfigured(true); setSavedAi({apiUrl,model}); setToast("模型设置已保存"); }}>保存配置</Primary><label className="qt-field">Brave Search API Key（选填）<KeyboardInput type="password" aria-label="Brave Search API Key" value={searchKey} placeholder={searchConfigured ? "已保存，填写可更换" : "联网检索需单独配置"} onChange={event => setSearchKey(event.target.value)} onBlur={() => keyboard.hide()} /></label><Notice>搜索凭据仅发送给 Brave Search，模型与搜索均不影响基础安装。</Notice><Primary secondary disabled={!searchKey.trim()} onClick={() => { setSearchConfigured(true); setSearchKey(""); setToast("联网检索凭据已保存"); }}>保存搜索凭据</Primary>{searchConfigured && <button className="qt-text-button" onClick={() => { setSearchConfigured(false); setToast("此手机的联网检索凭据已移除"); }}>移除此手机的搜索凭据</button>}</div>;
       case "remote-control": return <div className="qt-page-body"><div className="qt-heading"><h1>手机就是遥控器</h1><p>客厅索尼电视  按键控制</p></div><p className="qt-remote-feedback" role="status">{remoteKey}</p><div className="qt-dpad">{[{ name: "上", icon: ArrowUpIcon, pos: "up" }, { name: "左", icon: ArrowLeftIcon, pos: "left" }, { name: "确定", icon: CheckIcon, pos: "center" }, { name: "右", icon: ArrowRightIcon, pos: "right" }, { name: "下", icon: ArrowDownIcon, pos: "down" }].map(({ name, icon: Icon, pos }) => <button className={pos} aria-label={name} key={name} onClick={() => setRemoteKey(`已发送：${name}`)}><Icon /></button>)}</div><div className="qt-remote-buttons">{[{ name: "返回", icon: ArrowLeftIcon }, { name: "HOME", icon: HomeIcon }, { name: "菜单", icon: HamburgerMenuIcon }].map(({ name, icon: Icon }) => <button key={name} onClick={() => setRemoteKey(`已发送：${name}`)}><Icon /><span>{name}</span></button>)}</div><label className="qt-field">发送文字<KeyboardInput aria-label="遥控器文字" placeholder="输入要发送的文字" onBlur={() => keyboard.hide()} onKeyDown={event => { if (event.key === "Enter") { keyboard.hide(); setRemoteKey("文字已发送"); } }} /></label><Primary secondary onClick={() => { keyboard.hide(); setRemoteKey("文字已发送"); }}>发送文字</Primary><Notice>手机注入 HOME 不代替实体遥控器的验收结果。</Notice></div>;
       case "screenshot": return <div className="qt-page-body"><div className="qt-heading"><h1>电视画面预览</h1><p>索尼电视  1920 × 1080</p></div><img className="qt-file-preview" src="/assets/quiettv/sony-home.png" alt="索尼电视桌面截图" /><Primary onClick={() => setToast("电视画面已刷新")}><ReloadIcon />刷新画面</Primary><Primary secondary onClick={() => { setTransfers(previous => ["电视截图.png  保存到手机", ...previous]); setToast("电视截图已保存到手机"); }}><DownloadIcon />保存到手机</Primary></div>;
@@ -1339,7 +1341,7 @@ export default function Prototype() {
     </BottomSheet>
 
     <BottomSheet open={sheet?.startsWith("home-") ?? false} onOpenChange={open => { if (!open) { if (["home-connect", "home-authorize", "home-guide"].includes(sheet ?? "")) closeHomeConnection(); else { setSheet(null); setChecking(null); } } }}
-      title={sheet === "home-guide" ? "开启电视 ADB" : sheet === "home-plan" || sheet === "home-progress" ? "安装 QuietTV" : sheet === "home-configure" ? "配置 QuietTV" : sheet === "home-verify" ? checking !== null ? checkNames[checking] : setupComplete ? "设置已完成" : "验证使用效果" : "连接电视"}
+      title={sheet === "home-guide" ? "开启电视 ADB" : sheet === "home-result" ? "QuietTV 已安装" : sheet === "home-plan" || sheet === "home-progress" ? "安装 QuietTV" : sheet === "home-configure" ? "配置 QuietTV" : sheet === "home-verify" ? checking !== null ? checkNames[checking] : setupComplete ? "设置已完成" : "验证使用效果" : "连接电视"}
       snap={keyboard.visible ? 0.58 : sheet === "home-guide" ? 0.92 : sheet === "home-connect" || sheet === "home-verify" ? 0.7 : 0.58}>
       <div className="qt-home-flow" data-step={sheet}>
         {sheet === "home-connect" && connectionContent()}
@@ -1347,7 +1349,9 @@ export default function Prototype() {
         {sheet === "home-guide" && content("adb-guide")}
         {sheet === "home-plan" && <>
           <Row icon={DesktopIcon} title={deviceName} detail="Android 12  当前用户 0" />
-          <Row icon={BoxIcon} title="QuietTV 适配安装包" detail="安卓 5 及以上  支持 32 位系统" />
+          <Row icon={BoxIcon} title={apkLocalName || "QuietTV 适配安装包"} detail={apkLocalName ? "手机本地文件  安装前核对身份" : "官方适配包  按系统能力选包"} />
+          <input ref={apkFile} className="qt-file-input" type="file" accept=".apk,application/vnd.android.package-archive" aria-label="选择本地 QuietTV APK" onChange={event => { const file=event.target.files?.[0]; if(file) setApkLocalName(file.name); event.target.value=""; }} />
+          <Primary secondary onClick={() => apkFile.current?.click()}>选择本地 APK</Primary>
           <details className="qt-disclosure"><summary>安装详情</summary><p className="qt-caption">签名与版本匹配，安装前保存原桌面状态。</p></details>
           {baselinePrompt()}<Primary onClick={() => requireConnection(() => { setInstallStage(0); setHomeInterrupted(false); setHomeInstalling(true); setSheet("home-progress"); })}>确认安装</Primary>
           {skillPanel("安装配置")}<button className="qt-text-button" onClick={() => setSheet(null)}>取消</button>
@@ -1356,9 +1360,19 @@ export default function Prototype() {
           <p className="qt-flow-phase" role="status">{homeInterrupted ? "结果待核对" : homeInstalling ? installSteps[installStage] : "安装已完成"}</p>
           {homeInstalling && <progress className="qt-flow-progress" aria-label="安装进度" value={(installStage + 1) * 25} max={100} />}
           <p className="qt-caption">{deviceName}  当前用户 0</p>
-          {homeInterrupted ? <Primary onClick={homeAction}>重新连接并核对</Primary> : !homeInstalling && <Primary onClick={() => setSheet("home-configure")}>继续配置</Primary>}
+          {homeInterrupted ? <Primary onClick={homeAction}>重新连接并核对</Primary> : !homeInstalling && <Primary onClick={() => setSheet("home-result")}>查看安装结果</Primary>}
           <button className="qt-text-button" onClick={() => setSheet(null)}>收起</button>
           {homeInstalling && <button className="qt-text-button" onClick={requestStopTask}>停止后续步骤</button>}
+        </>}
+        {sheet === "home-result" && <>
+          <Row icon={DesktopIcon} title={deviceName} detail="当前用户 0" />
+          <Row icon={BoxIcon} title="QuietTV" detail={apps.find(item => item.id === "quiettv")?.version ?? "版本已核对"} />
+          <Notice>安装结果已读回并保存。</Notice>
+          <Primary disabled={!connected || busy} onClick={() => requireConnection(() => { addRecord("打开 QuietTV", "当前用户前台已核对", "info"); setToast("已核对 QuietTV 位于前台"); })}>打开 QuietTV</Primary>
+          <Primary secondary onClick={() => setSheet(null)}>完成</Primary>
+          <button className="qt-text-button" disabled={busy} onClick={() => setToast("当前版本保留，可选择可信本地 APK 更新")}>检查 QuietTV 更新</button>
+          <button className="qt-text-button" disabled={busy} onClick={() => { keyboard.hide(); setSheet("home-configure"); }}>设置默认桌面</button>
+          {configured && <button className="qt-text-button" onClick={() => setSheet("home-verify")}>查看使用验证</button>}
         </>}
         {sheet === "home-configure" && <>
           <div className="qt-config-scroll" data-testid="desktop-config-scroll">

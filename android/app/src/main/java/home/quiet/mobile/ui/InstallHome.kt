@@ -29,6 +29,7 @@ import home.quiet.mobile.results.AdKind
 @Composable fun InstallHome(state: AssistantState, menu: () -> Unit, action: () -> Unit, guide: () -> Unit, screenshot: () -> Unit, stop: () -> Unit,
     refreshOutcomes: () -> Unit = {}, openOutcomes: (AppOutcomeFilter) -> Unit = {}, performance: () -> Unit = {}, observeAd:(AdKind)->Unit = {}) {
     val c = LocalPrototypeColors.current; val setup = state.setup
+    val receipt=state.installation?.takeIf { r->state.device?.let(r::belongsTo)==true }
     val connected = state.device != null
     val installing = state.busy && state.activeTask in setOf("INSTALL_APK", "DOWNLOAD_QUIETTV", "PREPARE_INSTALL", "PREPARE_HOME", "READ_SETUP", "CONFIGURE_HOME")
     val complete = connected && !installing && state.installRead && setup?.deviceKey == state.device?.key && setup?.complete == true && !state.hasPendingDesktopWrite()
@@ -36,11 +37,11 @@ import home.quiet.mobile.results.AdKind
     val scene = connected && !complete && (installed || installing)
     val pending = state.hasPendingDesktopWrite() || !connected && state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)
     val title = when { installing -> state.phase.substringBefore("  "); pending -> if(connected) "先核对操作结果" else "连接中断，先核对结果"; !connected -> "开始使用 QuietTV"; complete -> "设置已完成";
-        !state.installRead -> "核对安装状态"; setup == null -> "安装 QuietTV"; !setup.configured -> "继续配置 QuietTV"; setup.desiredHome==null || setup.observedHome != setup.desiredHome -> "设为默认桌面"; else -> "验证使用效果" }
+        !state.installRead -> "核对安装状态"; receipt!=null -> "QuietTV 已安装"; setup == null -> "安装 QuietTV"; !setup.configured -> "继续配置 QuietTV"; setup.desiredHome==null || setup.observedHome != setup.desiredHome -> "设为默认桌面"; else -> "验证使用效果" }
     val button = when { installing -> "正在执行"; state.connectionStatus.inProgress -> state.connectionStatus.label; connected && pending -> "核对安装与桌面结果"; !connected -> if (pending) "重新连接并核对" else if (state.connectionStatus == ConnectionStatus.Failed) "重新连接" else "连接电视"; !state.installRead -> "核对安装状态";
-        complete -> "查看验证结果"; setup == null -> "开始安装"; !setup.configured -> "继续配置"; setup.desiredHome==null || setup.observedHome != setup.desiredHome -> "设为默认桌面"; else -> "验证使用效果" }
+        complete -> "查看验证结果"; receipt!=null -> "查看安装结果"; setup == null -> "开始安装"; !setup.configured -> "继续配置"; setup.desiredHome==null || setup.observedHome != setup.desiredHome -> "设为默认桌面"; else -> "验证使用效果" }
     val detail = when { installing -> "进度显示在电视画面中，请保持连接"; pending -> "先读取实际结果，核对前不会重复安装或变更桌面"; !connected -> "手机与电视接入同一局域网，并在电视上开启 ADB 调试。";
-        complete -> "QuietTV 已设为默认桌面"; !state.installRead -> "读取当前用户的安装与默认桌面后继续。"; setup == null -> "已识别电视，按适配方案安装与配置";
+        complete -> "QuietTV 已设为默认桌面"; !state.installRead -> "读取当前用户的安装与默认桌面后继续。"; receipt!=null -> if(receipt.enabled !in 0..1) "当前用户已停用 QuietTV，安装记录保留。" else "安装身份已核对，可直接打开 QuietTV。"; setup == null -> "已识别电视，按适配方案安装与配置";
         !setup.configured -> "QuietTV 已安装，继续完成桌面与权限配置"; setup.desiredHome==null || setup.observedHome != setup.desiredHome -> "QuietTV 已安装，设为默认桌面后继续验证。"; else -> "配置已保存，请分别确认 HOME、启动与待机表现" }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !state.busy, role = Role.Button, onClick = menu), verticalAlignment = Alignment.CenterVertically) {
         Text(state.targetName, Modifier.weight(1f), color = c.ink, fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.7).sp)
@@ -65,7 +66,7 @@ import home.quiet.mobile.results.AdKind
                     Text(if (!connected) state.connectionStatus.label else if (complete) "设置完成" else title,
                         color = if (!connected) connectionColor(state.connectionStatus, darkSurface = true) else Color(0xFFF5F7FA), fontSize = if (scene) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold)
                     if (!connected) Text(state.connectionStatus.hint, color = Color(0xFFBDC6D5), fontSize = 11.sp, textAlign = TextAlign.Center)
-                    if (connected) Text(when { complete -> "尚未读取当前电视画面"; installing -> state.phase.substringBefore("  "); setup?.configured == true -> "验证通过 ${setup.passedChecks}/4 项"; else -> "下一步配置桌面与权限" }, color = Color(0xFFBDC6D5), fontSize = if (scene) 10.sp else 11.sp)
+                    if (connected) Text(when { complete -> "尚未读取当前电视画面"; installing -> state.phase.substringBefore("  "); setup?.configured == true -> "验证通过 ${setup.passedChecks}/4 项"; receipt!=null -> "安装已核对  可直接打开"; else -> "下一步配置桌面与权限" }, color = Color(0xFFBDC6D5), fontSize = if (scene) 10.sp else 11.sp)
                     state.progress?.takeIf { installing }?.let { progress ->
                         Text("${(progress.fraction * 100).toInt()}%", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                         ByteProgress(progress.fraction, Modifier.width(pictureWidth * .62f).height(4.dp))

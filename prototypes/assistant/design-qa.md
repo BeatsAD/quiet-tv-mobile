@@ -602,3 +602,7 @@ npm run check:runtime与npm run build通过，28个受保护文件完整；TypeS
 - 截图在忽略目录 `output/ad-observations/`：`browser-clear-dark.png`、`browser-clear-light.png`、`browser-pixel-light.png`、`browser-stale-pixel-light.png`、`browser-observation-sheet.png`。原生完整首页/浮窗及双主题截图在 `phone-ui/`。时间格式与系统Insets沿用各自平台；Android浮窗保留固定保存/取消和内部滚动。
 - 模板28个受保护文件、TypeScript/Vite构建通过，保留已有JS体积提示。未改模板、升级依赖或浏览器。
 - 构建67的59项JVM和44项手机专项通过；Motorola Android14/115%字体，数据库、设备、资料及136个偏好/凭据文件保持。完整边界见广告观察开发记录，不将受控记录或语义检查称为真实广告效果或完整TalkBack验收。
+
+## 2026-11-09 QuietTV 专用安装流程 C阶段
+
+安装完成进入同一浮窗的独立结果，提供打开、完成、检查更新和可选默认桌面设置；连接后、重进首页和AI入口复用该结果。首页以安装结果作为可结束的任务，原完整设置和成果区条件保留。新增本地APK选择入口，复用模板文件输入与现有组件。原型中的版本、安装进度及打开反馈仍为会话场景，不是ADB或电视验收。原生界面及真实状态以独立手机检查为准。
