@@ -1330,6 +1330,10 @@ class AssistantViewModel internal constructor(application: Application, private 
         require(artifact.minimumSdk <= device.api) { "安装包最低需要 Android API ${artifact.minimumSdk}，此电视为 ${device.api}" }
         val verified = ApkInspector(app).inspect(File(artifact.path), device.api, artifact.name)
         require(verified.sha256 == artifact.sha256 && verified.packageName == artifact.packageName && verified.signers == artifact.signers) { "手机安装包已变化，请重新选择" }
+        if(purpose==InstallPurpose.QUIET_TV) {
+            val catalog=ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L)
+            try { QuietTvIdentity.requireTrusted(verified,catalog) } catch(e:IllegalArgumentException) { throw TaskPreconditionException(e.message.orEmpty()) }
+        }
         val abis = session.supportedAbis()
         require(artifact.abis.isEmpty() || artifact.abis.any(abis::contains)) { "安装包原生架构与电视实际系统不兼容" }
         val existing = session.packageState(artifact.packageName, device.user)
@@ -1371,9 +1375,9 @@ class AssistantViewModel internal constructor(application: Application, private 
         val known=listOfNotNull(s.packageState("home.quiet.tv",d.user),s.packageState("com.coocaa.quiettv",d.user)).filter{it.installed}
         if(known.size>1)throw TaskPreconditionException("检测到两个 QuietTV 包，请从本地选包并明确升级目标")
         val existing=known.singleOrNull()
-        val signers=existing?.let{installedArtifact(s,it,d,c::checkActive).signers}.orEmpty()
-        val selected=catalog.choose(d.api,s.supportedAbis(),existing?.packageName,existing?.versionCode ?: 0,signers)
-            ?: throw TaskPreconditionException("没有符合当前系统、签名和升级条件的官方包，可继续配置现有版本或选择本地 APK")
+        val installed=existing?.let{installedArtifact(s,it,d,c::checkActive)}
+        val decision=catalog.select(d.api,s.supportedAbis(),installed)
+        val selected=decision.artifact ?: throw TaskPreconditionException(decision.message)
         val artifact=fromInstallSource {
             val file=repository.download(selected,c::checkActive){n,total->mutable.update{it.copy(phase="正在下载安装包  $n / $total 字节",progress=TransferProgress(n,total))}}
             ApkInspector(app).inspect(file,d.api,"QuietTV ${selected.versionName}").copy(origin="SIGNED_RELEASE",revision=selected.revision).also{

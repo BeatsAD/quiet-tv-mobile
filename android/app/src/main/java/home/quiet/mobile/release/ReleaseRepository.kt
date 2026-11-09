@@ -19,19 +19,38 @@ class ReleaseRepository(private val context: Context) {
     fun catalog(minimumRevision: Long, checkActive: () -> Unit = {}): SignedCatalog {
         val key = context.resources.openRawResource(R.raw.quiettv_update_public).use { SignedRelease.publicKey(it.readBytes()) }
         val deadline = System.nanoTime() + 40_000_000_000L
-        var best: SignedCatalog? = null; var valid = 0
+        var best: SignedCatalog? = null; var bestBytes: ByteArray? = null; var valid = 0
+        val floor=maxOf(minimumRevision,bundled().revision)
         for (url in mirrors.map { it + raw } + listOf(pages, raw)) {
             checkActive(); if (System.nanoTime() >= deadline) break
             try {
                 val out = ByteArrayOutputStream()
                 request(url, SignedRelease.MAX_ENVELOPE.toLong(), deadline, checkActive) { b, n -> out.write(b, 0, n) }
-                val parsed = SignedRelease.verify(out.toByteArray(), key, minimumRevision)
-                if (parsed.revision > (best?.revision ?: 0)) best = parsed
+                val parsed = SignedRelease.verify(out.toByteArray(), key, floor)
+                if (parsed.revision > (best?.revision ?: 0)) { best = parsed; bestBytes=out.toByteArray() }
                 if (++valid >= 2) break
             } catch (e: Exception) { checkActive() /* invalid/unavailable sources never replace a valid catalog */ }
         }
         checkActive()
-        return best ?: throw IOException("无法取得受信且未回退的发布清单，请稍后重试或选择本地 APK")
+        val result=best ?: throw IOException("无法取得受信且未回退的发布清单，请稍后重试或选择本地 APK")
+        val cache=android.util.AtomicFile(File(context.filesDir,"quiettv-install-catalog.json"))
+        val out=cache.startWrite()
+        try { out.write(requireNotNull(bestBytes)); cache.finishWrite(out) } catch(e:Exception) { cache.failWrite(out); throw e }
+        return result
+    }
+    private fun bundled(): SignedCatalog = context.resources.openRawResource(R.raw.quiettv_install_catalog).use { input ->
+        val key=context.resources.openRawResource(R.raw.quiettv_update_public).use { SignedRelease.publicKey(it.readBytes()) }
+        SignedRelease.verify(input.readBytes(),key,12)
+    }
+    fun trustedCatalog(minimumRevision: Long): SignedCatalog {
+        val bundled=bundled(); val floor=maxOf(minimumRevision,bundled.revision)
+        val key=context.resources.openRawResource(R.raw.quiettv_update_public).use { SignedRelease.publicKey(it.readBytes()) }
+        val cached=runCatching { android.util.AtomicFile(File(context.filesDir,"quiettv-install-catalog.json")).openRead().use { input ->
+            val out=ByteArrayOutputStream(); val buffer=ByteArray(8192)
+            while(true) { val n=input.read(buffer); if(n<0)break; require(out.size()+n<=SignedRelease.MAX_ENVELOPE); out.write(buffer,0,n) }; val bytes=out.toByteArray()
+            SignedRelease.verify(bytes,key,floor)
+        } }.getOrNull()
+        return cached ?: bundled.takeIf{it.revision>=floor} ?: throw IOException("本机缺少当前受信清单，请先联网获取官方信息")
     }
     fun download(artifact: ReleaseArtifact, checkActive: () -> Unit = {}, progress: (Long, Long) -> Unit = { _, _ -> }): File {
         SignedRelease.validateArtifactUrl(artifact.url)
