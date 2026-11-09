@@ -1317,13 +1317,15 @@ class AssistantViewModel internal constructor(application: Application, private 
             catch (e: Exception) { mutable.update { if (it.operationRevision == expected.operationRevision && it.device === expected.device) it.copy(busy = false, error = errorMessage(e), phase = "安装包读取未完成") else it } }
         }
     }
-    private fun saveInstallation(receipt: InstallationReceipt) {
+    private fun saveInstallation(receipt: InstallationReceipt, expected:DeviceSnapshot) {
+        if(mutable.value.device !== expected)throw CancellationException("已过期的安装读取")
         saveDocument("installation:${receipt.deviceKey}", "INSTALLATION", receipt.json())
         mutable.update { if (it.device?.let(receipt::belongsTo) == true) it.copy(installation=receipt) else it }
     }
     private fun installedArtifact(session: AdbClient, pkg: PackageState, device: DeviceSnapshot, active: () -> Unit, identityOnly: Boolean = false): ApkArtifact =
         app.installedApks.read(session, device, pkg, active, identityOnly)
     private fun buildInstallPlan(session: AdbClient, device: DeviceSnapshot, artifact: ApkArtifact, active: () -> Unit, purpose: InstallPurpose = InstallPurpose.GENERAL): InstallPlan {
+        active();session.assertInstallUser(device.api,device.user)
         if(artifact.packageName in setOf("home.quiet.tv","com.coocaa.quiettv") && desktopJournal(device.key)?.status in setOf("APPLIED","PARTIAL","APPLYING","RESTORING","UNKNOWN"))
             throw TaskPreconditionException("请先恢复专项桌面接管，再升级 QuietTV，避免使原恢复记录失效")
         active(); require(!artifact.splitRequired) { "此文件属于分包应用，需要完整分包集合，当前不执行" }
@@ -1428,7 +1430,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     saveAppChange(change.copy(status = "RESTORED"))
                 }
                 if (artifact.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv")) {
-                    saveInstallation(InstallationReceipt.observed(d,installed,readback,c.taskId))
+                    c.checkActive(); saveInstallation(InstallationReceipt.observed(d,installed,readback,c.taskId),d)
                     val previous = dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
                     val observed=s.defaultHome(d.user,d.api)
                     val desired=artifact.defaultHome(observed)
@@ -1451,14 +1453,15 @@ class AssistantViewModel internal constructor(application: Application, private 
         execute("OPEN_QUIETTV","打开 QuietTV",write=true,summary="已核对 QuietTV 位于当前用户前台",work={s,d,c->
             val pkg=s.packageState(receipt.packageName,d.user) ?: throw TaskPreconditionException("QuietTV 已不在当前用户，请重新核对安装")
             val apk=installedArtifact(s,pkg,d,c::checkActive)
-            if(!receipt.matches(d,pkg,apk))throw TaskPreconditionException("QuietTV 身份或启用状态已变化，请重新核对安装")
+            if(!receipt.matches(d,pkg,apk)) { mutable.update{it.copy(installation=null)};throw TaskPreconditionException("QuietTV 身份或启用状态已变化，请重新核对安装") }
             QuietTvIdentity.requireTrusted(apk,ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L))
             val next=receipt.copy(launch=LaunchStatus.PENDING,launchTaskId=c.taskId)
-            saveInstallation(next)
+            c.checkActive();saveInstallation(next,d)
             c(receipt.component!!,"versionCode=${receipt.versionCode}","sha256=${receipt.sha256}")
             try { s.startApplication(receipt.component,d.user,d.api) }
-            catch(e:Exception) { saveInstallation(next.copy(launch=LaunchStatus.UNCONFIRMED));throw e }
-            next.copy(launch=LaunchStatus.VERIFIED).also(::saveInstallation)
+            catch(e:Exception) { if(e is CancellationException)throw e
+                c.checkActive();saveInstallation(next.copy(launch=if(e is OpenRejectedException)LaunchStatus.REFUSED else LaunchStatus.UNCONFIRMED),d);throw e }
+            next.copy(launch=LaunchStatus.VERIFIED).also{c.checkActive();saveInstallation(it,d)}
         },apply={receipt->mutable.update{it.copy(installation=receipt)}})
     }
     private fun readDesktopSetup(s:AdbClient,d:DeviceSnapshot,c:TaskExecution):Pair<DesktopSetup?,Boolean> {
@@ -1471,7 +1474,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             try { QuietTvIdentity.requireTrusted(artifact,ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L)) }
             catch(e:IllegalArgumentException) { mutable.update{if(it.device===d)it.copy(installation=null) else it};throw TaskPreconditionException(e.message.orEmpty()) }
             val old=dao.item("installation:${d.key}")?.json?.let(InstallationReceipt::parse)
-            (old?.takeIf{it.matches(d,pkg,artifact)}?.copy(readAt=System.currentTimeMillis()) ?: InstallationReceipt.observed(d,pkg,artifact)).also(::saveInstallation)
+            (old?.takeIf{it.matches(d,pkg,artifact)}?.copy(readAt=System.currentTimeMillis()) ?: InstallationReceipt.observed(d,pkg,artifact)).also{c.checkActive();saveInstallation(it,d)}
         } else null
         mutable.update{if(it.device===d)it.copy(installation=receipt) else it}
         val previous=dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
@@ -1480,11 +1483,20 @@ class AssistantViewModel internal constructor(application: Application, private 
             if(previous?.packageName==it.packageName) previous.refreshed(it.versionCode,desired,home)
             else DesktopSetup(d.key,it.packageName,it.versionCode,UUID.randomUUID().toString(),home?.takeUnless{h->sameHome(h,desired)},desired,home,false)
         }
+        if(pkg!=null && pkg.enabled !in 0..1)setup=setup?.copy(configured=false,checks=List(4){UsageCheck()},coldBoot=UsageCheck(),bootEvidence=null)
         setup?.let{saveDocument("setup:${d.key}","SETUP",it.json())}
         val recovery=dao.item("home-recovery:${d.key}")?.json?.let(DesktopSetup::parse)
         for(task in dao.pendingDesktopWrites(d.key,d.user)) {
             c.checkActive()
             if(task.kind in setOf("TAKEOVER_HOME","RESTORE_TAKEOVER"))continue
+            if(task.kind=="OPEN_QUIETTV") {
+                if(receipt!=null && task.target==receipt.component && task.expected=="sha256=${receipt.sha256}") {
+                    val shown=receipt.canOpen && s.foregroundMatches(task.target,d.user,d.api)
+                    c.checkActive();saveInstallation(receipt.copy(launch=if(shown)LaunchStatus.VERIFIED else LaunchStatus.UNCONFIRMED,launchTaskId=task.id),d)
+                    dao.updateTask(task.id,if(shown)"COMPLETED" else "FAILED",if(shown)"当前前台已核对  未重发打开" else "当前未核对到前台  安装保留  未重发打开",true,d.key,System.currentTimeMillis())
+                } else dao.updateTask(task.id,"FAILED","当前安装身份已变化或不存在  无法确认原打开结果  未重发打开",true,d.key,System.currentTimeMillis())
+                continue
+            }
             var unchanged=false
             val matched=if(task.kind=="INSTALL_APK") {
                 val parts=task.target.split("  ")
@@ -1691,7 +1703,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                         mutable.update{if(it.ai.session?.id==agent.id)it.copy(ai=it.ai.copy(session=waiting)) else it}
                     }
                     session.assertCurrentUser(device.user)
-                    if(write && kind in setOf("INSTALL_APK","CONFIGURE_HOME","RESTORE_HOME","TAKEOVER_HOME","RESTORE_TAKEOVER") && dao.pendingDesktopWrites(device.key,device.user).isNotEmpty())
+                    if(write && kind in setOf("INSTALL_APK","CONFIGURE_HOME","RESTORE_HOME","TAKEOVER_HOME","RESTORE_TAKEOVER","OPEN_QUIETTV") && dao.pendingDesktopWrites(device.key,device.user).isNotEmpty())
                         throw TaskPreconditionException("有结果未知的安装或桌面写入，请先重新核对，不会重复发送")
                     dao.updateTask(id!!, "READING", "已核对当前用户，正在执行请求", false, device.key, System.currentTimeMillis())
                     val controls = TaskExecution(coroutineContext, id!!) { target, baseline, expected ->
@@ -1710,7 +1722,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (e: Exception) {
                 var message = errorMessage(e)
-                val confirmedNoChange = e is SettingsConflict || e is SettingsRejected
+                val confirmedNoChange = e is SettingsConflict || e is SettingsRejected || e is InstallRejectedException || e is OpenRejectedException || e is InstallUserUnavailableException
                 withContext(NonCancellable + Dispatchers.IO) { id?.let {
                     val target = dao.task(it)?.target.orEmpty()
                     val media = if (target.startsWith("settings-request:")) dao.item("settings-request:${target.removePrefix("settings-request:")}")?.json?.let { raw -> JSONObject(raw).optInt("mediaCommitted", 0) } ?: 0 else 0
@@ -1722,6 +1734,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                         personalLink = if (kind == "READ_SETTINGS_SERVICE") it.personalLink.copy(status = "UNBOUND", loaded = false, message = message) else it.personalLink) }
                 } else if (kind == "LIST_FILES" && e is DirectoryAccessException || kind == "SCREENSHOT" && e is CaptureUnavailableException) {
                     if (client === session) mutable.update { it.copy(busy = false, error = message, phase = "已连接", activeTask = null, progress = null) }
+                } else if (e is InstallRejectedException || e is OpenRejectedException || e is InstallUserUnavailableException) {
+                    if(client===session)mutable.update{it.copy(busy=false,error=message,phase="已连接",activeTask=null,progress=null)}
                 } else if (confirmedNoChange) {
                     if (client === session) mutable.update { it.copy(busy = false, error = message, phase = "已连接", activeTask = null, progress = null,
                         personalLink = it.personalLink.copy(status = if (e is SettingsConflict) "CONFLICT" else "REJECTED", loaded = false, snapshot = (e as? SettingsConflict)?.snapshot ?: it.personalLink.snapshot, message = message)) }

@@ -22,6 +22,9 @@ class HomeLedgerTest {
             assertTrue(dao.pendingDesktopWrites("target",0).isEmpty())
             dao.updateTask(id,"COMPLETED","已读回",true,"target",1)
             assertTrue(dao.pendingDesktopWrites("target",10).isEmpty())
+            val open=dao.insertTask(TaskEntry().apply{deviceKey="target";androidUser=10;kind="OPEN_QUIETTV";state="UNKNOWN";writeOperation=true;sent=true})
+            assertEquals(open,dao.pendingDesktopWrites("target",10).single().id)
+            assertTrue(dao.pendingDesktopWrites("target",0).isEmpty())
         } finally {db.close()}
     }
 }

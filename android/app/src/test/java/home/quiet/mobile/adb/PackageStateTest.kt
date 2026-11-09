@@ -38,4 +38,11 @@ class PackageStateTest {
         val client = AdbClient()
         try { client.installStagedApk("/sdcard/Download/a.apk", 31, 0); fail() } catch (_: IllegalArgumentException) { }
     }
+    @Test fun api16RequiresExplicitOwnerButDoesNotInventModernInstalledField() {
+        val legacy=dump.replace(" installed=true","")
+        assertTrue(PackageState.parseDump("home.quiet.tv",0,legacy,listOf("/data/app/tv.apk"),16).installed)
+        assertThrows(IllegalStateException::class.java){PackageState.parseDump("home.quiet.tv",0,legacy,listOf("/data/app/tv.apk"),17)}
+        assertThrows(IllegalStateException::class.java){PackageState.parseDump("home.quiet.tv",0,legacy.replace("User 0:","User 1:"),listOf("/data/app/tv.apk"),16)}
+        assertThrows(IllegalArgumentException::class.java){PackageState.parseDump("home.quiet.tv",10,legacy,listOf("/data/app/tv.apk"),16)}
+    }
 }

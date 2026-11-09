@@ -17,6 +17,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     @Volatile private var closed = false
     private var nextId = 1
     private var maxPayload = 4096
+    private var inspectedApi = 17
     @Volatile var tlsNegotiated = false
         private set
     fun connect(endpoint: Endpoint, identity: AdbIdentity, requireTls: Boolean = false, awaitingAuthorization: () -> Unit) {
@@ -163,7 +164,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     }
     @Synchronized fun packageState(pkg: String, user: Int): PackageState? {
         PackageState.packageName(pkg); require(user >= 0)
-        val names = checked("pm list packages -u --user $user $pkg").lineSequence().filter { it.isNotBlank() }.map {
+        val names = checked("pm list packages -u " + (if(inspectedApi>=17) "--user $user " else { require(user==0); "" }) + pkg).lineSequence().filter { it.isNotBlank() }.map {
             require(it.startsWith("package:")) { "包列表响应无法核对" }; PackageState.packageName(it.removePrefix("package:"))
         }.toList()
         if (pkg !in names) return null
@@ -173,7 +174,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
             require(it.startsWith("package:")) { "安装包路径响应无法核对" }; PackageState.apkPath(it.removePrefix("package:"))
         }.toList()
         require(paths.size in 1..100) { "安装包路径无法核对" }
-        return PackageState.parseDump(pkg, user, dump, paths)
+        return PackageState.parseDump(pkg, user, dump, paths, inspectedApi)
     }
     @Synchronized fun pullInstalledApk(path: String, output: OutputStream, progress: (Long) -> Unit = {}): Long {
         PackageState.apkPath(path)
@@ -276,10 +277,13 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         require(count == bytes) { "电视安装包读回长度不一致" }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
+    @Synchronized fun assertInstallUser(api:Int,user:Int) { installUserArguments(api,user,if(api in 16..20)readShell("pm list users") else "") }
     @Synchronized fun installStagedApk(path: String, api: Int, user: Int) {
         require(path.matches(Regex("/data/local/tmp/quiet-mobile-[a-f0-9-]{36}\\.apk")) && user >= 0)
-        require(api >= 17 || user == 0) { "此旧系统没有当前用户安装能力" }
-        val output = checked("pm install -r " + (if (api >= 17) "--user $user " else "") + RemotePaths.quote(path))
+        val arguments=installUserArguments(api,user,if(api in 16..20)readShell("pm list users") else "")
+        val output = try { checked("pm install -r " + arguments + RemotePaths.quote(path)) }
+            catch(e:CommandRejectedException) { if(e.diagnostic.startsWith("INSTALL_"))throw InstallRejectedException(e.diagnostic);throw e }
+        diagnosticCode(output).takeIf{it.startsWith("INSTALL_")}?.let{throw InstallRejectedException(it)}
         require(output.lineSequence().any { it.trim() == "Success" }) { "系统未确认安装成功，保留结果待核对" }
     }
     @Synchronized fun packageCommands(): Set<String> {
@@ -305,11 +309,18 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     }
     @Synchronized fun startApplication(component: String, user: Int, api: Int) {
         PackageState.component(component); require(user >= 0 && (api >= 17 || user == 0))
-        val out = checked("am start -W " + (if (api >= 17) "--user $user " else "") + "-n " + RemotePaths.quote(component) + " -a android.intent.action.MAIN")
-        require(!out.contains("Error:") && !out.contains("Exception")) { "系统未接受打开应用的请求" }
-        val foreground = readShell("dumpsys activity activities")
-        require(Regex("(?m)^.*(?:mResumedActivity|mFocusedActivity):[^\\r\\n]*\\bu$user\\b[^\\r\\n]*" + Regex.escape(component.substringBefore('/') + "/")).containsMatchIn(foreground)) { "打开请求已发送，前台应用尚不能核对" }
+        val out = try { checked("am start -W " + (if (api >= 17) "--user $user " else "") + "-n " + RemotePaths.quote(component) + " -a android.intent.action.MAIN") }
+            catch(e:CommandRejectedException) { throw OpenRejectedException() }
+        if(out.contains("Error:") || out.contains("Exception"))throw OpenRejectedException()
+        repeat(5) { attempt ->
+            if(foregroundMatches(component,user,api))return
+            if(attempt<4)Thread.sleep(200)
+        }
+        throw ForegroundUnconfirmedException()
     }
+    @Synchronized fun foregroundMatches(component:String,user:Int,api:Int):Boolean =
+        foregroundMatches(readShell("dumpsys activity activities"),component,user,api)
+
     @Synchronized fun stopApplication(pkg: String, user: Int, api: Int) {
         PackageState.packageName(pkg); require(user >= 0 && (api >= 17 || user == 0))
         checked("am force-stop " + (if (api >= 17) "--user $user " else "") + pkg)
@@ -343,6 +354,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         val manufacturer = property("ro.product.manufacturer")
         val model = property("ro.product.model")
         val api = property("ro.build.version.sdk").toIntOrNull() ?: error("无法读取电视 API，身份尚未核实")
+        require(api>=14) { "电视系统版本低于当前安装范围" }; inspectedApi=api
         val release = property("ro.build.version.release")
         val abi = property("ro.product.cpu.abi")
         val fingerprint = property("ro.build.fingerprint")
@@ -356,8 +368,8 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         val fingerprintHash = MessageDigest.getInstance("SHA-256").digest(fingerprint.toByteArray()).joinToString("") { "%02x".format(it) }
         return DeviceSnapshot(key, manufacturer, model, api, release, abi, user, endpoint, System.currentTimeMillis(), verifiedIdentity, fingerprintHash)
     }
-    private fun currentUser(): Int = readShell("am get-current-user").toIntOrNull()?.takeIf { it >= 0 }
-        ?: parseForegroundUser(readShell("dumpsys activity activities"))
+    private fun currentUser(): Int = if(inspectedApi<17) legacyOwner(inspectedApi,if(inspectedApi==16)readShell("pm list users") else "")
+        else readShell("am get-current-user").toIntOrNull()?.takeIf { it >= 0 } ?: parseForegroundUser(readShell("dumpsys activity activities"))
     @Synchronized fun listPackages(user: Int, system: Boolean): List<String> {
         require(user >= 0)
         val output = readShell("pm list packages ${if (system) "-s" else "-3"} --user $user")
@@ -379,7 +391,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
 }
 
 internal fun parseForegroundUser(output: String): Int {
-    val users = Regex("mResumedActivity:[ \\t]*ActivityRecord\\{[^\\r\\n}]*\\bu([0-9]+)\\b").findAll(output)
+    val users = Regex("(?m)^\\s*(?:mResumedActivity|mFocusedActivity|topResumedActivity)\\s*[:=]\\s*ActivityRecord\\{[^\\r\\n}]*\\bu([0-9]+)\\b").findAll(output)
         .mapNotNull { it.groupValues[1].toIntOrNull() }.distinct().toList()
     if (users.size != 1) throw IOException("无法唯一核对前台安卓用户，请打开电视桌面后重新连接")
     return users.single()
@@ -391,7 +403,7 @@ data class DeviceSnapshot(
     val fingerprintHash: String = "",
 )
 
-internal fun diagnosticCode(output:String):String = Regex("INSTALL_FAILED_[A-Z0-9_]{1,80}|SecurityException|Permission denied|Unknown command|Unknown option",RegexOption.IGNORE_CASE)
+internal fun diagnosticCode(output:String):String = Regex("INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z0-9_]{1,80}|SecurityException|Permission denied|Unknown command|Unknown option",RegexOption.IGNORE_CASE)
     .find(output)?.value.orEmpty()
 class CommandRejectedException(val exitCode: Int,val diagnostic:String="") : IOException("电视拒绝本次操作  退出码 $exitCode"+if(diagnostic.isEmpty())"" else "  $diagnostic")
 class CaptureUnavailableException : IOException("电视当前未提供可用截图，请检查电视显示状态或当前内容")

@@ -40,7 +40,7 @@ public interface AssistantDao {
     long latestSentWrite(String key, int user);
     @Query("SELECT COALESCE(MAX(id),0) FROM tasks WHERE deviceKey=:key AND androidUser=:user AND writeOperation=1 AND sent=1 AND kind IN ('INSTALL_APK','CONFIGURE_HOME','RESTORE_HOME','TAKEOVER_HOME','RESTORE_TAKEOVER','PACKAGE_ACTION','APPLY_PERSONAL')")
     long latestAdChange(String key, int user);
-    @Query("SELECT * FROM tasks WHERE deviceKey=:deviceKey AND androidUser=:user AND sent=1 AND writeOperation=1 AND kind IN ('INSTALL_APK','CONFIGURE_HOME','RESTORE_HOME','TAKEOVER_HOME','RESTORE_TAKEOVER') AND state IN ('UNKNOWN','SENT','READING','PREPARING','RUNNING') ORDER BY id DESC")
+    @Query("SELECT * FROM tasks WHERE deviceKey=:deviceKey AND androidUser=:user AND sent=1 AND writeOperation=1 AND kind IN ('INSTALL_APK','CONFIGURE_HOME','RESTORE_HOME','TAKEOVER_HOME','RESTORE_TAKEOVER','OPEN_QUIETTV') AND state IN ('UNKNOWN','SENT','READING','PREPARING','RUNNING') ORDER BY id DESC")
     List<TaskEntry> pendingDesktopWrites(String deviceKey, int user);
     @Query("SELECT * FROM devices ORDER BY readAt DESC") List<DeviceEntry> devices();
     @Query("SELECT * FROM devices WHERE identityKey=:key LIMIT 1") DeviceEntry device(String key);
