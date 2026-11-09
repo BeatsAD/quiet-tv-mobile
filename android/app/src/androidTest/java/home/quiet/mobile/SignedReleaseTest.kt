@@ -11,6 +11,24 @@ class SignedReleaseTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private fun bytes() = InstrumentationRegistry.getInstrumentation().context.assets.open("quiettv-catalog-revision12.json").use { it.readBytes() }
     private fun key() = context.resources.openRawResource(R.raw.quiettv_update_public).use { SignedRelease.publicKey(it.readBytes()) }
+    @Suppress("DEPRECATION")
+    private fun olderBundleRepository():Pair<ReleaseRepository,java.io.File> {
+        val fixture=java.io.File(context.cacheDir,"catalog-review-${java.util.UUID.randomUUID()}").apply{mkdirs()}
+        val older=bytes()
+        val resources=object:android.content.res.Resources(context.assets,context.resources.displayMetrics,context.resources.configuration) {
+            override fun openRawResource(id:Int):java.io.InputStream =
+                if(id==R.raw.quiettv_install_catalog)older.inputStream() else context.resources.openRawResource(id)
+        }
+        val isolated=object:android.content.ContextWrapper(context) {
+            override fun getFilesDir()=fixture
+            override fun getResources()=resources
+        }
+        return ReleaseRepository(isolated) to java.io.File(fixture,"quiettv-install-catalog.json")
+    }
+    private fun commitCatalog(repo:ReleaseRepository,envelope:ByteArray,floor:Long) {
+        val method=ReleaseRepository::class.java.getDeclaredMethod("writeVerifiedCatalog",ByteArray::class.java,java.lang.Long.TYPE).apply{isAccessible=true}
+        try {method.invoke(repo,envelope,floor)} catch(e:java.lang.reflect.InvocationTargetException){throw e.targetException}
+    }
     @Test fun actualPublicSignatureAndPlatformIndependentArtifactsAreAccepted() {
         val catalog = SignedRelease.verify(bytes(), key(), 12)
         assertEquals(12L, catalog.revision)
@@ -36,5 +54,23 @@ class SignedReleaseTest {
             "https://github.com@evil.test/BeatsAD/quiet-tv/releases/download/x/a.apk").forEach { url ->
             try { SignedRelease.validateArtifactUrl(url); fail(url) } catch (_: IllegalArgumentException) { }
         }
+    }
+    @Test fun newerSignedCacheCannotRegressWhenCallerRevisionLags() {
+        val (repo,file)=olderBundleRepository()
+        val newer=context.resources.openRawResource(R.raw.quiettv_install_catalog).use{it.readBytes()}
+        // The request began at revision12; revision15 became accepted before its cache commit.
+        commitCatalog(repo,newer,12)
+        assertEquals(15L,repo.trustedCatalog(12).revision)
+        assertThrows(IllegalArgumentException::class.java){commitCatalog(repo,bytes(),12)}
+        assertArrayEquals("A stale request cannot overwrite the newer signed envelope",newer,file.readBytes())
+        assertEquals(15L,repo.trustedCatalog(12).revision)
+    }
+    @Test fun missingCacheCanBeRepairedAtAHigherCallerFloor() {
+        val (repo,_)=olderBundleRepository()
+        assertTrue(runCatching{repo.trustedCatalog(15)}.isFailure)
+        val newer=context.resources.openRawResource(R.raw.quiettv_install_catalog).use{it.readBytes()}
+        commitCatalog(repo,newer,15)
+        assertEquals(15L,repo.trustedCatalog(15).revision)
+        assertTrue(runCatching{repo.trustedCatalog(16)}.isFailure)
     }
 }

@@ -3,7 +3,7 @@ package home.quiet.mobile.adb
 import java.io.IOException
 
 class InstallRejectedException(val code: String) : IOException(installFailure(code))
-class OpenRejectedException : IOException("电视未接受打开 QuietTV 的请求，安装结果保留")
+class OpenRejectedException : IOException("电视未接受打开应用的请求，安装结果保留")
 class ForegroundUnconfirmedException : IOException("打开请求已发送，前台尚不能核对；安装结果保留")
 class InstallUserUnavailableException : IOException("此旧系统无法限定安装用户，只有明确的单用户0设备可以安装")
 

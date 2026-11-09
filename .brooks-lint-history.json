@@ -1,0 +1,13 @@
+[
+  {
+    "date": "2026-11-09",
+    "mode": "PR Review",
+    "score": 80,
+    "findings": {
+      "critical": 0,
+      "warning": 4,
+      "suggestion": 0
+    },
+    "scope": "main 17b89f1...a52e51f; 52 files; sampled high-risk flows"
+  }
+]

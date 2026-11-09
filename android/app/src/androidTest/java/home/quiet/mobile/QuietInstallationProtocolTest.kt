@@ -167,6 +167,28 @@ class QuietInstallationProtocolTest {
             assertTrue(h.db.assistantDao().tasks().filter{it.kind=="OPEN_QUIETTV"}.all{!it.sent && it.state=="FAILED"})
         }
     }
+    @Test fun packageRecheckAfterReconnectDoesNotReuseOldForegroundClaim() {
+        Harness(next).use { h ->
+            h.read();h.task{h.model.openQuietTv()}
+            assertEquals(LaunchStatus.VERIFIED,h.model.state.value.installation!!.launch)
+            h.peer.showForeground=false;h.recreate();h.read()
+            assertEquals("Reading an APK cannot prove its current foreground",LaunchStatus.NOT_REQUESTED,h.model.state.value.installation!!.launch)
+            assertEquals(274L,h.model.state.value.installation!!.versionCode)
+            assertEquals(1,h.peer.opens.get());assertEquals(0,h.peer.installs.get())
+        }
+    }
+    @Test fun unconfirmedForegroundKeepsTransportForReadOnlyReconciliation() {
+        Harness(next).use { h ->
+            h.read();h.peer.showForeground=false;h.task{h.model.openQuietTv()}
+            assertNotNull("Successful foreground reads must not close a healthy connection",h.model.state.value.device)
+            assertEquals(LaunchStatus.UNCONFIRMED,h.model.state.value.installation!!.launch)
+            assertEquals("UNKNOWN",h.db.assistantDao().pendingDesktopWrites(h.device.key,10).single().state)
+            h.peer.showForeground=true;h.read()
+            assertEquals(LaunchStatus.VERIFIED,h.model.state.value.installation!!.launch)
+            assertTrue(h.db.assistantDao().pendingDesktopWrites(h.device.key,10).isEmpty())
+            assertEquals(1,h.peer.opens.get());assertEquals(0,h.peer.installs.get())
+        }
+    }
     internal fun restartStage() {
         val args=InstrumentationRegistry.getArguments()
         val id=requireNotNull(args.getString("quietInstallRecoveryId")).also{require(it.matches(Regex("[a-f0-9-]{36}")))}

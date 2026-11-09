@@ -1482,7 +1482,9 @@ class AssistantViewModel internal constructor(application: Application, private 
             try { QuietTvIdentity.requireTrusted(artifact,ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L)) }
             catch(e:IllegalArgumentException) { mutable.update{if(it.device===d)it.copy(installation=null) else it};throw TaskPreconditionException(e.message.orEmpty()) }
             val old=dao.item("installation:${d.key}")?.json?.let(InstallationReceipt::parse)
-            (old?.takeIf{it.matches(d,pkg,artifact)}?.copy(readAt=System.currentTimeMillis()) ?: InstallationReceipt.observed(d,pkg,artifact)).also{c.checkActive();saveInstallation(it,d)}
+            // APK identity proves installation, never the foreground of a previous launch.
+            (old?.takeIf{it.matches(d,pkg,artifact)}?.copy(readAt=System.currentTimeMillis(),launch=LaunchStatus.NOT_REQUESTED,launchTaskId=-1)
+                ?: InstallationReceipt.observed(d,pkg,artifact)).also{c.checkActive();saveInstallation(it,d)}
         } else null
         mutable.update{if(it.device===d)it.copy(installation=receipt) else it}
         val previous=dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
@@ -1742,7 +1744,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                         personalLink = if (kind == "READ_SETTINGS_SERVICE") it.personalLink.copy(status = "UNBOUND", loaded = false, message = message) else it.personalLink) }
                 } else if (kind == "LIST_FILES" && e is DirectoryAccessException || kind == "SCREENSHOT" && e is CaptureUnavailableException) {
                     if (client === session) mutable.update { it.copy(busy = false, error = message, phase = "已连接", activeTask = null, progress = null) }
-                } else if (e is InstallRejectedException || e is OpenRejectedException || e is InstallUserUnavailableException) {
+                } else if (e is InstallRejectedException || e is OpenRejectedException || e is InstallUserUnavailableException || e is ForegroundUnconfirmedException && kind=="OPEN_QUIETTV") {
                     if(client===session)mutable.update{it.copy(busy=false,error=message,phase="已连接",activeTask=null,progress=null)}
                 } else if (confirmedNoChange) {
                     if (client === session) mutable.update { it.copy(busy = false, error = message, phase = "已连接", activeTask = null, progress = null,

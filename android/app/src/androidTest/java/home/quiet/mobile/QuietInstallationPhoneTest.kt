@@ -123,6 +123,21 @@ class QuietInstallationPhoneTest {
             assertEquals(296L,flow.value.installation!!.versionCode)
         } finally {ui.runOnUiThread{flow.value=before}}
     }
+    @Test fun failedUpdateKeepsLocalApkFallbackAndExistingInstallation() {
+        val flow=flow();val before=flow.value
+        try {
+            ui.runOnUiThread{flow.value=installed(before)};open()
+            ui.onNodeWithText("检查 QuietTV 更新").performScrollTo().performClick()
+            ui.runOnUiThread{flow.value=flow.value.copy(busy=true,activeTask="DOWNLOAD_QUIETTV",artifact=null,installPlan=null,error=null)}
+            ui.waitForIdle()
+            ui.runOnUiThread{flow.value=flow.value.copy(busy=false,activeTask=null,error="安装包来源超时，可重试或选择本地 APK。电视连接保留。")}
+            ui.onNodeWithText("选择本地 APK").performScrollTo().assertIsEnabled()
+            ui.onNodeWithText("获取官方适配包").performScrollTo().assertIsEnabled()
+            assertEquals(receipt,flow.value.installation);assertEquals(before.records,flow.value.records)
+            ui.onNodeWithText("取消").performScrollTo().performClick();open()
+            ui.onNodeWithText("打开 QuietTV").assertIsEnabled()
+        } finally {ui.runOnUiThread{flow.value=before}}
+    }
     @Test fun pendingWritesDisableOpeningAndSettingsRemainExplicit() {
         val flow=flow();val before=flow.value
         try {

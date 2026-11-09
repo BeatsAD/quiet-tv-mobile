@@ -273,7 +273,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
     }
     LaunchedEffect(state.busy,state.installRead) {
-        if(!state.busy && state.installRead && route=="home" && sheet=="home-plan" && state.setup!=null && state.artifact==null && !state.hasPendingDesktopWrite())
+        if(!state.busy && state.error==null && state.installRead && route=="home" && sheet=="home-plan" && state.setup!=null && state.artifact==null && !state.hasPendingDesktopWrite())
             sheet=when(state.homeStep()){ HomeStep.Result->"home-result"; HomeStep.Configure->"home-configure";else->"home-verify" }
     }
     LaunchedEffect(state.preferences.dark) {
