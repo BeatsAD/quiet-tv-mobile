@@ -4,6 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import home.quiet.mobile.desktop.*
+import home.quiet.mobile.data.TaskEntry
+import home.quiet.mobile.data.TaskState
+
+enum class AgentPhase {
+    PAUSED, RUNNING, WAITING_ACTION, WAITING_NATIVE, FINISHED, UNKNOWN;
+    companion object { fun read(value:String)=entries.firstOrNull{it.name==value} ?: UNKNOWN }
+}
 
 enum class BuiltInSkill(val title:String,val goal:String,val instructions:String) {
     Installation("安装配置", "继续当前电视的QuietTV安装配置与验证", "先读取安装和HOME；已安装不重复安装。准备官方包后交给现有安装确认。配置后分别记录系统HOME与实际使用观察，保留原桌面。"),
@@ -19,6 +26,37 @@ data class AgentSession(val id:String=UUID.randomUUID().toString(), val deviceKe
     val phase:String="PAUSED", val rounds:Int=0, val pending:InstallToolCall?=null,
     val nativeTaskId:Long=-1, val sources:List<String> = emptyList(), val attempts:List<String> = emptyList(), val waitRevision:Long=-1,
     val message:String="", val updatedAt:Long=System.currentTimeMillis()) {
+    val stage get()=AgentPhase.read(phase)
+    val nextAction get()=when(stage) {
+        AgentPhase.WAITING_ACTION->"CONFIRM_NATIVE"
+        AgentPhase.WAITING_NATIVE->"WAIT_FOR_NATIVE_RESULT"
+        AgentPhase.PAUSED->if(nativeTaskId>=0)"READ_BACK_NATIVE" else "REVIEW_AND_RESUME"
+        AgentPhase.RUNNING->"WAIT"
+        AgentPhase.FINISHED->"REVIEW_RESULT"
+        AgentPhase.UNKNOWN->"REVIEW_RECORD"
+    }
+    fun transition(next:AgentPhase,message:String=this.message):AgentSession {
+        require(stage!=AgentPhase.UNKNOWN && next!=AgentPhase.UNKNOWN && (stage!=AgentPhase.FINISHED || next==AgentPhase.FINISHED)) { "研究阶段已结束或无法识别" }
+        if(next==AgentPhase.WAITING_ACTION)require(pending!=null && nativeTaskId<0) { "没有待确认的原生步骤" }
+        if(next==AgentPhase.WAITING_NATIVE)require(pending!=null && nativeTaskId>0) { "原生任务尚未关联" }
+        return copy(phase=next.name,message=message)
+    }
+    /** A stopped Agent may retain the receipt, but claiming never resumes it. */
+    fun claimNative(task:TaskEntry,callId:String,revision:Long):AgentSession? {
+        if(pending?.id!=callId || waitRevision!=revision || task.id<=0 || nativeTaskId>=0
+            || stage !in setOf(AgentPhase.WAITING_ACTION,AgentPhase.PAUSED)
+            || task.deviceKey!=deviceKey || task.androidUser!=user || !acceptsNative(task.kind))return null
+        return copy(nativeTaskId=task.id).transition(if(stage==AgentPhase.PAUSED)AgentPhase.PAUSED else AgentPhase.WAITING_NATIVE,
+            if(stage==AgentPhase.PAUSED)"研究已暂停，已确认步骤的回执仍会保留" else "正在执行已确认步骤")
+    }
+    /** Call against the current checkpoint under the store lock: one task consumes one pending call. */
+    fun completeNative(task:TaskEntry,result:JSONObject):AgentSession? {
+        if(pending==null || nativeTaskId<=0 || nativeTaskId!=task.id || task.deviceKey!=deviceKey || task.androidUser!=user
+            || stage !in setOf(AgentPhase.WAITING_NATIVE,AgentPhase.PAUSED) || !acceptsNative(task.kind)
+            || !TaskState.read(task.state).resultAvailable())return null
+        val messages=JSONArray(history).put(JSONObject().put("role","tool").put("tool_call_id",pending.id).put("content",result.toString()))
+        return copy(history=messages.toString(),pending=null,nativeTaskId=-1).transition(AgentPhase.PAUSED,"操作结果已保存，可从当前现场继续研究")
+    }
     fun json()=JSONObject().apply {
         put("schema",1);put("id",id);put("deviceKey",deviceKey);put("user",user);put("config",config);put("skill",skill.name)
         put("question",question);put("context",context);put("history",history);put("appPackage",appPackage);put("appVersion",appVersion)
@@ -28,7 +66,7 @@ data class AgentSession(val id:String=UUID.randomUUID().toString(), val deviceKe
     }.toString()
     fun canResume(key:String?,androidUser:Int?,modelConfig:String?,selectedPackage:String?,version:Long?) =
         deviceKey==key && user==androidUser && config==modelConfig &&
-            (appPackage==null || appPackage==selectedPackage && appVersion==version) && rounds<MAX_ROUNDS && phase!="FINISHED"
+            (appPackage==null || appPackage==selectedPackage && appVersion==version) && rounds<MAX_ROUNDS && stage !in setOf(AgentPhase.FINISHED,AgentPhase.UNKNOWN)
     fun admit(call:InstallToolCall,revision:Long):AgentSession {
         require(attempts.size<MAX_ROUNDS && attempts.none{it.startsWith(call.id+":")}){"工具标识重复或预算已达上限"}
         val fingerprint=call.id+":"+call.tool.wireName+":"+call.arguments+":"+revision

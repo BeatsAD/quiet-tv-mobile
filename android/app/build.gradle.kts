@@ -80,6 +80,7 @@ dependencies {
     implementation(libs.apksig)
     implementation(libs.zxing)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test)
     androidTestImplementation(libs.androidx.test.runner)

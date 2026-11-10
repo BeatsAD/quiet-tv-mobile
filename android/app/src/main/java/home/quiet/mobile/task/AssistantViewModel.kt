@@ -659,20 +659,21 @@ class AssistantViewModel internal constructor(application: Application, private 
         mutable.update{it.copy(ai=it.ai.copy(session=session,proposal=null,handoff=null,answer="",targetKey=d.key))}
         runAgent(session)
     }
-    private fun loadAgent(key:String):AgentSession?=dao.item("agent-session:$key")?.json?.let{raw->runCatching{AgentSession.parse(raw).let{if(it.phase=="FINISHED")it else it.copy(phase="PAUSED",message="上次研究已暂停，连接并核对后继续")}}.getOrNull()}
+    private fun loadAgent(key:String):AgentSession?=dao.item("agent-session:$key")?.json?.let{raw->runCatching{AgentSession.parse(raw).let{if(it.stage in setOf(AgentPhase.FINISHED,AgentPhase.UNKNOWN))it else it.transition(AgentPhase.PAUSED,"上次研究已暂停，连接并核对后继续")}}.getOrNull()}
     private fun persistAgent(session:AgentSession) {
         val raw=session.json();val now=System.currentTimeMillis()
         dao.saveAgentCheckpoint(SavedItem().apply{key="agent-session:${session.deviceKey}";kind="AGENT_SESSION";json=raw;updatedAt=now},
             SavedItem().apply{key="agent-history:${session.id}";kind="AGENT_HISTORY";json=raw;updatedAt=now})
     }
     private suspend fun checkpoint(session:AgentSession) {
-        if(mutable.value.ai.session?.let{it.deviceKey==session.deviceKey && it.id!=session.id}==true)return
         val updated=session.copy(updatedAt=System.currentTimeMillis())
         require(updated.json().length<=200000)
         agentStoreLock.withLock {
+            val current=mutable.value.ai.session
+            if(current?.id!=updated.id || current.deviceKey!=updated.deviceKey)return@withLock
             withContext(Dispatchers.IO){persistAgent(updated)}
+            mutable.update { if(it.ai.session?.id==updated.id)it.copy(ai=it.ai.copy(session=updated,message=updated.message)) else it }
         }
-        mutable.update { if(it.ai.session?.id==updated.id)it.copy(ai=it.ai.copy(session=updated,message=updated.message)) else it }
     }
     fun resumeAgent() {
         val s=mutable.value;val session=s.ai.session ?: return
@@ -689,7 +690,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             fun facts():JSONObject {
                 val s=mutable.value;val record=s.records.firstOrNull{it.deviceKey==session.deviceKey && it.androidUser==session.user && it.kind in setOf("READ_SETUP","CONFIGURE_HOME","RESTORE_HOME","INSTALL_APK","PREPARE_INSTALL","INSPECT_HOME_ROUTES","OPEN_HOME_SETTINGS","READ_APP")}
                 return JSONObject().put("installed",s.installRead && s.setup!=null).put("installationRead",s.installRead).put("planReady",s.installPlan!=null)
-                    .put("nextStep",s.homeStep().name).put("pendingWrite",s.hasPendingDesktopWrite()).put("actualHome",s.setup?.observedHome)
+                    .put("agentPhase",session.stage.name).put("agentNextAction",session.nextAction).put("nextStep",s.homeStep().name).put("pendingWrite",s.hasPendingDesktopWrite()).put("actualHome",s.setup?.observedHome)
                     .put("desiredHome",s.setup?.desiredHome).put("physicalChecks",JSONArray(s.setup?.checks?.map{it.value}.orEmpty()))
                     .put("error",s.error?.take(1000)).put("lastTask",record?.let{JSONObject().put("kind",it.kind).put("state",it.state).put("sent",it.sent).put("nextAction",it.executionSnapshot().nextAction).put("detail",it.detail.take(1000))})
                     .put("application",s.appDetails?.takeIf{it.state.packageName==session.appPackage}?.let { JSONObject().put("package",it.state.packageName)
@@ -705,7 +706,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val history=JSONArray(session.history).put(JSONObject().put("role","tool").put("tool_call_id",previous.id).put("content",result.toString()))
                     session=session.copy(history=history.toString(),pending=null,nativeTaskId=-1)
                 }
-                session=session.copy(phase="RUNNING",message="正在读取现场与研究方案");checkpoint(session)
+                session=session.transition(AgentPhase.RUNNING,"正在读取现场与研究方案");checkpoint(session)
                 while(session.rounds<AgentSession.MAX_ROUNDS) {
                     active()
                     val history=JSONArray(session.history)
@@ -714,7 +715,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val result=withContext(Dispatchers.IO){modelClient.askTurn(session.question,session.context,true,history,{active()}) { text->mutable.update{it.copy(ai=it.ai.copy(answer=text))} }}
                     active();mutable.update{it.copy(ai=it.ai.copy(usage=result.usage))}
                     val call=result.toolCall
-                    if(call==null) {history.put(JSONObject().put("role","assistant").put("content",result.text));session=session.copy(history=history.toString(),phase=if(result.complete)"FINISHED" else "PAUSED",message=if(result.complete)"研究已结束，安装与实体验证以实际记录为准" else result.outcome);checkpoint(session);break}
+                    if(call==null) {history.put(JSONObject().put("role","assistant").put("content",result.text));session=session.copy(history=history.toString()).transition(if(result.complete)AgentPhase.FINISHED else AgentPhase.PAUSED,if(result.complete)"研究已结束，安装与实体验证以实际记录为准" else result.outcome);checkpoint(session);break}
                     session=session.admit(call,revision)
                     history.put(JSONObject().put("role","assistant").put("content",result.text.ifBlank{null}).put("tool_calls",JSONArray().put(call.json())))
                     session=session.copy(history=history.toString());checkpoint(session)
@@ -730,7 +731,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                         if(call.tool==InstallTool.InspectRoutes)reply.put("routes",mutable.value.ai.routes?.json())
                         if(mutable.value.device?.key!=session.deviceKey || mutable.value.device?.user!=session.user) {
                             history.put(JSONObject().put("role","tool").put("tool_call_id",call.id).put("content",reply.toString()))
-                            session=session.copy(history=history.toString(),pending=null,phase="PAUSED",message="读取结果已保存，重新连接核对后继续研究")
+                            session=session.copy(history=history.toString(),pending=null).transition(AgentPhase.PAUSED,"读取结果已保存，重新连接核对后继续研究")
                             checkpoint(session);break
                         }
                         active()
@@ -766,20 +767,20 @@ class AssistantViewModel internal constructor(application: Application, private 
                             else->error("此工具没有原生执行路线")
                         }
                         if(allowed) {
-                            session=session.copy(phase="WAITING_ACTION",waitRevision=revision,message="方案已保存，等待在当前步骤确认");checkpoint(session)
+                            session=session.copy(waitRevision=revision).transition(AgentPhase.WAITING_ACTION,"方案已保存，等待在当前步骤确认");checkpoint(session)
                             mutable.update{it.copy(ai=it.ai.copy(handoff=AiHomeHandoff(call.tool,it)))}
                             break
                         }
                         if(call.tool==InstallTool.Connect)reply.put("status","TARGET_ALREADY_BOUND")
                     }
                     history.put(JSONObject().put("role","tool").put("tool_call_id",call.id).put("content",reply.toString()))
-                    session=session.copy(history=history.toString(),pending=null,phase="RUNNING",message="已取得结果，继续判断下一步");checkpoint(session)
+                    session=session.copy(history=history.toString(),pending=null).transition(AgentPhase.RUNNING,"已取得结果，继续判断下一步");checkpoint(session)
                 }
-                if(session.phase=="RUNNING")checkpoint(session.copy(phase="PAUSED",message="已达十二轮预算，进度与资料已保留"))
+                if(session.stage==AgentPhase.RUNNING)checkpoint(session.transition(AgentPhase.PAUSED,"已达十二轮预算，进度与资料已保留"))
             } catch(e:Exception) {
                 if(e is CancellationException)throw e
                 val safe=mutable.value.ai.session?.takeIf{it.id==session.id} ?: initial
-                withContext(NonCancellable){checkpoint(safe.copy(phase="PAUSED",message=if(e.message.orEmpty().contains("预算"))"已达本次研究预算，进度保留" else "研究已暂停，先核对现场再继续"))}
+                withContext(NonCancellable){checkpoint(safe.transition(AgentPhase.PAUSED,if(e.message.orEmpty().contains("预算"))"已达本次研究预算，进度保留" else "研究已暂停，先核对现场再继续"))}
             } finally {
                 modelClient.close();research.close()
                 if(aiClient===modelClient){aiClient=null;webResearch=null;mutable.update{it.copy(ai=it.ai.copy(busy=false))}}
@@ -794,13 +795,13 @@ class AssistantViewModel internal constructor(application: Application, private 
     fun stopAi() {
         agentEpoch++
         aiClient?.close();webResearch?.close();aiClient=null;webResearch=null;aiJob?.cancel()
-        val saved=mutable.value.ai.session?.takeUnless{it.phase=="FINISHED"}?.copy(phase="PAUSED",message="已暂停后续研究，已发出的操作需核对")
+        val saved=mutable.value.ai.session?.takeUnless{it.stage in setOf(AgentPhase.FINISHED,AgentPhase.UNKNOWN)}?.transition(AgentPhase.PAUSED,"已暂停后续研究，已发出的操作需核对")
         mutable.update{it.copy(ai=it.ai.copy(busy=false,handoff=null,session=saved ?: it.ai.session,message="已停止后续请求，进度保留"))}
         if(saved!=null)viewModelScope.launch {
             agentStoreLock.withLock {
                 val selected=mutable.value.ai.session
                 if(selected!=null && selected.deviceKey==saved.deviceKey && selected.id!=saved.id)return@withLock
-                val latest=selected?.takeIf{it.id==saved.id}?.copy(phase="PAUSED",message=saved.message) ?: saved
+                val latest=selected?.takeIf{it.id==saved.id}?.transition(AgentPhase.PAUSED,saved.message) ?: saved
                 withContext(Dispatchers.IO){persistAgent(latest)}
                 mutable.update{if(it.ai.session?.id==latest.id)it.copy(ai=it.ai.copy(session=latest)) else it}
             }
@@ -1694,7 +1695,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         summary: String, work: (AdbClient, DeviceSnapshot, TaskExecution) -> T, apply: (T) -> Unit = {}): Job? {
         val device = mutable.value.device ?: return null
         val session = client ?: return null
-        val agent = mutable.value.ai.session?.takeIf{it.phase=="WAITING_ACTION" && it.waitRevision==mutable.value.operationRevision && it.deviceKey==device.key && it.user==device.user && it.acceptsNative(kind)}
+        val agent = mutable.value.ai.session?.takeIf{it.stage==AgentPhase.WAITING_ACTION && it.waitRevision==mutable.value.operationRevision && it.deviceKey==device.key && it.user==device.user && it.acceptsNative(kind)}
         if (mutable.value.busy || !mutable.value.ready) return null
         if (write && !device.uniqueIdentity) { mutable.update { it.copy(error = "设备缺少唯一标识，保持只读") }; return null }
         mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, error = null, feedback = null, phase = title, activeTask = kind, progress = null) }
@@ -1706,15 +1707,21 @@ class AssistantViewModel internal constructor(application: Application, private 
             try {
                 if (kind in setOf("PUSH_FILE", "PULL_FILE", "INSTALL_APK", "DOWNLOAD_QUIETTV", "SCREENSHOT", "READ_SETUP", "PREPARE_HOME", "PREPARE_INSTALL", "EXPORT_APK", "READ_APP", "PACKAGE_ACTION", "INSPECT_HOME_ROUTES", "TAKEOVER_HOME", "RESTORE_TAKEOVER", "READ_REMOTE_APK", "BIND_REMOTE", "REVOKE_REMOTE", "CHECK_REMOTE", "BIND_SETTINGS", "READ_SETTINGS_SERVICE", "LOAD_PERSONAL_PREVIEW", "APPLY_PERSONAL")) foreground = beginForeground(title)
                 val value = withContext(Dispatchers.IO) {
-                    id = dao.insertTask(TaskEntry().apply {
+                    val task=TaskEntry().apply {
                         this.kind = kind; this.title = title; deviceKey = device.key; writeOperation = write; androidUser = device.user
                         createdAt = System.currentTimeMillis(); updatedAt = createdAt
-                    })
+                    }
+                    id = dao.insertTask(task);task.id=id!!
                     if(agent!=null)agentStoreLock.withLock {
-                        val latest=mutable.value.ai.session?.takeIf{it.id==agent.id} ?: agent
-                        val waiting=latest.copy(nativeTaskId=id!!,phase=if(latest.phase=="PAUSED")"PAUSED" else "WAITING_NATIVE",message="正在执行已确认步骤")
+                        val latest=mutable.value.ai.session?.takeIf{it.id==agent.id} ?: return@withLock
+                        val waiting=latest.claimNative(task,agent.pending?.id ?: return@withLock,agent.waitRevision) ?: return@withLock
                         persistAgent(waiting)
-                        mutable.update{if(it.ai.session?.id==agent.id)it.copy(ai=it.ai.copy(session=waiting)) else it}
+                        // A pause during the IO write must not be replaced by the earlier waiting phase.
+                        mutable.update{state ->
+                            val current=state.ai.session?.takeIf{it.id==agent.id}
+                            val accepted=current?.claimNative(task,agent.pending.id,agent.waitRevision)
+                            if(accepted!=null)state.copy(ai=state.ai.copy(session=accepted)) else state
+                        }
                     }
                     session.assertCurrentUser(device.user)
                     if(write && kind in setOf("INSTALL_APK","CONFIGURE_HOME","RESTORE_HOME","TAKEOVER_HOME","RESTORE_TAKEOVER","OPEN_QUIETTV") && dao.pendingDesktopWrites(device.key,device.user).isNotEmpty())
@@ -1780,20 +1787,28 @@ class AssistantViewModel internal constructor(application: Application, private 
     }
     private suspend fun finishAgentNative(before:AgentSession,taskId:Long) {
         val epoch=agentEpoch
-        val current=mutable.value.ai.session ?: return
-        if(current.id!=before.id || current.pending?.id!=before.pending?.id || current.nativeTaskId!=taskId)return
         val task=withContext(Dispatchers.IO){dao.task(taskId)} ?: return
-        if(task.deviceKey!=current.deviceKey || task.androidUser!=current.user || !current.acceptsNative(task.kind))return
-        val snapshot=mutable.value
-        val result=JSONObject().put("status",task.state).put("sent",task.sent).put("taskId",task.id).put("action",task.title).put("detail",task.detail.take(1000))
-            .put("observedHome",snapshot.setup?.takeIf{it.deviceKey==current.deviceKey}?.observedHome)
-            .put("application",snapshot.appDetails?.takeIf{it.deviceKey==current.deviceKey && it.state.packageName==current.appPackage}?.let{JSONObject().put("enabled",it.state.enabled).put("installed",it.state.installed)})
-            .put("message","仅记录本步骤回执，实际使用观察仍需用户验证")
-        val history=JSONArray(current.history).put(JSONObject().put("role","tool").put("tool_call_id",current.pending!!.id).put("content",result.toString()))
-        val next=current.copy(history=history.toString(),pending=null,nativeTaskId=-1,phase="PAUSED",message="操作结果已保存，可从当前现场继续研究")
-        checkpoint(next)
+        var consumed:AgentSession?=null
+        var wasWaiting=false
+        agentStoreLock.withLock {
+            val current=mutable.value.ai.session ?: return@withLock
+            if(current.id!=before.id || current.pending?.id!=before.pending?.id || current.nativeTaskId!=taskId)return@withLock
+            val snapshot=mutable.value
+            val result=JSONObject().put("status",task.state).put("sent",task.sent).put("taskId",task.id).put("action",task.title).put("detail",task.detail.take(1000))
+                .put("nextAction",task.executionSnapshot().nextAction)
+                .put("observedHome",snapshot.setup?.takeIf{it.deviceKey==current.deviceKey}?.observedHome)
+                .put("application",snapshot.appDetails?.takeIf{it.deviceKey==current.deviceKey && it.user==current.user && it.state.packageName==current.appPackage}?.let{JSONObject().put("enabled",it.state.enabled).put("installed",it.state.installed)})
+                .put("message","仅记录本步骤回执，实际使用观察仍需用户验证")
+            val next=current.completeNative(task,result)?.copy(updatedAt=System.currentTimeMillis()) ?: return@withLock
+            require(next.json().length<=200000)
+            withContext(Dispatchers.IO){persistAgent(next)}
+            mutable.update { if(it.ai.session?.id==current.id && it.ai.session.pending?.id==current.pending?.id && it.ai.session.nativeTaskId==taskId)
+                it.copy(ai=it.ai.copy(session=next,message=next.message)) else it }
+            consumed=next;wasWaiting=current.stage==AgentPhase.WAITING_NATIVE
+        }
+        val next=consumed ?: return
         val s=mutable.value
-        if(epoch==agentEpoch && task.state=="COMPLETED" && task.kind!="OPEN_HOME_SETTINGS" && current.phase=="WAITING_NATIVE" && s.device?.key==next.deviceKey && s.device.user==next.user &&
+        if(epoch==agentEpoch && s.ai.session===next && task.state==TaskState.COMPLETED.name && task.kind!="OPEN_HOME_SETTINGS" && wasWaiting && s.device?.key==next.deviceKey && s.device.user==next.user &&
             s.operationRevision==before.waitRevision+1 && !s.busy && !s.ai.busy && next.canResume(s.device.key,s.device.user,s.ai.config?.json(),s.appDetails?.state?.packageName,s.appDetails?.state?.versionCode)) runAgent(next)
     }
     fun readFiles(path: String = mutable.value.fileDirectory) {
