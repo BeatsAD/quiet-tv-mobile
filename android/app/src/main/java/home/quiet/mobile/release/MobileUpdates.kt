@@ -18,8 +18,17 @@ import org.json.JSONObject
 data class MobileRelease(val name: String, val code: Long, val packageName: String, val minSdk: Int, val abis: List<String>,
     val signers: List<String>, val bytes: Long, val sha256: String, val url: String, val notes: String, val revision: Long)
 data class MobileCatalog(val revision: Long, val release: MobileRelease?)
+enum class MobileUpdatePhase {
+    IDLE, UNCONFIGURED, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY,
+    INSTALLER_PENDING, INSTALLED, INTERRUPTED, ERROR, UNKNOWN;
+    companion object { fun read(value: String) = entries.firstOrNull { it.name == value } ?: UNKNOWN }
+}
 data class MobileUpdateState(val status: String = "IDLE", val message: String? = null, val release: MobileRelease? = null,
-    val path: String? = null, val received: Long = 0)
+    val path: String? = null, val received: Long = 0) {
+    val phase get() = MobileUpdatePhase.read(status)
+    val canInstall get() = release != null && path != null && phase != MobileUpdatePhase.UNKNOWN
+    val canDownload get() = release != null && path == null && phase != MobileUpdatePhase.UNKNOWN
+}
 data class MobileTrust(val key: PublicKey, val keyId: String, val manifests: List<String>, val downloadPrefixes: List<String>,
     val redirectHosts: Set<String>, val minimumRevision: Long, val channel: String) {
     init {

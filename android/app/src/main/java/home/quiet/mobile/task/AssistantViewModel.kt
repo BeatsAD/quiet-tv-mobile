@@ -691,7 +691,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 return JSONObject().put("installed",s.installRead && s.setup!=null).put("installationRead",s.installRead).put("planReady",s.installPlan!=null)
                     .put("nextStep",s.homeStep().name).put("pendingWrite",s.hasPendingDesktopWrite()).put("actualHome",s.setup?.observedHome)
                     .put("desiredHome",s.setup?.desiredHome).put("physicalChecks",JSONArray(s.setup?.checks?.map{it.value}.orEmpty()))
-                    .put("error",s.error?.take(1000)).put("lastTask",record?.let{JSONObject().put("kind",it.kind).put("state",it.state).put("sent",it.sent).put("detail",it.detail.take(1000))})
+                    .put("error",s.error?.take(1000)).put("lastTask",record?.let{JSONObject().put("kind",it.kind).put("state",it.state).put("sent",it.sent).put("nextAction",it.executionSnapshot().nextAction).put("detail",it.detail.take(1000))})
                     .put("application",s.appDetails?.takeIf{it.state.packageName==session.appPackage}?.let { JSONObject().put("package",it.state.packageName)
                         .put("version",it.state.versionCode).put("enabled",it.state.enabled).put("allowed",JSONArray(it.eligibility.allowed.map{a->a.name})).put("protection",JSONArray(it.eligibility.reasons)) })
             }
@@ -1220,7 +1220,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             } catch (e: Exception) {
                 val message = if (e is CancellationException) "手机任务已停止  不自动重试" else errorMessage(e).takeIf { it.any { c -> c.code > 127 } } ?: "手机任务未完成，请检查来源、网络与空间"
                 withContext(NonCancellable + Dispatchers.IO) { taskId?.let { dao.updateTask(it, if (e is CancellationException) "INTERRUPTED" else "FAILED", message, false, "", System.currentTimeMillis()) } }
-                if (epoch == phoneEpoch) mutable.update { it.copy(busy = false, error = if (e is CancellationException) null else message, activeTask = null, mobileUpdate = it.mobileUpdate.copy(status = if (e is CancellationException) "INTERRUPTED" else "ERROR", message = message)) }
+                if (epoch == phoneEpoch) mutable.update { it.copy(busy = false, error = if (e is CancellationException) null else message, activeTask = null, mobileUpdate = it.mobileUpdate.copy(status = if (e is CancellationException) MobileUpdatePhase.INTERRUPTED.name else MobileUpdatePhase.ERROR.name, message = message)) }
                 if (e is CancellationException) throw e
             } finally {
                 endForeground(foreground)
@@ -1229,21 +1229,25 @@ class AssistantViewModel internal constructor(application: Application, private 
         }
     }
     fun checkMobileUpdate() {
+        if (mutable.value.busy || !mutable.value.ready) return
         val repository = MobileUpdates(app)
         val trusted = runCatching { repository.trust }
-        if (trusted.isFailure) { mutable.update { it.copy(mobileUpdate = MobileUpdateState("ERROR", "助手发布配置无法核对，请使用经过确认的分发包。")) }; return }
-        if (trusted.getOrNull() == null) { mutable.update { it.copy(mobileUpdate = MobileUpdateState("UNCONFIGURED", "助手的独立签名发布渠道尚未配置，当前不能确认最新版本。")) }; return }
+        if (trusted.isFailure) { mutable.update { it.copy(mobileUpdate = MobileUpdateState(MobileUpdatePhase.ERROR.name, "助手发布配置无法核对，请使用经过确认的分发包。")) }; return }
+        if (trusted.getOrNull() == null) { mutable.update { it.copy(mobileUpdate = MobileUpdateState(MobileUpdatePhase.UNCONFIGURED.name, "助手的独立签名发布渠道尚未配置，当前不能确认最新版本。")) }; return }
+        mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = MobileUpdatePhase.CHECKING.name, message = "正在检查助手版本")) }
         phoneTask("CHECK_MOBILE_UPDATE", "检查助手版本", "助手独立发布清单已验签并核对当前包身份",
             work = { c ->
                 val minimum = dao.item("mobile-update:revision")?.json?.toLongOrNull() ?: 1L
                 repository.check(minimum, c::checkActive).also { saveDocument("mobile-update:revision", "MOBILE_UPDATE", it.revision.toString()) }
-            }, apply = { catalog -> mutable.update { it.copy(mobileUpdate = MobileUpdateState(if (catalog.release == null) "CURRENT" else "AVAILABLE", if (catalog.release == null) "此受信发布通道暂无更高的适配构建。" else "已发现适配版本", catalog.release)) } })
+            }, apply = { catalog -> mutable.update { it.copy(mobileUpdate = MobileUpdateState(if (catalog.release == null) MobileUpdatePhase.CURRENT.name else MobileUpdatePhase.AVAILABLE.name, if (catalog.release == null) "此受信发布通道暂无更高的适配构建。" else "已发现适配版本", catalog.release)) } })
     }
     fun downloadMobileUpdate() {
+        if (mutable.value.busy || !mutable.value.ready) return
         val release = mutable.value.mobileUpdate.release ?: return
+        mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = MobileUpdatePhase.DOWNLOADING.name, received = 0, message = "正在下载并核验助手更新")) }
         phoneTask("DOWNLOAD_MOBILE_UPDATE", "下载助手更新", "助手更新包的清单、长度、摘要与完整APK签名已核验",
-            work = { c -> MobileUpdates(app).download(release, c::checkActive) { n -> mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = "DOWNLOADING", received = n)) } } },
-            apply = { file -> mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = "READY", path = file.absolutePath, message = "安装包已核验，等待系统安装确认")) } })
+            work = { c -> MobileUpdates(app).download(release, c::checkActive) { n -> mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = MobileUpdatePhase.DOWNLOADING.name, received = n)) } } },
+            apply = { file -> mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = MobileUpdatePhase.READY.name, path = file.absolutePath, message = "安装包已核验，等待系统安装确认")) } })
     }
     fun installMobileUpdate(launch: (Intent) -> Unit) {
         if (mutable.value.busy) return
@@ -1274,7 +1278,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 val uri = FileProvider.getUriForFile(app, app.packageName + ".apkfiles", File(path))
                 launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                 withContext(Dispatchers.IO) { dao.awaitInstaller(id!!, System.currentTimeMillis()) }
-                mutable.update { it.copy(busy = false, mobileUpdate = it.mobileUpdate.copy(status = "INSTALLER_PENDING", message = "等待系统安装确认，取消会保留当前助手与记录。")) }
+                mutable.update { it.copy(busy = false, mobileUpdate = it.mobileUpdate.copy(status = MobileUpdatePhase.INSTALLER_PENDING.name, message = "等待系统安装确认，取消会保留当前助手与记录。")) }
             } catch (e: Exception) {
                 withContext(NonCancellable + Dispatchers.IO) { id?.let { dao.updateTask(it, if (marked) "UNKNOWN" else "FAILED", "系统安装交接未完成，请重新核对当前版本", marked, "", System.currentTimeMillis()) } }
                 if (e is CancellationException) throw e
@@ -1293,7 +1297,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             val done = task.sent && pending.getString("packageName") == app.packageName && repository.installedCode() == pending.getLong("versionCode") && repository.installedSigners() == expected
             dao.updateTask(task.id, if (done) "COMPLETED" else if (returnedFromInstaller) "NOT_COMPLETED" else "UNKNOWN",
                 if (done) "手机实际包身份、签名与新版构建号已读回" else "尚未读到待安装版本  当前助手与记录保留  不自动安装", task.sent, "", System.currentTimeMillis())
-            mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = if (done) "INSTALLED" else "READY", message = if (done) "手机助手已更新，实际版本已核对" else "尚未读到新版，请核对系统安装结果")) }
+            mutable.update { it.copy(mobileUpdate = it.mobileUpdate.copy(status = if (done) MobileUpdatePhase.INSTALLED.name else MobileUpdatePhase.READY.name, message = if (done) "手机助手已更新，实际版本已核对" else "尚未读到新版，请核对系统安装结果")) }
             val records = dao.tasks(); mutable.update { it.copy(records = records) }
         } } catch (e: Exception) { if (e is CancellationException) throw e; mutable.update { it.copy(error = "助手更新结果暂时无法核对，原记录保留") } }
     } }
@@ -1737,7 +1741,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val target = dao.task(it)?.target.orEmpty()
                     val media = if (target.startsWith("settings-request:")) dao.item("settings-request:${target.removePrefix("settings-request:")}")?.json?.let { raw -> JSONObject(raw).optInt("mediaCommitted", 0) } ?: 0 else 0
                     if (media > 0) message = "已确认 $media 个素材加入电视资料库  $message"
-                    dao.updateTask(it, if (sent && !confirmedNoChange) "UNKNOWN" else if (media > 0 && confirmedNoChange) "PARTIAL" else "FAILED", message, sent, device.key, System.currentTimeMillis())
+                    dao.updateTask(it, TaskState.failed(sent, confirmedNoChange, media).name, message, sent, device.key, System.currentTimeMillis())
                 }; finished = true }
                 if ((e is TaskPreconditionException || e is InstallSourceException) && !sent) {
                     if (client === session) mutable.update { it.copy(busy = false, error = message, phase = "已连接", activeTask = null, progress = null,
@@ -1757,7 +1761,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             } finally {
                 endForeground(foreground)
                 withContext(NonCancellable + Dispatchers.IO) {
-                    if (!finished) id?.let { dao.updateTask(it, if (sent) "UNKNOWN" else "INTERRUPTED", if (sent) "操作已发出  结果待核对  不自动重发" else "任务已中断  未发送写入", sent, device.key, System.currentTimeMillis()) }
+                    if (!finished) id?.let { dao.updateTask(it, TaskState.interrupted(write, sent).name, if (sent) "操作已发出  结果待核对  不自动重发" else "任务已中断  未发送写入", sent, device.key, System.currentTimeMillis()) }
                     val records = dao.tasks(); val changes = outcomeStore.records();val pending=dao.pendingDesktopWrites(device.key,device.user)
                     val target = mutable.value.let { it.outcomeDeviceKey to it.outcomeUser }
                     val evidence = target.first?.let { key -> target.second?.let { user -> outcomeStore.load(key, user) } }
@@ -1941,7 +1945,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
         mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, installation = null, homeSupported = false, progress = null, activeTask = null,
-            mobileUpdate = if (it.mobileUpdate.status == "DOWNLOADING") it.mobileUpdate.copy(status = "INTERRUPTED", message = "更新下载已停止，未发起安装") else it.mobileUpdate,
+            mobileUpdate = if (it.mobileUpdate.phase == MobileUpdatePhase.DOWNLOADING) it.mobileUpdate.copy(status = MobileUpdatePhase.INTERRUPTED.name, message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }
     override fun onCleared() { webResearch?.close();aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }

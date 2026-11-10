@@ -34,7 +34,7 @@ fun AssistantState.homeStep(): HomeStep = when {
 fun pendingDesktopWrite(task: TaskEntry, key: String, user: Int): Boolean =
     task.deviceKey == key && task.androidUser == user && task.sent && task.writeOperation &&
         task.kind in setOf("INSTALL_APK", "CONFIGURE_HOME", "RESTORE_HOME", "TAKEOVER_HOME", "RESTORE_TAKEOVER", "OPEN_QUIETTV") &&
-        task.state in setOf("UNKNOWN", "SENT", "READING", "PREPARING", "RUNNING")
+        task.executionSnapshot().needsReadback
 
 fun AssistantState.hasPendingDesktopWrite() = device?.let { d -> (pendingDesktopTasks+records).any { pendingDesktopWrite(it, d.key, d.user) } } == true
 
