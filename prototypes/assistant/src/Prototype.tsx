@@ -155,7 +155,7 @@ function ConnectionSummary({ status, method, children, showMethod = true }: { st
   </div>;
 }
 type Tab = "home" | "personal" | "apps" | "files" | "tools";
-type Page = Tab | "personal-wallpaper" | "personal-saver" | "personal-display" | "personal-greeting" | "connect" | "authorize" | "device" | "app-detail" | "file-detail" | "file-transfers" | "recovery" | "restore" | "restored" | "remote" | "remote-login" | "remote-bind" | "remote-tv-auth" | "remote-status" | "remote-check" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
+type Page = Tab | "personal-child" | "personal-child-quiz" | "personal-child-questions" | "personal-child-editor" | "personal-child-time" | "personal-child-rest" | "personal-wallpaper" | "personal-saver" | "personal-display" | "personal-greeting" | "connect" | "authorize" | "device" | "app-detail" | "file-detail" | "file-transfers" | "recovery" | "restore" | "restored" | "remote" | "remote-login" | "remote-bind" | "remote-tv-auth" | "remote-status" | "remote-check" | "ai" | "ai-settings" | "remote-control" | "screenshot" | "records" | "about" | "updates" | "help" | "adb" | "adb-guide" | "adb-close";
 type AdResultId = "PENDING" | "NOT_SEEN" | "SEEN" | "UNOBSERVABLE";
 type AdEntry = { result: AdResultId; at: number; revision: number };
 const adLabels: Record<AdResultId, string> = { PENDING: "待确认", NOT_SEEN: "未出现", SEEN: "出现过", UNOBSERVABLE: "无法观察" };
@@ -264,6 +264,7 @@ const installLogs = [
 const assistantVersion = "0.1.0";
 const assistantUpdate = { version: "0.1.1", size: "18.6 MB" };
 const pageTitles: Partial<Record<Page, string>> = {
+  "personal-child": "儿童模式", "personal-child-quiz": "答题设置", "personal-child-questions": "自定义题目", "personal-child-editor": "编辑题目", "personal-child-time": "使用时长", "personal-child-rest": "休息屏保",
   "personal-wallpaper": "壁纸", "personal-saver": "屏保", "personal-display": "桌面显示", "personal-greeting": "首页问候语",
   "remote-login": "登录私有网络", "remote-tv-auth": "电视入网授权", "remote-check": "远程连接检查",
   about: "关于", updates: "版本更新",
@@ -308,6 +309,17 @@ export default function Prototype() {
   const [allDeviceRecords, setAllDeviceRecords] = useState(false);
   const television = televisions.find(item => item.id === activeTelevision) ?? pendingTelevision;
   const deviceName = television?.name ?? "新电视";
+  const childDefaults={enabled:true,linked:false,verified:false,hidden:false,locked:false,automatic:false,mode:0,minutes:30,days:127,interval:15,grade:"二年级",subjects:["数学"],theme:"auto",rest:0,selected:["red-planet","road"],questions:[{id:"red-planet",prompt:"哪颗行星被称为红色星球？",choices:["金星","火星","地球","木星"],answer:1},{id:"road",prompt:"过马路时应该看什么灯？",choices:["红灯","绿灯","黄灯","不看灯"],answer:1}],quizStatus:"尚未开始"};
+  const [childData,setChildData]=useState(childDefaults);
+  const [childDraft,setChildDraft]=useState({interval:15,grade:"二年级",subjects:["数学"],theme:"auto",topic:"全部知识点"});
+  const [childSelected,setChildSelected]=useState<string[]>([]);
+  const [childEditor,setChildEditor]=useState({id:"",prompt:"",choices:["","","",""],answer:0});
+  const [childTime,setChildTime]=useState({mode:0,minutes:"30",days:127});
+  const [childPin,setChildPin]=useState("");
+  const childSubjects=["语文","数学","英语","科学","文化常识","益智问答","自定义出题"];
+  const childSlugs=["zh","math","en","science","culture","logic","custom"];
+  function childToggle(label:string,on:boolean,change:()=>void){return <button className="qt-switch" role="switch" aria-label={label} aria-checked={on} disabled={!childData.verified} onClick={change}><span/></button>}
+
   useEffect(() => { try { localStorage.setItem("quiettv-prototype-televisions-v1", JSON.stringify(televisions)); localStorage.setItem("quiettv-prototype-selected-tv-v1", televisions.some(item => item.id === activeTelevision) ? activeTelevision ?? "" : ""); } catch { /* Session editing remains available. */ } }, [televisions, activeTelevision]);
   const [connected, setConnected] = useState(false);
   const [personalAuthorized, setPersonalAuthorized] = useState(false);
@@ -526,7 +538,7 @@ export default function Prototype() {
     return () => window.clearTimeout(timer);
   }, [installStage, homeInstalling]);
 
-  function captureTelevisionState() { return { adObservations, adRevision, performance, performanceHistory, installed, configured, desktop, desktopChoice, guard, keepAdb, installStage, homeInterrupted, checks, apps, files, fileDirectory, transfers, personal, personalConfirmed, personalLive, remoteBound, remoteEnabled, remoteScanned, remoteAdbAuthorized }; }
+  function captureTelevisionState() { return { childData, adObservations, adRevision, performance, performanceHistory, installed, configured, desktop, desktopChoice, guard, keepAdb, installStage, homeInterrupted, checks, apps, files, fileDirectory, transfers, personal, personalConfirmed, personalLive, remoteBound, remoteEnabled, remoteScanned, remoteAdbAuthorized }; }
   const televisionStates = useRef<Record<string, ReturnType<typeof captureTelevisionState>>>({});
   function switchTelevision(target: SavedTelevision | null, connect = true) {
     keyboard.hide(); remoteReturn.current = null;
@@ -534,6 +546,7 @@ export default function Prototype() {
     const saved = target ? televisionStates.current[target.id] : undefined;
     disconnectConnection(); setPendingTelevision(target && !televisions.some(item => item.id === target.id) ? target : null); setActiveTelevision(target?.id ?? null); setIp(target?.host ?? ""); setPort(target?.port ?? "5555");
     setConnectionMode(target ? "IP 连接" : "自动搜索"); setConnection("lan"); setConnectViaRemote(false); setPairingRequired(false); setPairCode(""); setError(""); setPersonalRequest(null); setPersonalSync("preview");
+    setChildData({...saved?.childData ?? childDefaults,linked:false,verified:false});
     setInstalled(saved?.installed ?? false); setConfigured(saved?.configured ?? false); setDesktop(saved?.desktop ?? false); setDesktopChoice(saved?.desktopChoice ?? true);
     setGuard(saved?.guard ?? true); setKeepAdb(saved?.keepAdb ?? true); setInstallStage(saved?.installStage ?? 0); setHomeInterrupted(saved?.homeInterrupted ?? false);
     setChecks(saved?.checks ?? checkNames.map(() => "待验证")); setApps(saved?.apps ?? initialApps); setFiles(saved?.files ?? initialFiles);
@@ -1051,12 +1064,41 @@ export default function Prototype() {
       case "home": return homeScreen();
       case "personal": return <div className="qt-page-body qt-personal-page">
         <div className="qt-heading"><h1>个性化</h1><p>壁纸、屏保与桌面显示，随调整即时预览。</p></div>
+        <div className="qt-group"><Row icon={LockClosedIcon} title="儿童模式" detail="使用时长、答题与家长控制" onClick={()=>go("personal-child")}/></div>
         {personalPreview()}
         <div className="qt-group qt-personal-links"><Row icon={ImageIcon} title="壁纸" value={personalMedia.find(item => item.id === personal.wallpaper)?.name} onClick={() => openPersonal("personal-wallpaper")} /><Row icon={PlayIcon} title="屏保" value={personal.saverWait ? `${personal.saverWait} 分钟后` : "自动进入已关闭"} onClick={() => openPersonal("personal-saver")} /><Row icon={DesktopIcon} title="桌面显示" value={personal.layout === "classic" ? "经典布局" : "艺术画廊"} onClick={() => openPersonal("personal-display")} /></div>
         <h2 className="qt-section-title">与电视同步</h2><ConnectionSummary status={status} method={connection} /><div className="qt-group"><Row title="实时调整" detail={personalReady ? "调整后同步到电视" : "连接并载入电视配置后可用"}><button disabled={!personalReady} className="qt-switch" role="switch" aria-label="实时调整" aria-checked={personalReady && personalLive} onClick={() => { setPersonalLive(!personalLive); setPersonalRequest(null); setPersonalSync("preview"); }}><span /></button></Row><Row title="设置同步" value={!connected ? "连接后载入" : !installed ? "QuietTV 待安装" : personalAuthorized ? "设置连接已核对" : "设置授权待核对"} /></div>
         {!personalReady && <Primary onClick={() => !connected ? go("connect") : !installed ? root("home") : setSheet("personal-connect")}>{!connected ? "连接电视" : !installed ? "前往安装 QuietTV" : "授权同步设置"}</Primary>}
         {personalApplyBar()}
       </div>;
+      case "personal-child": return <div className="qt-page-body qt-child-page">
+        <Primary secondary={childData.linked} onClick={()=>requireConnection(()=>{setChildData({...childData,linked:true});setToast("儿童模式连接已核对");})}>{childData.linked?"重新核对儿童模式连接":"连接儿童模式"}</Primary>
+        {childData.linked&&<><div className="qt-group"><Row title="儿童模式" detail="统一控制以下规则">{childToggle("儿童模式",childData.enabled,()=>setChildData({...childData,enabled:!childData.enabled}))}</Row></div>
+        {!childData.verified&&<><KeyboardInput type="password" inputMode="numeric" value={childPin} maxLength={6} placeholder="家长密码（6 位数字）" aria-label="家长密码" onChange={e=>setChildPin(e.target.value)}/><Primary disabled={!/^\d{6}$/.test(childPin)} onClick={()=>{setChildData({...childData,verified:true});setChildPin("");}}>家长验证</Primary></>}
+        <div className="qt-group"><Row title="正在观看" value="哔哩哔哩 TV"/><Row title="答题状态" value={childData.quizStatus}/></div><Primary disabled={!childData.enabled||!childData.verified} onClick={()=>setChildData({...childData,quizStatus:"电视正在答题"})}>立即答题</Primary>
+        <h2 className="qt-section-title">应用使用规则</h2><div className="qt-group"><Row title="哔哩哔哩 TV"/><Row title="隐藏应用">{childToggle("隐藏应用",childData.hidden,()=>setChildData({...childData,hidden:!childData.hidden}))}</Row><Row title="锁定应用">{childToggle("锁定应用",childData.locked,()=>setChildData({...childData,locked:!childData.locked}))}</Row><Row title="使用时长" value={["不限制","单次限时","循环限时"][childData.mode]} onClick={()=>{setChildTime({mode:childData.mode,minutes:String(childData.minutes),days:childData.days});go("personal-child-time");}}/><Row title="定时答题">{childToggle("定时答题",childData.automatic,()=>setChildData({...childData,automatic:!childData.automatic}))}</Row></div>
+        <h2 className="qt-section-title">统一设置</h2><div className="qt-group"><Row title="答题设置" value={`每 ${childData.interval} 分钟`} onClick={()=>{setChildDraft({interval:childData.interval,grade:childData.grade,subjects:childData.subjects,theme:childData.theme,topic:"全部知识点"});go("personal-child-quiz");}}/><Row title="休息屏保" value={["森林","云朵","星空"][childData.rest]} onClick={()=>go("personal-child-rest")}/><Row title="家长密码" value="已设置" onClick={()=>setChildData({...childData,verified:false})}/><Row title="计时服务" value="运行中"/></div></>}
+      </div>;
+      case "personal-child-quiz": return <div className="qt-page-body qt-child-page">
+        <div className="qt-group qt-child-form"><h2>答题间隔</h2><div className="qt-child-grid">{[10,15,20].map(n=><button key={n} className={childDraft.interval===n?"active":""} onClick={()=>setChildDraft({...childDraft,interval:n})}>{n} 分钟</button>)}</div></div>
+        <div className="qt-group qt-child-form"><h2>科目</h2><div className="qt-child-grid">{childSubjects.map(subject=><button key={subject} className={childDraft.subjects.includes(subject)?"active":""} onClick={()=>{const next=childDraft.subjects.includes(subject)?childDraft.subjects.filter(s=>s!==subject):[...childDraft.subjects,subject];if(next.length)setChildDraft({...childDraft,subjects:next});}}>{subject}</button>)}</div></div>
+        {childDraft.subjects.some(s=>s!=="自定义出题")&&<div className="qt-group qt-child-form"><h2>年级</h2><div className="qt-child-grid">{["一年级","二年级","三年级","四年级","五年级","六年级"].map(grade=><button key={grade} className={childDraft.grade===grade?"active":""} onClick={()=>setChildDraft({...childDraft,grade})}>{grade}</button>)}</div><Row title="知识点（可选）" value="全部知识点"/></div>}
+        {childDraft.subjects.includes("自定义出题")&&<div className="qt-group"><Row title="自定义题目" value={`已选 ${childData.selected.length} 题`} onClick={()=>{setChildSelected(childData.selected);go("personal-child-questions");}}/></div>}
+        <div className="qt-group qt-child-form"><h2>电视插画</h2><Carousel className="qt-child-themes">{["auto",...childSubjects].map(theme=><button key={theme} className={childDraft.theme===theme?"active":""} onClick={()=>setChildDraft({...childDraft,theme})}>{theme==="auto"?"跟随科目":theme}</button>)}</Carousel><img className="qt-child-art" src={`/assets/child/${childSlugs[childSubjects.indexOf(childDraft.theme==="auto"?childDraft.subjects[0]:childDraft.theme)]}.svg`} alt="电视答题矢量插画"/></div>
+        <Primary disabled={!childData.verified||(childDraft.subjects.length===1&&childDraft.subjects[0]==="自定义出题"&&!childData.selected.length)} onClick={()=>{setChildData({...childData,...childDraft});setToast("答题设置已保存");back();}}>保存</Primary>
+      </div>;
+      case "personal-child-questions": return <div className="qt-page-body qt-child-page">
+        <button className="qt-text-button" onClick={()=>{setChildEditor({id:"",prompt:"",choices:["","","",""],answer:0});go("personal-child-editor");}}>新增题目</button>
+        <div className="qt-group">{childData.questions.map(q=><div className="qt-child-question" key={q.id}><label><input type="checkbox" aria-label={`选择 ${q.prompt}`} checked={childSelected.includes(q.id)} onChange={()=>setChildSelected(childSelected.includes(q.id)?childSelected.filter(id=>id!==q.id):[...childSelected,q.id])}/><strong>{q.prompt}</strong></label><div><button onClick={()=>{setChildEditor({...q,choices:[...q.choices]});go("personal-child-editor");}}>编辑</button><button className="danger" onClick={()=>ask({title:"删除这道题目？",detail:q.prompt,label:"删除题目",danger:true,action:()=>{setChildData({...childData,questions:childData.questions.filter(v=>v.id!==q.id),selected:childData.selected.filter(id=>id!==q.id)});setChildSelected(childSelected.filter(id=>id!==q.id));}})}>删除</button></div></div>)}</div>
+        {!childData.questions.length&&<Notice>添加题目后，勾选需要使用的题目。</Notice>}<Primary disabled={!childSelected.length} onClick={()=>{setChildData({...childData,selected:childSelected});back();}}>使用所选题目</Primary>
+      </div>;
+      case "personal-child-editor": return <div className="qt-page-body qt-child-page">
+        <div className="qt-group qt-child-form"><h2>题目</h2><KeyboardTextarea aria-label="题目" value={childEditor.prompt} maxLength={160} placeholder="输入题目" onChange={e=>setChildEditor({...childEditor,prompt:e.target.value})}/></div>
+        <div className="qt-group qt-child-form"><h2>单选项</h2><p>选中一项作为正确答案。</p>{childEditor.choices.map((option,i)=><label className="qt-child-option" key={i}><input type="radio" name="child-answer" aria-label={`${"ABCD"[i]} 为正确答案`} checked={childEditor.answer===i} onChange={()=>setChildEditor({...childEditor,answer:i})}/><span>{"ABCD"[i]}</span><KeyboardInput aria-label={`选项${"ABCD"[i]}`} maxLength={64} value={option} onChange={e=>setChildEditor({...childEditor,choices:childEditor.choices.map((v,n)=>n===i?e.target.value:v)})}/></label>)}</div>
+        <Primary disabled={!childEditor.prompt.trim()||childEditor.choices.some(v=>!v.trim())||new Set(childEditor.choices.map(v=>v.trim())).size!==4} onClick={()=>{const q={...childEditor,id:childEditor.id||`custom-${Date.now()}`};setChildData({...childData,questions:childEditor.id?childData.questions.map(v=>v.id===q.id?q:v):[...childData.questions,q]});setToast("题目已保存");back();}}>保存题目</Primary>
+      </div>;
+      case "personal-child-time": return <div className="qt-page-body qt-child-page"><div className="qt-group qt-child-form"><h2>限时方式</h2><div className="qt-child-grid">{["不限制","单次限时","循环限时"].map((title,mode)=><button className={childTime.mode===mode?"active":""} key={title} onClick={()=>setChildTime({...childTime,mode})}>{title}</button>)}</div><label>使用分钟<KeyboardInput inputMode="numeric" aria-label="使用分钟" value={childTime.minutes} onChange={e=>setChildTime({...childTime,minutes:e.target.value.replace(/\D/g,"").slice(0,4)})}/></label></div>{childTime.mode===2&&<div className="qt-group qt-child-form"><h2>循环日期</h2><div className="qt-child-grid">{[["每天",127],["工作日",31],["周末",96]].map(([label,days])=><button key={label} className={childTime.days===days?"active":""} onClick={()=>setChildTime({...childTime,days:Number(days)})}>{label}</button>)}</div><div className="qt-child-grid">{["周一","周二","周三","周四","周五","周六","周日"].map((label,i)=><button key={label} className={childTime.days&(1<<i)?"active":""} onClick={()=>setChildTime({...childTime,days:childTime.days^(1<<i)})}>{label}</button>)}</div><p>所选日期每天重新计算可用时长。</p></div>}<Primary disabled={!childData.verified||!childTime.days||Number(childTime.minutes)<1||Number(childTime.minutes)>1440} onClick={()=>{setChildData({...childData,...childTime,minutes:Number(childTime.minutes)});back();}}>保存</Primary></div>;
+      case "personal-child-rest": return <div className="qt-page-body qt-child-page">{["forest","cloud","space"].map((slug,i)=><button className={`qt-child-rest ${childData.rest===i?"active":""}`} key={slug} disabled={!childData.verified} onClick={()=>{setChildData({...childData,rest:i});back();}}><img src={`/assets/child/${slug}.webp`} alt={["森林","云朵","星空"][i]}/><strong>{["森林","云朵","星空"][i]}{childData.rest===i?"  ✓":""}</strong></button>)}</div>;
       case "personal-wallpaper": return <div className="qt-page-body qt-personal-page">
         {personalPreview()}{personalLibrary(false)}{personalApplyBar()}
       </div>;

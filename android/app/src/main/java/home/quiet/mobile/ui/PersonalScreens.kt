@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun PersonalScreen(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit, back: () -> Unit, manage: () -> Unit = {}) {
+    if(route=="personal-child"){ChildModeScreen(state,model,go,manage);return}
     val c = LocalPrototypeColors.current
     val confirmation = LocalConfirmation.current
     val editorExit = LocalEditorExit.current
@@ -147,6 +148,7 @@ import kotlinx.coroutines.withContext
     }
     LazyColumn(Modifier.fillMaxSize(), state = pageScroll, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp)) {
         item { CurrentTelevision(state, manage); QtGap() }
+        if(route=="personal")item{QtGroup{QtRow("儿童模式",detail="使用时长、答题与家长控制",icon=Glyph.Lock,last=true,onClick={go("personal-child")})};QtGap()}
         if (route == "personal") item { QtHeading("个性化", "调整壁纸、屏保与桌面显示。"); QtGap(if (hasPreview) QtSpacing.Content else QtSpacing.Section) }
         if (hasPreview) stickyHeader {
             PersonalPreview(if (route == "personal-greeting") draft else p,

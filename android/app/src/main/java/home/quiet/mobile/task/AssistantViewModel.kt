@@ -44,6 +44,7 @@ data class DeviceInfo(val storage: StorageSpace?, val quietPackages: List<Packag
 class TaskPreconditionException(message: String) : IllegalStateException(message)
 class InstallSourceException(message: String) : IllegalStateException(message)
 data class AssistantState(
+    val childLink: ChildLink = ChildLink(),
     val ready: Boolean = false,
     val preferences: Preferences = Preferences(),
     val device: DeviceSnapshot? = null,
@@ -351,7 +352,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         }
     }
     private fun verifiedSettingsPeer(session: AdbClient, device: DeviceSnapshot, pkg: String): VerifiedServicePeer {
-        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv") && device.uniqueIdentity)
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "com.ts.launcher") && device.uniqueIdentity)
         val installed = session.packageState(pkg, device.user) ?: error("请先安装支持手机设置连接的 QuietTV")
         require(installed.installed && installed.enabled in 0..1 && device.fingerprintHash.matches(Regex("[0-9a-f]{64}"))) { "当前用户的 QuietTV 或固件身份尚未核对" }
         val archive = installedArtifact(session, installed, device, {}, identityOnly = true)
@@ -362,6 +363,78 @@ class AssistantViewModel internal constructor(application: Application, private 
         require(peer.deviceKey == device.key && peer.androidUser == device.user && peer.fingerprintHash == device.fingerprintHash &&
             session.packageState(peer.packageName, device.user)?.let { it.installed && it.versionCode == peer.versionCode && it.enabled in 0..1 } == true && session.packageUid(peer.packageName, device.user) == peer.uid) { "设置目标的应用或用户状态已变化，请重新连接设置服务" }
     }
+    private var childClient: ChildModeClient? = null
+    private fun childKey(device: DeviceSnapshot) = "child-binding:${device.key}:${device.user}"
+    private fun childPendingKey(device: DeviceSnapshot) = "child-pending:${device.key}:${device.user}"
+    private fun currentChild(device: DeviceSnapshot): ChildModeClient {
+        val remote = childClient ?: throw TaskPreconditionException("请先连接儿童模式服务")
+        require(!mutable.value.remoteConnected && remote.binding.peer.deviceKey == device.key && remote.binding.peer.androidUser == device.user && remote.binding.peer.fingerprintHash == device.fingerprintHash) { "请在同一局域网重新连接目标电视" }
+        return remote
+    }
+    fun bindChild(raw: String) {
+        if(raw.toByteArray().size !in 1..8192) return
+        execute("BIND_CHILD", "连接儿童模式", write = true, summary = "儿童模式已连接", work = { session, device, c ->
+            require(!mutable.value.remoteConnected) { "请在同一局域网连接儿童模式" }
+            val peer = verifiedSettingsPeer(session, device, JSONObject(raw).getString("packageName"))
+            val binding = ServiceOffer.parse(raw, peer, audience = "child").use { offer ->
+                c("child-binding:${peer.uid}", "请求儿童模式设置与立即答题", "由电视确认此手机")
+                SettingsClient.bind(offer, ClientIdentity(), SecretStore(app), c::checkActive) { phase -> mutable.update { it.copy(phase = phase) } }
+            }
+            saveDocument(childKey(device), "CHILD_BINDING", binding.json())
+            val remote = ChildModeClient(binding, SecretStore(app))
+            try { remote.handshake(c::checkActive); remote to remote.read(c::checkActive) } catch(e:Exception) { remote.close();throw e }
+        }, apply = { (remote, frame) -> childClient?.close();childClient=remote;mutable.update { it.copy(childLink=ChildLink(remote.binding,frame,"儿童模式已连接")) } })
+    }
+    fun connectChild() = execute("READ_CHILD", "读取儿童模式", summary = "儿童模式状态已读回", work = { session, device, c ->
+        require(!mutable.value.remoteConnected) { "请在同一局域网连接儿童模式" }
+        val binding = dao.item(childKey(device))?.json?.let(ServiceBinding::parse) ?: throw TaskPreconditionException("请扫描电视儿童模式中的手机助手连接码")
+        require(verifiedSettingsPeer(session,device,binding.peer.packageName)==binding.peer) { "电视身份已变化，请重新扫码" }
+        val remote=ChildModeClient(binding,SecretStore(app))
+        try {
+            remote.handshake(c::checkActive)
+            val pending=dao.item(childPendingKey(device))?.json?.let { JSONObject(it).optString("requestId").takeIf(String::isNotBlank) }
+            var unresolved=pending
+            if(pending!=null) { try { if(remote.receipt(pending,c::checkActive)) unresolved=null } catch(e:SettingsRejected) { unresolved=null } }
+            if(unresolved==null) saveDocument(childPendingKey(device),"CHILD_REQUEST","{}")
+            Triple(remote,remote.read(c::checkActive),unresolved)
+        } catch(e:Exception) {remote.close();throw e}
+    }, apply = { (remote,frame,pending) -> childClient?.close();childClient=remote;mutable.update { it.copy(childLink=ChildLink(remote.binding,frame,if(pending==null)"儿童模式已连接" else "原请求结果未知，未重发",pending)) } })
+    fun readChild() = execute("READ_CHILD", "更新儿童模式", summary="儿童模式状态已更新", work={ _,device,c ->
+        val remote=currentChild(device);val link=mutable.value.childLink
+        var pending=link.pending
+        if(pending!=null) {try{if(remote.receipt(pending,c::checkActive))pending=null}catch(e:SettingsRejected){pending=null}}
+        if(pending==null)saveDocument(childPendingKey(device),"CHILD_REQUEST","{}")
+        remote.read(c::checkActive) to pending
+    },apply={ (frame,pending) -> mutable.update {it.copy(childLink=it.childLink.copy(frame=frame,pending=pending,message=if(pending==null)"设置已读回" else "原请求结果未知，未重发"))} })
+    fun childParent(action:String,pin:String,newPin:String="") = execute("CHILD_PARENT","家长验证",write=true,summary="家长验证已完成",work={_,device,c ->
+        val remote=currentChild(device);c("child-parent:${remote.binding.bindingId}",action,"验证家长身份")
+        val result=remote.parent(action,pin,newPin,c::checkActive)
+        remote.read(c::checkActive) to result.optString("recovery").takeIf(String::isNotBlank)
+    },apply={ (frame,recovery)->mutable.update {it.copy(childLink=it.childLink.copy(frame=frame,recovery=recovery,message="家长验证已完成"))} })
+    fun writeChild(domain:String,field:String,value:Any,baseFrame:String) {
+        if(mutable.value.childLink.pending!=null)return
+        execute("WRITE_CHILD","保存儿童模式",write=true,summary="儿童模式设置已保存并读回",work={session,device,c ->
+            val remote=currentChild(device)
+            require(session.packageState(remote.binding.peer.packageName,device.user)?.versionCode==remote.binding.peer.versionCode && session.packageUid(remote.binding.peer.packageName,device.user)==remote.binding.peer.uid) {"电视应用已变化，请重新连接"}
+            val body=ChildModeClient.request(baseFrame,domain,field,value);val id=body.getString("requestId")
+            saveDocument(childPendingKey(device),"CHILD_REQUEST",body.toString())
+            mutable.update {it.copy(childLink=it.childLink.copy(pending=id))}
+            c("child-request:$id",body.getString("revision"),"$domain/$field")
+            try { remote.apply(body,c::checkActive) } catch(e:SettingsRejected) {
+                saveDocument(childPendingKey(device),"CHILD_REQUEST","{}")
+                mutable.update {it.copy(childLink=it.childLink.copy(pending=null,message=e.message ?: "本次未保存"))};throw e
+            }
+            saveDocument(childPendingKey(device),"CHILD_REQUEST","{}")
+            remote.read(c::checkActive)
+        },apply={frame->mutable.update{it.copy(childLink=it.childLink.copy(frame=frame,pending=null,message="设置已保存并读回"))}})
+    }
+    fun endChildCheck() = execute("READ_CHILD","结束原请求核对",summary="保留原请求记录，未重发",work={_,device,c ->
+        val frame=currentChild(device).read(c::checkActive)
+        saveDocument(childPendingKey(device),"CHILD_REQUEST","{}");frame
+    },apply={frame->mutable.update{it.copy(childLink=it.childLink.copy(frame=frame,pending=null,message="已读取当前状态，原请求未重发"))}})
+    fun loadChildThumbnails() = execute("READ_CHILD","读取屏保预览",summary="屏保预览已读取",work={_,device,c ->
+        val remote=currentChild(device);listOf("cloud","forest","space").associateWith{remote.thumbnail(it,c::checkActive)}
+    },apply={images->mutable.update{it.copy(childLink=it.childLink.copy(thumbnails=images))}})
     fun bindPersonal(raw: String, desktopRead: Boolean = false) {
         if (raw.toByteArray().size !in 1..8192) { mutable.update { it.copy(error = "连接二维码大小无效") }; return }
         execute("BIND_SETTINGS", "授权电视设置访问", write = true, summary = "电视已批准此手机的设置访问  能力与配置已读取  尚未应用手机预览",
@@ -972,11 +1045,12 @@ class AssistantViewModel internal constructor(application: Application, private 
                 Endpoint.parse(address, pairingPort)
             }
         } catch (e: IllegalArgumentException) { connectionRejected(e.message ?: "配对信息无效"); return }
+        childClient?.close();childClient=null
         stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
         mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
             connectionMethod = if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote,
             connectionStatus = if (pairEndpoint == null) ConnectionStatus.Connecting else ConnectionStatus.Pairing,
-            personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
+            childLink=ChildLink(),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
         val bridge = remote?.let { RemoteBindingClient(it, SecretStore(app), RemoteNodeService.core(app)) }; remoteClient = bridge
         val session = AdbClient(AdbTls::upgrade, if(bridge != null) ({ _: Endpoint -> bridge.openAdb { operation?.ensureActive() } }) else null); client = session
         operation = viewModelScope.launch {
@@ -1127,7 +1201,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 val after = ApplicationManager(app, archives = app.installedApks).perform(s, d, details, action, restoration, c, ::saveAppChange)
                 observeAppOutcome(d, details.state.packageName, after)
                 after to appChanges()
-            }, apply = { (after, changes) -> mutable.update { it.copy(appDetails = after, appChanges = changes, appsRead = false, installRead = if (details.state.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv")) false else it.installRead,
+            }, apply = { (after, changes) -> mutable.update { it.copy(appDetails = after, appChanges = changes, appsRead = false, installRead = if (details.state.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv", "com.ts.launcher")) false else it.installRead,
                 apps = it.apps.mapNotNull { listed -> if (listed.packageName != details.state.packageName) listed else after?.takeIf { a -> a.state.installed }?.let { a -> ListedApp(listed.packageName, a.state.system, a.archive?.label, a.state.enabled, a.archive?.bytes, a.state.versionName, a.state.versionCode, listed.icon) } }) } })
     }
     fun prepareAppRecovery(id: String) {
@@ -1438,7 +1512,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val change = dao.item("app-change:${artifact.origin.removePrefix("RECOVERY:")}")?.json?.let(AppChange::parse) ?: error("恢复记录无法读回")
                     saveAppChange(change.copy(status = "RESTORED"))
                 }
-                if (artifact.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv")) {
+                if (artifact.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv", "com.ts.launcher")) {
                     c.checkActive(); saveInstallation(InstallationReceipt.observed(d,installed,readback,c.taskId),d)
                     val previous = dao.item("setup:${d.key}")?.json?.let(DesktopSetup::parse)
                     val observed=s.defaultHome(d.user,d.api)
@@ -1451,9 +1525,9 @@ class AssistantViewModel internal constructor(application: Application, private 
                     saveDocument("setup:${d.key}", "SETUP", setup.json()); setup
                 } else null
             }, apply = { setup ->
-                if (setup != null) { settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null }
+                if (setup != null) { childClient?.close();childClient=null;settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null }
                 mutable.update { it.copy(setup = setup ?: it.setup, installRead = if (setup != null) true else it.installRead, deviceInfo = if (setup != null) null else it.deviceInfo, installPlan = null, appsRead = false,
-                    personalLink = if (setup != null) PersonalLink(message = "QuietTV 已更新，请重新核对设置服务") else it.personalLink) }
+                    childLink=if(setup!=null)ChildLink(message="QuietTV 已更新，请重新核对儿童模式连接") else it.childLink,personalLink = if (setup != null) PersonalLink(message = "QuietTV 已更新，请重新核对设置服务") else it.personalLink) }
             })
     }
     fun openQuietTv() {
@@ -1762,7 +1836,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                         personalLink = it.personalLink.copy(status = if (e is SettingsConflict) "CONFLICT" else "REJECTED", loaded = false, snapshot = (e as? SettingsConflict)?.snapshot ?: it.personalLink.snapshot, message = message)) }
                 } else {
                     session.close()
-                    if (client === session) { settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); client = null; mutable.update { it.copy(busy = false, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, error = message, phase = "连接需重新核对", connectionStatus = disconnectedStatus(intentional = false, unconfirmedWrite = sent), capture = null, activeTask = null, progress = null,
+                    if (client === session) { childClient?.close();childClient=null;settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); client = null; mutable.update { it.copy(busy = false, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, error = message, phase = "连接需重新核对", connectionStatus = disconnectedStatus(intentional = false, unconfirmedWrite = sent), capture = null, activeTask = null, progress = null,
+                        childLink=it.childLink.copy(frame=null,message="连接已中断，请重连后核对原请求"),
                         personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接中断，设置结果需重新核对")) } }
                 }
             } finally {
@@ -1954,6 +2029,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     }
     fun cancelPerformance() { if(mutable.value.activeTask=="MEASURE_PERFORMANCE")disconnect("测量已取消，原数据保留") }
     fun disconnect(reason: String = "已断开手机连接", intentional: Boolean = true) {
+        childClient?.close();childClient=null
         phoneEpoch++
         stopAi()
         personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
@@ -1961,9 +2037,9 @@ class AssistantViewModel internal constructor(application: Application, private 
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
         mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, installation = null, homeSupported = false, progress = null, activeTask = null,
             mobileUpdate = if (it.mobileUpdate.phase == MobileUpdatePhase.DOWNLOADING) it.mobileUpdate.copy(status = MobileUpdatePhase.INTERRUPTED.name, message = "更新下载已停止，未发起安装") else it.mobileUpdate,
-            personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
+            childLink = ChildLink(message="未连接  请重新核对儿童模式服务"),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }
-    override fun onCleared() { webResearch?.close();aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
+    override fun onCleared() { childClient?.close();webResearch?.close();aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
     private fun errorMessage(failure: Exception): String = when (failure) {
         is SocketTimeoutException -> "连接或授权超时，请核对电视地址、调试端口和授权提示"
         is SecurityException -> "局域网访问被系统拒绝，请在手机设置中检查权限"

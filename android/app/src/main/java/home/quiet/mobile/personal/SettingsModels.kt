@@ -21,11 +21,11 @@ class ServiceOffer private constructor(val peer: VerifiedServicePeer, val tvId: 
             require(j.getString("kind") == "quiettv-service-binding" && j.getInt("protocol") == 1) { "这不是支持的 QuietTV 连接二维码" }
             val expires = j.getLong("expiresAt")
             require(expires > now && expires - now <= 300000) { "连接二维码已过期或时间无法核对，请在电视上刷新" }
-            require(audience in setOf("personal", "remote") && j.getString("audience") == audience) { "二维码授权用途与当前操作不同" }
+            require(audience in setOf("personal", "remote", "child") && j.getString("audience") == audience) { "二维码授权用途与当前操作不同" }
             require(j.getString("packageName") == peer.packageName && j.getLong("uid") == peer.uid.toLong() && j.getLong("versionCode") == peer.versionCode &&
                 j.getString("fingerprintSha256") == peer.fingerprintHash && peer.fingerprintHash.matches(Regex("[0-9a-f]{64}"))) { "二维码的应用、用户或固件与当前电视不匹配" }
             require(peer.signers.isNotEmpty() && PersonalWire.strings(j.getJSONArray("signerSha256"), 4) == peer.signers.toSet()) { "二维码应用签名与当前安装包不同" }
-            require(peer.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv") && peer.deviceKey.matches(Regex("[0-9a-f]{64}")) && peer.androidUser >= 0)
+            require(peer.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv", "com.ts.launcher") && peer.deviceKey.matches(Regex("[0-9a-f]{64}")) && peer.androidUser >= 0)
             val origin = origin(j.getString("origin")); val uri = URI(origin)
             val host = requireNotNull(uri.host).removeSurrounding("[", "]").replace("%25", "%")
             Endpoint.parse(host, uri.port.toString())

@@ -643,3 +643,16 @@ button.qt-row:hover { background: var(--qt-surface); }
 .qt-saved-tv-delete { position: absolute; right: 0; top: 0; bottom: 0; width: 88px; border: 0; background: #d93843; color: #fff; font: inherit; font-size: 16px; }
 .qt-saved-tv-rename { flex-shrink: 0; min-width: 56px; min-height: 48px; padding: 8px; border: 0; background: none; color: var(--qt-accent, #007aff); font-size: 14px; }
 .qt-television-name input { background: var(--qt-surface-soft, #e3e3e8); border: 1px solid var(--qt-line, #d1d1d6); color: var(--qt-ink, #1c1c1e); }
+
+/* Child mode follows the selected simple question editor. */
+.qt-child-page{display:flex;flex-direction:column;gap:16px}
+.qt-child-page .qt-group{margin:0}.qt-child-form{padding:16px;display:flex;flex-direction:column;gap:12px}
+.qt-child-form h2{font-size:20px;margin:0}.qt-child-form p{font-size:14px;color:var(--qt-muted);margin:0}
+.qt-child-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.qt-child-grid button,.qt-child-themes button{min-height:48px;border:0;border-radius:10px;background:var(--qt-surface-soft);color:var(--qt-ink);font:inherit;padding:8px}
+.qt-child-grid button.active,.qt-child-themes button.active{background:#007aff;color:white}
+.qt-child-art{width:100%;height:160px;object-fit:contain}.qt-child-themes button{white-space:nowrap;padding:8px 12px}
+.qt-child-form textarea,.qt-child-form input:not([type=radio]){width:100%;box-sizing:border-box;border:1px solid var(--qt-line);border-radius:10px;background:var(--qt-surface-soft);color:var(--qt-ink);padding:12px;font:inherit;min-height:48px}
+.qt-child-form textarea{min-height:100px}.qt-child-option{display:flex;gap:12px;align-items:center}.qt-child-option input[type=radio],.qt-child-question input{width:24px;height:24px;accent-color:#007aff;flex-shrink:0}
+.qt-child-question{padding:12px 16px;border-bottom:1px solid var(--qt-line)}.qt-child-question label{display:flex;gap:12px;align-items:center;min-height:48px}.qt-child-question>div{display:flex;justify-content:flex-end;gap:16px}.qt-child-question button{border:0;background:none;color:#007aff;min-height:48px;font:inherit}.qt-child-question .danger{color:#ff3b30}
+.qt-child-rest{padding:0;border:2px solid transparent;border-radius:12px;overflow:hidden;background:var(--qt-surface);color:var(--qt-ink);text-align:left}.qt-child-rest.active{border-color:#007aff}.qt-child-rest img{width:100%;height:140px;object-fit:cover}.qt-child-rest strong{display:block;padding:16px}
