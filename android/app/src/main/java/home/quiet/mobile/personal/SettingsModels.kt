@@ -25,7 +25,7 @@ class ServiceOffer private constructor(val peer: VerifiedServicePeer, val tvId: 
             require(j.getString("packageName") == peer.packageName && j.getLong("uid") == peer.uid.toLong() && j.getLong("versionCode") == peer.versionCode &&
                 j.getString("fingerprintSha256") == peer.fingerprintHash && peer.fingerprintHash.matches(Regex("[0-9a-f]{64}"))) { "二维码的应用、用户或固件与当前电视不匹配" }
             require(peer.signers.isNotEmpty() && PersonalWire.strings(j.getJSONArray("signerSha256"), 4) == peer.signers.toSet()) { "二维码应用签名与当前安装包不同" }
-            require(peer.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv") && peer.deviceKey.matches(Regex("[0-9a-f]{64}")) && peer.androidUser >= 0)
+            require(peer.packageName in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && peer.deviceKey.matches(Regex("[0-9a-f]{64}")) && peer.androidUser >= 0)
             val origin = origin(j.getString("origin")); val uri = URI(origin)
             val host = requireNotNull(uri.host).removeSurrounding("[", "]").replace("%25", "%")
             Endpoint.parse(host, uri.port.toString())

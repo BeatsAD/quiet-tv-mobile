@@ -156,6 +156,7 @@ import kotlinx.coroutines.withContext
                     "基于 ${state.preferences.personalSource}  ${SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(state.preferences.personalReadAt))} 读回的配置" else "手机草稿  未核对电视当前配置")
         }
         item { Column {
+            if(route=="personal-display")WeatherBackgroundSetting(state,model,go)
             if (hasPreview) QtGap()
             if (!hasPreview) {
                 QtEmpty("尚未读取电视设置", "连接电视后读取，或先在手机中预览。", illustration = EmptyIllustration.Settings)

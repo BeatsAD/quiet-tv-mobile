@@ -11,7 +11,7 @@ android {
         applicationId = "home.quiet.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 73
+        versionCode = 74
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
         resValue("string", "app_name", "QuietTV 助手")
@@ -42,7 +42,7 @@ android {
     buildFeatures { compose = true; buildConfig = true; resValues = true }
     sourceSets.getByName("main").assets.srcDir("../licenses")
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("packageQuery/assets").get().asFile)
-    sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("remoteJni").get().asFile)
+    // Remote JNI is delivered as a signed opt-in component, never packaged in the base APK.
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -54,7 +54,7 @@ val buildRemoteCore by tasks.registering(Exec::class) {
     inputs.files(rootProject.fileTree("remote-core") { exclude("**/build/**") }, rootProject.file("../scripts/build-remote-core.sh"))
     outputs.dir(layout.buildDirectory.dir("remoteJni/arm64-v8a"))
 }
-tasks.named("preBuild").configure { dependsOn(buildRemoteCore) }
+// buildRemoteCore remains an explicit component build task.
 val buildPackageQuery by tasks.registering(Exec::class) {
     workingDir = rootProject.projectDir.parentFile
     commandLine("python3", "scripts/build-package-query.py")

@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
     val binding = state.remoteBinding; val enabled = node.state !in setOf("OFF","Stopped","ERROR")
     LaunchedEffect(node.state) { if(node.state in setOf("OFF","Stopped","ERROR")) model.remotePaused() }
     fun connectRemote() { confirmation.reconnect(state, "远程") { model.connectRemote() } }
-    fun start() { error = null; try { context.startForegroundService(Intent(context,RemoteNodeService::class.java).setAction("START")) } catch(_:Exception) { error = "系统未允许开启远程连接，请返回助手重试" } }
+    fun start() { if(!home.quiet.components.ComponentRepository.get(context).isReady("tailscale")){go("general-remote");return};error = null; try { context.startForegroundService(Intent(context,RemoteNodeService::class.java).setAction("START")) } catch(_:Exception) { error = "系统未允许开启远程连接，请返回助手重试" } }
     fun login() { scope.launch {
         opening = true; error = null
         try {
@@ -45,7 +45,7 @@ import kotlinx.coroutines.withContext
         "remote" -> {
             QtHeading("Tailscale 组网")
             QtGap()
-            QtGroup { Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(home.quiet.mobile.R.drawable.qt_tailscale),null,Modifier.size(34.dp),colorFilter=ColorFilter.tint(LocalPrototypeColors.current.ink)); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text("两端内置，无需另装",color=LocalPrototypeColors.current.ink,fontSize=16.sp,lineHeight=24.sp,fontWeight=FontWeight(550)); Text("首次配置请在电视旁完成，并在电视上安装支持远程访问的 QuietTV。",color=LocalPrototypeColors.current.muted,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=4.dp)) } } }
+            QtGroup { Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(home.quiet.mobile.R.drawable.qt_tailscale),null,Modifier.size(34.dp),colorFilter=ColorFilter.tint(LocalPrototypeColors.current.ink)); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text("按需下载，分别授权",color=LocalPrototypeColors.current.ink,fontSize=16.sp,lineHeight=24.sp,fontWeight=FontWeight(550)); Text("请先在两端通用设置下载组网组件，首次配置在电视旁完成。",color=LocalPrototypeColors.current.muted,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=4.dp)) } } }
             QtGap(QtSpacing.Section); QtSection("设置远程访问"); QtGap(QtSpacing.Text)
             QtGroup {
                 QtRow("开启远程访问","登录你的 Tailscale 私有网络",value=node.label,icon=Glyph.Lock,onClick={go("remote-login")})
@@ -63,16 +63,16 @@ import kotlinx.coroutines.withContext
             QtGap()
             QtGroup { QtRow("登录对象",value="QuietTV 手机助手"); QtRow("授权方式",value="浏览器登录"); QtRow("连接范围",value="本助手的远程管理",last=true) }
             QtGap(QtSpacing.Related)
-            QtNotice("开启后与 Tailscale 控制服务交换账号授权、节点公钥与连接元信息。登录地址由内置节点实际返回，电视入网和 ADB 授权分别确认。")
+            QtNotice("开启后与 Tailscale 控制服务交换账号授权、节点公钥与连接元信息。登录地址由组网节点实际返回，电视入网和 ADB 授权分别确认。")
             QtGap()
-            QtButton(if(!enabled) "开启内置远程连接" else if(node.running) "已完成登录，继续" else if(opening) "正在取得登录地址" else "开启浏览器登录",enabled=!opening) { if(!enabled) start() else if(node.running) go("remote-bind") else login() }
+            QtButton(if(!enabled) "开启远程连接" else if(node.running) "已完成登录，继续" else if(opening) "正在取得登录地址" else "开启浏览器登录",enabled=!opening) { if(!enabled) start() else if(node.running) go("remote-bind") else login() }
             QtGap(QtSpacing.Related)
             QtRow("手机节点",value=node.label,last=true)
             QtGap(QtSpacing.Related)
             QtTextButton("稍后设置") { go("remote") }
         }
         "remote-bind" -> {
-            QtHeading("扫码绑定电视","在电视 QuietTV 中打开“设置 → 远程访问”，显示二维码。")
+            QtHeading("扫码绑定电视","在电视 QuietTV 中打开“通用设置 → Tailscale 组网”，显示二维码。")
             QtGap()
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LocalPrototypeColors.current.surface).padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                 Column(Modifier.widthIn(max=230.dp).fillMaxWidth().aspectRatio(1f).border(2.dp,LocalPrototypeColors.current.accent,RoundedCornerShape(22.dp)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp,Alignment.CenterVertically)) {QtIcon(Glyph.Camera,size=48.dp);Text("将电视二维码放入框内",color=LocalPrototypeColors.current.accent,fontSize=14.sp,lineHeight=22.sp)}
@@ -87,7 +87,7 @@ import kotlinx.coroutines.withContext
             QtTextButton("使用局域网连接电视") { go("connect") }
         }
         "remote-tv-auth" -> {
-            QtHeading("授权电视入网","请在电视端开启内置节点，并完成其实际登录和网络审批。")
+            QtHeading("授权电视入网","请在电视通用设置中开启组网节点，并完成其实际登录和网络审批。")
             QtGap()
             QtNotice("电视入网网址应由电视节点提供。手机不会根据二维码自动授权另一台节点；完成后重新扫描并核对绑定。")
             QtGap()
@@ -107,7 +107,7 @@ import kotlinx.coroutines.withContext
         else -> {
             QtHeading("远程访问",if(binding==null) "绑定电视后开始远程管理" else "当前用户 ${binding.service.peer.androidUser}")
             QtGap()
-            QtGroup { QtRow("远程访问",if(enabled) "使用内置加密通道" else "已暂停，绑定与授权保留",last=true) { QtSwitch(enabled,"远程访问") { if(enabled) confirmation.pauseRemote(state, model, context) else start() } } }
+            QtGroup { QtRow("远程访问",if(enabled) "使用组网加密通道" else "已暂停，绑定与授权保留",last=true) { QtSwitch(enabled,"远程访问") { if(enabled) confirmation.pauseRemote(state, model, context) else start() } } }
             QtGap(QtSpacing.Section); QtSection("连接状态"); QtGap(QtSpacing.Text)
             ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 12.dp))
             QtGroup { QtRow("手机节点",value=node.label); QtRow("电视绑定",value=if(binding!=null) "已保存" else "未绑定"); QtRow("组网通道",value=if(node.running) "节点在线  电视待核对" else node.label); QtRow("管理授权",value=if(state.device!=null) "本次连接已核对" else "连接后核对"); QtRow("异地检查",value=if(state.remoteCheckedAt>0) "本次检查完成" else "待移动网络验证",last=true) }

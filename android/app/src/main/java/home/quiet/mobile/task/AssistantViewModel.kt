@@ -44,6 +44,8 @@ data class DeviceInfo(val storage: StorageSpace?, val quietPackages: List<Packag
 class TaskPreconditionException(message: String) : IllegalStateException(message)
 class InstallSourceException(message: String) : IllegalStateException(message)
 data class AssistantState(
+    val tvComponents: String = "",
+    val tvComponentsTarget: String = "",
     val ready: Boolean = false,
     val preferences: Preferences = Preferences(),
     val device: DeviceSnapshot? = null,
@@ -351,7 +353,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         }
     }
     private fun verifiedSettingsPeer(session: AdbClient, device: DeviceSnapshot, pkg: String): VerifiedServicePeer {
-        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv") && device.uniqueIdentity)
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && device.uniqueIdentity)
         val installed = session.packageState(pkg, device.user) ?: error("请先安装支持手机设置连接的 QuietTV")
         require(installed.installed && installed.enabled in 0..1 && device.fingerprintHash.matches(Regex("[0-9a-f]{64}"))) { "当前用户的 QuietTV 或固件身份尚未核对" }
         val archive = installedArtifact(session, installed, device, {}, identityOnly = true)
@@ -361,6 +363,51 @@ class AssistantViewModel internal constructor(application: Application, private 
         val peer = remote.binding.peer
         require(peer.deviceKey == device.key && peer.androidUser == device.user && peer.fingerprintHash == device.fingerprintHash &&
             session.packageState(peer.packageName, device.user)?.let { it.installed && it.versionCode == peer.versionCode && it.enabled in 0..1 } == true && session.packageUid(peer.packageName, device.user) == peer.uid) { "设置目标的应用或用户状态已变化，请重新连接设置服务" }
+    }
+    private var componentPeer: VerifiedServicePeer? = null
+    private var componentsMonitor: Job? = null
+    private fun componentTarget(device: DeviceSnapshot) = "${device.key}:${device.user}"
+    private fun componentPeer(session: AdbClient, device: DeviceSnapshot): VerifiedServicePeer {
+        componentPeer?.takeIf { it.deviceKey==device.key && it.androidUser==device.user && session.packageState(it.packageName,device.user)?.versionCode==it.versionCode && session.packageUid(it.packageName,device.user)==it.uid }?.let { return it }
+        for(pkg in listOf("home.quiet.tv.scopeqa","home.quiet.tv","com.coocaa.quiettv")) {
+            val installed=session.packageState(pkg,device.user) ?: continue
+            if(!installed.installed || installed.enabled !in 0..1)continue
+            val reply=runCatching { session.componentCall(pkg,device.user) }.getOrNull() ?: continue
+            val peer=verifiedSettingsPeer(session,device,pkg)
+            require(reply.getInt("uid")==peer.uid && reply.getLong("versionCode")==peer.versionCode) { "电视组件应用身份已变化" }
+            componentPeer=peer;return peer
+        }
+        throw TaskPreconditionException("请先安装支持组件下载的 QuietTV，再重新读取")
+    }
+    fun readTvComponents() = execute("READ_COMPONENTS","读取电视组件",summary="已核对当前电视组件状态  未启动下载或组网",work={session,device,c ->
+        val peer=componentPeer(session,device);c.checkActive();Pair(componentTarget(device),session.componentCall(peer.packageName,device.user))
+    },apply={result->mutable.update { it.copy(tvComponents=result.second.toString(),tvComponentsTarget=result.first) }})
+    fun tvComponentAction(id: String, action: String) {
+        require(id in setOf("weather","tailscale") && action in setOf("download","cancel"))
+        execute("COMPONENT_ACTION",if(action=="download")"准备电视组件下载" else "取消电视组件下载",write=true,summary="电视组件请求已确认  下载进度由电视读回，未启用功能",work={session,device,c ->
+            val peer=componentPeer(session,device);c("component:$id","当前电视与应用身份已核对",action)
+            val reply=session.componentCall(peer.packageName,device.user,action,id);require(reply.getInt("uid")==peer.uid && reply.getLong("versionCode")==peer.versionCode)
+            Pair(componentTarget(device),reply)
+        },apply={result->mutable.update { it.copy(tvComponents=result.second.toString(),tvComponentsTarget=result.first) }})
+    }
+    fun setTvWeather(enabled: Boolean) = execute("SET_WEATHER_BACKGROUND","设置电视天气背景",write=true,summary="电视背景方式已读回确认",work={session,device,c ->
+        val peer=componentPeer(session,device);c("wallpaper:weather","当前电视组件与应用已核对",if(enabled)"天气背景" else "固定背景")
+        val reply=session.componentCall(peer.packageName,device.user,"wallpaper",if(enabled)"weather" else "fixed");require(reply.getInt("uid")==peer.uid && reply.getLong("versionCode")==peer.versionCode)
+        require(reply.getString("wallMode")==if(enabled)"weather" else "fixed") { "电视背景方式尚未确认" };Pair(componentTarget(device),reply)
+    },apply={result->mutable.update { it.copy(tvComponents=result.second.toString(),tvComponentsTarget=result.first) }})
+    fun observeComponents(active: Boolean) {
+        componentsMonitor?.cancel();componentsMonitor=null
+        if(!active)return
+        componentsMonitor=viewModelScope.launch { while(isActive) {
+            delay(1500)
+            val before=mutable.value;val device=before.device;val session=client;val peer=componentPeer
+            if(uiActive && !before.busy && device!=null && session!=null && peer?.deviceKey==device.key && peer.androidUser==device.user) {
+                runCatching { withContext(Dispatchers.IO){session.componentCall(peer.packageName,device.user)} }.onSuccess { reply ->
+                    if(client===session && mutable.value.device?.key==device.key && reply.optInt("uid")==peer.uid && reply.optLong("versionCode")==peer.versionCode)
+                        mutable.update { it.copy(tvComponents=reply.toString(),tvComponentsTarget=componentTarget(device)) }
+                }
+            }
+        } }
     }
     fun bindPersonal(raw: String, desktopRead: Boolean = false) {
         if (raw.toByteArray().size !in 1..8192) { mutable.update { it.copy(error = "连接二维码大小无效") }; return }

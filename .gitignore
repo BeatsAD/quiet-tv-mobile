@@ -37,3 +37,8 @@ __pycache__/
 *.key
 adbkey
 adbkey.pub
+
+# Task-local component validation fixtures.
+/android/app/src/test/java/home/quiet/components/
+/android/app/src/androidTest/java/home/quiet/components/
+/android/app/src/androidTest/java/home/quiet/mobile/OnDemandComponentsTest.kt

@@ -159,6 +159,19 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         require(value.length in 1..200 && value.all { it.code in 32..126 } && !value.contains("%s")) { "当前输入通道仅支持 1 至 200 个英文、数字与常规符号，中文需电视输入接口" }
         checked("input text " + RemotePaths.quote(value.replace(" ", "%s")))
     }
+    /** Fixed provider operations over an already authorized ADB session; no arbitrary shell or URL. */
+    @Synchronized fun componentCall(pkg: String, user: Int, method: String = "state", arg: String? = null): org.json.JSONObject {
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && user >= 0)
+        require(method in setOf("state", "download", "cancel", "wallpaper", "remote-state", "remote-start", "remote-pause", "remote-login", "remote-offer"))
+        if(method in setOf("download","cancel")) require(arg in setOf("weather","tailscale")) else if(method == "wallpaper") require(arg in setOf("fixed","weather")) else require(arg == null)
+        assertCurrentUser(user)
+        val output = checked("content call --user $user --uri content://$pkg.components --method $method" + if(arg == null) "" else " --arg $arg",262144)
+        val encoded = Regex("result=([A-Za-z0-9+/=]+)").find(output)?.groupValues?.get(1)
+            ?: throw java.io.IOException("电视组件接口不可用，请安装支持组件下载的 QuietTV 后重新核对")
+        val json = org.json.JSONObject(android.util.Base64.decode(encoded,android.util.Base64.DEFAULT).toString(Charsets.UTF_8))
+        require(json.getInt("protocol") == 1 && json.getString("packageName") == pkg) { "组件回执不属于当前电视应用" }
+        return json
+    }
     @Synchronized fun assertCurrentUser(expected: Int) {
         require(currentUser() == expected) { "电视当前用户已变化，请重新连接并核对" }
     }

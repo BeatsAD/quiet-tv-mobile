@@ -49,7 +49,7 @@ import kotlinx.coroutines.flow.first
 
 internal val rootRoutes = setOf("home", "personal", "apps", "files", "tools")
 private data class ConnectionCommand(val host: String, val port: String, val pairingPort: String?, val code: String?, val expected: AssistantState)
-@Composable fun AssistantApp(model: AssistantViewModel, notification: NotificationConfirmation? = null, notificationHandled: () -> Unit = {}) {
+@Composable fun AssistantApp(model: AssistantViewModel, notification: NotificationConfirmation? = null, settingsRequest: Int = 0, notificationHandled: () -> Unit = {}) {
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -138,6 +138,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             else editorExit.leave(confirmation) { navigate(next) }
         }
     }
+    LaunchedEffect(settingsRequest) { if(settingsRequest>0)editorExit.leave(confirmation){history.clear();history.add("tools");history.add("general-components");selected="tools";route="general-remote"} }
     fun back() { editorExit.leave(confirmation) {
         focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected
         if (route in rootRoutes) selected = route
@@ -414,6 +415,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "about" -> AboutScreen()
                         "updates" -> UpdateScreen(state, model)
                         "help" -> HelpScreen(state, { value -> report = value; sheet = "feedback" })
+                        "general-components", "general-remote" -> ComponentScreens(route,state,model,::go)
                         "remote", "remote-login", "remote-bind", "remote-tv-auth", "remote-status", "remote-check" -> RemoteScreens(route, state, model, ::go)
                         "ai", "ai-settings" -> AiScreens(route,state,model,::go,::agentHandoff) { floatingAi=true;go("home") }
                         "remote-control" -> RemoteControlScreen(state, model)
@@ -525,6 +527,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
 
 @Composable private fun ToolsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     QtHeading("工具")
+    QtGap(QtSpacing.Content);QtGroup { QtRow("通用设置","动态天气与组网组件",icon=Glyph.Code,last=true,onClick={go("general-components")}) }
     QtGap(QtSpacing.Content); QtSection("电视控制"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("ADB 工具", "开启指引、连接检查与有条件关闭", icon = Glyph.Code, color = Color(0xFF007AFF), onClick = { go("adb") })
@@ -535,7 +538,6 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     QtGap(QtSpacing.Section); QtSection("维护与恢复"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("恢复中心", "原桌面、应用状态和恢复条件", icon = Glyph.Restore, color = Color(0xFF34C759), onClick = { go("recovery") })
-        QtRow("Tailscale 组网", "两端内置加密连接，扫码绑定电视", value = if(state.remoteBinding!=null) "已绑定" else "未开启", icon = Glyph.Tailscale, color = Color(0xFF34C759), onClick = { go("remote") })
         QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.ActivityLog, color = Color(0xFFFF9500), last = true, onClick = { go("records") })
     }
     QtGap(QtSpacing.Section); QtSection("偏好与 AI"); QtGap(QtSpacing.Text)
@@ -551,7 +553,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         QtRow("帮助反馈", icon = Glyph.ChatBubble, color = Color(0xFF007AFF), last = true, onClick = { go("help") })
     }
 }
-internal fun pageTitle(route: String) = mapOf("connect" to "连接电视", "authorize" to "连接进度", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
+internal fun pageTitle(route: String) = mapOf("general-components" to "通用设置", "general-remote" to "Tailscale 组网", "connect" to "连接电视", "authorize" to "连接进度", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
     "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "首页问候语", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
     "app-recommendations" to "停用建议", "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"

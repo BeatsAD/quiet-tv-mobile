@@ -1,5 +1,16 @@
 # QuietTV 助手 Android 工程
 
+按需组件入口为工具 → 通用设置。天气下载到已核对的目标电视，组网核心分别下载到手机和电视，组网最低 ARM64/API26。基础 APK 不包含 `libquietremote.so`，常规构建无需 Go/NDK；下载、登录、电视批准与 ADB 授权分别执行。GitHub 组件目录需单独审核发布。
+
+独立生成手机组件，不调用电视工程构建：
+
+```sh
+ANDROID_SDK_ROOT=<含NDK30.0.16248370的SDK路径> sh scripts/build-remote-core.sh
+python3 scripts/build-components.py pack --core android/app/build/remoteJni/arm64-v8a/libquietremote.so --version <组件版本> --output <本仓库本地输出目录>
+```
+
+Go 固定1.27.3，依赖由本仓库 `android/remote-core/go.mod` 和 `go.sum` 固定。输出 ZIP 和公开 JSON 清单汇入版本化组件目录签名。公开信任根为 `app/src/main/assets/components/public-key.der`，组件签名私钥留在仓库外，独立于两端 APK 签名。下载地址为 `ComponentRepository.INDEX`；修改地址或信任根须与电视侧同步。页面关闭不取消下载，进程被系统终止后提示重新下载，失败不替换原版本；加载中的核心更新需重启生效。
+
 2026-11-07交付构建68：修复成果签名冲突、静置前台检查和新建对比任务隔离，PSS新增进程启动标识。66项JVM、52项常规手机专项与2项跨进程恢复检查通过；本轮功能分支尚未合入main，电视验证暂停。最低API26运行环境及完整读屏体验的边界见[复核修复记录](../docs/AE_COMPLETION_FIXES.zh-CN.md)。后续新交付包构建号须高于68。
 
 2026-11-06广告观察E阶段已交付构建67至Motorola，保留数据覆盖更新。默认待确认，两个当前人工未出现结果才显示双勾；旧观察失效、取消、目标隔离、保存和双主题检查通过，59项JVM及44项手机专项通过，原394条任务、2台设备、41项资料及136个偏好/凭据文件保持。A～E随后均已合入本地main（截至`17b89f1`），未远程同步或发布，电视验证暂停。见[本轮记录](../docs/AD_OBSERVATIONS_E.zh-CN.md)。

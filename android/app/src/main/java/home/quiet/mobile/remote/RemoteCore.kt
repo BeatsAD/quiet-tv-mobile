@@ -11,7 +11,7 @@ import java.security.SecureRandom
 import java.util.Base64
 
 internal object RemoteNative {
-    init { System.loadLibrary("quietremote") }
+    // The signed component is loaded by RemoteCore immediately before the first explicit operation.
     @JvmStatic external fun call(input: String): String
 }
 data class RemoteNodeState(val state: String = "OFF", val nodeId: String = "", val authUrl: String = "", val updatedAt: Long = 0) {
@@ -21,8 +21,9 @@ data class RemoteNodeState(val state: String = "OFF", val nodeId: String = "", v
 /** No node is created or started until a user action invokes this adapter. */
 class RemoteCore(private val context: Context) {
     @Synchronized private fun request(body: JSONObject): JSONObject {
+        home.quiet.components.ComponentRepository.get(context).loadCore()
         val result = JSONObject(RemoteNative.call(body.toString()))
-        check(!result.has("error")) { "内置远程操作未完成，请检查网络或重新开启" }; return result
+        check(!result.has("error")) { "组网操作未完成，请检查网络或重新开启" }; return result
     }
     @Synchronized fun prepare() {
         val store = SecretStore(context)
