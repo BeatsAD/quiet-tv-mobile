@@ -84,7 +84,7 @@ public final class ComponentRepository {
             File directory=ComponentFiles.install(root,archive,a,()->alive(s));alive(s);
             JSONObject receipt=new JSONObject().put("directory",directory.getName()).put("envelope",new String(envelope,"UTF-8"));AtomicFile record=new AtomicFile(new File(root,id+".json"));FileOutputStream out=record.startWrite();
             try{out.write(receipt.toString().getBytes("UTF-8"));record.finishWrite(out);}catch(Exception e){record.failWrite(out);throw e;}
-            synchronized(this){ready.put(id,directory);installed.put(id,a);records.put(id,new File(root,id+".json").lastModified());s.state="ready";s.message=id.equals("weather")?"已下载，可在桌面显示中选择天气":"组件已就绪，继续登录与绑定";}
+            synchronized(this){ready.put(id,directory);installed.put(id,a);records.put(id,new File(root,id+".json").lastModified());s.state="ready";s.message="";}
             preferences.edit().putLong("revision",index.revision).apply();
         }catch(Exception e){s.state=s.cancelled?"cancelled":"failed";s.message=s.cancelled?"下载已取消":e instanceof IOException?e.getMessage():"组件未能完成校验，请重试";}
         finally{if(active!=null)active.disconnect();preferences.edit().putBoolean(id+".working",false).apply();notifyChanged();}
@@ -94,7 +94,7 @@ public final class ComponentRepository {
         try{
             JSONObject j=new JSONObject(new String(ComponentFiles.read(new AtomicFile(record).openRead(),ComponentManifest.MAX_BYTES*2),"UTF-8"));ComponentManifest index=ComponentManifest.verify(j.getString("envelope").getBytes("UTF-8"),key(),0);ComponentManifest.Artifact a=index.select(target,id);
             String name=j.getString("directory");if(a==null||!name.matches(id+"-[a-zA-Z0-9.-]{1,100}"))throw new IOException("组件记录无效");if(!reason(id).isEmpty()){synchronized(this){records.put(id,record.lastModified());}return;}File directory=new File(root,name);ComponentFiles.verify(directory,a);
-            synchronized(this){ready.put(id,directory);installed.put(id,a);records.put(id,record.lastModified());State s=states.get(id);s.state="ready";s.message="已下载";s.total=a.bytes;s.received=a.bytes;}
+            synchronized(this){ready.put(id,directory);installed.put(id,a);records.put(id,record.lastModified());State s=states.get(id);s.state="ready";s.message="";s.total=a.bytes;s.received=a.bytes;}
         }catch(Exception e){synchronized(this){records.put(id,record.lastModified());ready.remove(id);installed.remove(id);}State s=states.get(id);s.state="failed";s.message="本地组件无法验证，请重新下载";}
     }
     public synchronized void loadCore()throws IOException{
