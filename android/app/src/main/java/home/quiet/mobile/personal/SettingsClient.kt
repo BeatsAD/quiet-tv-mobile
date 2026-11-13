@@ -157,7 +157,7 @@ class SettingsClient(val binding: ServiceBinding, private val secrets: SecretSto
             try {
                 val request = UUID.randomUUID().toString()
                 val scopes = if (offer.audience == "personal") setOf("settings.read", "settings.write", "media.read", "media.write") + if(desktopRead)setOf("desktop.read") else emptySet()
-                    else setOf("remote.read", "remote.bridge")
+                    else if (offer.audience == "child") setOf("child.read", "child.trigger", "child.write") else setOf("remote.read", "remote.bridge")
                 val challenge = ("quiettv-mobile-binding-v1\n${offer.audience}\n${offer.sessionId}\n${offer.tvId}\n${offer.peer.uid}\n${identity.fingerprint}\n${scopes.sorted().joinToString(",")}\n$request").toByteArray()
                 val body = JSONObject().put("sessionId", offer.sessionId).put("clientPublicKey", Base64.getEncoder().encodeToString(identity.publicKey))
                     .put("clientProof", Base64.getEncoder().encodeToString(identity.sign(challenge))).put("clientName", "QuietTV 手机助手").put("audience", offer.audience).put("requestedScopes", org.json.JSONArray(scopes.sorted()))
