@@ -384,9 +384,11 @@ class AssistantViewModel internal constructor(application: Application, private 
         val peer=componentPeer(session,device);c.checkActive();Pair(componentTarget(device),session.componentCall(peer.packageName,device.user))
     },apply={result->mutable.update { it.copy(tvComponents=result.second.toString(),tvComponentsTarget=result.first) }})
     fun tvComponentAction(id: String, action: String) {
-        require(id in setOf("weather","tailscale") && action in setOf("download","cancel"))
-        execute("COMPONENT_ACTION",if(action=="download")"准备电视组件下载" else "取消电视组件下载",write=true,summary="电视组件请求已确认  下载进度由电视读回，未启用功能",work={session,device,c ->
-            val peer=componentPeer(session,device);c("component:$id","当前电视与应用身份已核对",action)
+        require(id in setOf("weather","tailscale") && action in setOf("download","cancel","uninstall") && (action!="uninstall" || id=="weather"))
+        execute("COMPONENT_ACTION",when(action){"download"->"准备电视组件下载";"uninstall"->"卸载天气资源";else->"取消电视组件下载"},write=true,summary=if(action=="uninstall")"卸载请求已受理  结果由电视读回" else "电视组件请求已确认  下载进度由电视读回，未启用功能",work={session,device,c ->
+            val peer=componentPeer(session,device)
+            if(action=="uninstall")require(session.componentCall(peer.packageName,device.user).getJSONObject("weather").optBoolean("uninstallSupported")) { "请先更新电视端 QuietTV，再卸载天气资源" }
+            c("component:$id","当前电视与应用身份已核对",action)
             val reply=session.componentCall(peer.packageName,device.user,action,id);require(reply.getInt("uid")==peer.uid && reply.getLong("versionCode")==peer.versionCode)
             Pair(componentTarget(device),reply)
         },apply={result->mutable.update { it.copy(tvComponents=result.second.toString(),tvComponentsTarget=result.first) }})

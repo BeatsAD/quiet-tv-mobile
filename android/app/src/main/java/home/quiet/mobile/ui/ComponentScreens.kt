@@ -16,6 +16,8 @@ internal fun tvComponentSnapshot(state:AssistantState):JSONObject? = state.devic
 }
 private fun componentLabel(value:JSONObject?):String {
     if(value==null)return "尚未读取"
+    if(value.optString("state")=="removing")return "正在卸载"
+    if(value.optString("state")=="remove_failed")return "卸载未完成"
     if(!value.optBoolean("supported"))return value.optString("reason","暂不支持")
     if(value.optBoolean("updatePending"))return "重启应用后生效"
     return when(value.optString("state")){"checking"->"正在读取";"downloading"->"正在下载";"verifying"->"正在校验";"ready"->"已下载";"failed"->"下载未完成";"cancelled"->"已取消";else->"未下载"}
@@ -36,6 +38,7 @@ private fun componentLabel(value:JSONObject?):String {
     var phone by remember { mutableStateOf(repository.state("tailscale")) }
     var phoneError by remember { mutableStateOf<String?>(null) }
     val tv=tvComponentSnapshot(state);val weather=tv?.optJSONObject("weather");val remote=tv?.optJSONObject("tailscale")
+    var uninstallConfirm by remember(state.device?.key,state.device?.user) { mutableStateOf(false) }
     var queried by remember(state.device?.key,state.device?.user) { mutableStateOf(false) }
     DisposableEffect(repository){val listener=ComponentRepository.Listener { phone=repository.state("tailscale") };repository.add(listener);onDispose { repository.remove(listener) }}
     DisposableEffect(state.device?.key,state.device?.user){model.observeComponents(true);onDispose { model.observeComponents(false) }}
@@ -46,7 +49,15 @@ private fun componentLabel(value:JSONObject?):String {
         QtGroup { QtRow("下载位置",value=state.targetName);QtRow("天气资源",value=componentLabel(weather));QtRow("下载大小",value=weather?.optLong("totalBytes")?.takeIf { it>0 }?.let { android.text.format.Formatter.formatShortFileSize(context,it) }?:"下载前读取",last=true) }
         ComponentProgress(weather);QtGap(QtSpacing.Related)
         val downloading=weather?.optString("state") in setOf("checking","downloading","verifying")
-        QtButton(if(downloading)"取消下载" else if(weather?.optBoolean("ready")==true)"检查组件更新" else "下载天气资源",enabled=weather?.optBoolean("supported")==true&&!state.busy){model.tvComponentAction("weather",if(downloading)"cancel" else "download")}
+        val removing=weather?.optString("state")=="removing"
+        val removeFailed=weather?.optString("state")=="remove_failed"
+        QtButton(if(downloading)"取消下载" else if(weather?.optBoolean("ready")==true)"检查组件更新" else "下载天气资源",enabled=weather?.optBoolean("supported")==true&&state.ready&&!state.busy&&!removing&&!removeFailed){model.tvComponentAction("weather",if(downloading)"cancel" else "download")}
+        QtGap(QtSpacing.Related)
+        QtButton("卸载",secondary=true,enabled=weather?.optBoolean("canUninstall")==true&&state.ready&&!state.busy&&!downloading&&!removing){uninstallConfirm=true}
+        if(uninstallConfirm)QtSheet("卸载天气资源？","移除当前电视已下载的动态天气资源。正在使用时将切回静态壁纸，天气设置保留。",{uninstallConfirm=false}){
+            QtButton("卸载",enabled=state.ready&&!state.busy&&weather?.optBoolean("canUninstall")==true&&!downloading&&!removing){uninstallConfirm=false;model.tvComponentAction("weather","uninstall")};QtGap(QtSpacing.Related)
+            QtButton("取消",secondary=true){uninstallConfirm=false}
+        }
         QtGap(QtSpacing.Related);QtNotice("下载到电视后，在桌面显示中选择天气。")
         QtGap(QtSpacing.Section);QtSection("Tailscale 组网");QtGap(QtSpacing.Text)
         QtGroup { QtRow("组网组件",value=componentLabel(phone),icon=Glyph.Tailscale,last=true,onClick={go("general-remote")}) }
