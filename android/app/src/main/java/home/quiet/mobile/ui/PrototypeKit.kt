@@ -216,7 +216,7 @@ internal val LocalPageScroll = compositionLocalOf<ScrollState?> { null }
         Box(Modifier.requiredSize(55.dp, 48.dp).semantics { contentDescription = label; role = Role.Switch; toggleableState = if (checked) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }
             .clickable(enabled = enabled, role = Role.Switch, interactionSource = remember { MutableInteractionSource() }, indication = null) { onChange(!checked) }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(51.dp, 31.dp).alpha(if (enabled) 1f else .42f).clip(CircleShape).background(background)) {
-                Box(Modifier.padding(QtSpacing.Inline).offset(x = offset).size(27.dp).background(Color.White, CircleShape))
+                Box(Modifier.padding(2.dp).offset(x = offset).size(27.dp).background(Color.White, CircleShape))
             }
         }
     }

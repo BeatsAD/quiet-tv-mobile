@@ -517,11 +517,35 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         }
     }
-    fun refreshTvBridge(full: Boolean = false) {
-        val bridge = tvBridgeClient ?: run { connectTvBridge(); return }
+    @Volatile private var bridgePolling = false
+    fun refreshTvBridge(full: Boolean = false, silent: Boolean = false) {
+        val bridge = tvBridgeClient ?: run { if (!silent) connectTvBridge(); return }
         val device = mutable.value.device ?: return
         val currentFrame = mutable.value.tvBridge.frame
         if (mutable.value.tvBridge.syncing) return
+        if (silent) {
+            if (bridgePolling || currentFrame == null) return
+            bridgePolling = true
+            viewModelScope.launch {
+                try {
+                    val updated = withContext(Dispatchers.IO) { bridge.poll(currentFrame) }
+                    if (updated != null && tvBridgeClient === bridge && mutable.value.device?.key == device.key) {
+                        mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", frame = updated)) }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: TvBridgeHttpException) {
+                    if (e.status == 410 || e.status == 403) {
+                        tvBridgeClient = null
+                        connectTvBridge(silent = true)
+                    }
+                } catch (_: Exception) {
+                    // Keep current UI quiet on transient background poll errors.
+                } finally {
+                    bridgePolling = false
+                }
+            }
+            return
+        }
         mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true)) }
         viewModelScope.launch {
             try {

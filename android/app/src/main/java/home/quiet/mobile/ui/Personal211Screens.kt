@@ -112,7 +112,7 @@ internal fun Personal211Hub(
         if (bridge.connected && route.startsWith("personal")) {
             while (true) {
                 delay(4000)
-                if (!model.state.value.tvBridge.syncing) model.refreshTvBridge(full = false)
+                if (!model.state.value.tvBridge.syncing) model.refreshTvBridge(full = false, silent = true)
             }
         }
     }
