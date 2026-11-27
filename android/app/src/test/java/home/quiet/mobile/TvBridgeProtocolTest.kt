@@ -85,6 +85,30 @@ class TvBridgeProtocolTest {
         assertTrue(names("missing", "名称").isEmpty())
     }
 
+    @Test fun wallpaperRotationWritesSecondsWithExpectedIntervalAndMediaType() {
+        val wallpaper = JSONObject().put("wallMode", "rotation").put("rotationSeconds", 300)
+            .put("wallVideo", true)
+        val options = JSONArray().put(JSONObject().put("value", 10).put("title", "10 秒"))
+        val fields = JSONObject().put("rotationSeconds", JSONObject().put("options", options))
+        val frame = TvBridgeFrame("", "", "", 0, JSONObject().put("wallpaper", wallpaper),
+            JSONObject(), JSONObject().put("fields", fields))
+
+        val request = frame.wallpaperIntervalValue("rotationSeconds", 10) as JSONObject
+        assertEquals(10, request.getInt("seconds"))
+        assertEquals(300, request.getInt("expectedSeconds"))
+        assertTrue(request.getBoolean("video"))
+        assertNull(frame.wallpaperIntervalValue("rotationSeconds", 11))
+
+        fields.getJSONObject("rotationSeconds").put("disabledReason", "不可调整")
+        assertEquals("不可调整", frame.fieldDisabledReason("rotationSeconds"))
+        assertNull(frame.wallpaperIntervalValue("rotationSeconds", 10))
+
+        fields.put("rotation", JSONObject().put("options", options))
+        assertEquals(10, frame.wallpaperIntervalValue("rotation", 10))
+        wallpaper.put("wallMode", "fixed")
+        assertNull(frame.wallpaperIntervalValue("rotation", 10))
+    }
+
     @Test fun adbStreamIgnoresLargeBurstOfStaleCloseEchoesFromPreviousLargeStream() {
         val incoming = ArrayDeque<AdbPacket>().apply {
             repeat(90) { addLast(AdbPacket(AdbPacket.CLSE, 0, 1)) }

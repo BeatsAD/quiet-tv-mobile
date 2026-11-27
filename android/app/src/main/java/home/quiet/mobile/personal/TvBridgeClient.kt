@@ -74,12 +74,26 @@ data class TvBridgeFrame(
         (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
     }.orEmpty()
     fun fieldMeta(name: String): JSONObject? = metadata.optJSONObject("fields")?.optJSONObject(name)
+    fun fieldDisabledReason(name: String): String? = fieldMeta(name)?.optString("disabledReason")?.takeIf(String::isNotBlank)
     fun fieldOptions(name: String): List<Pair<Any, String>> {
         val opts = fieldMeta(name)?.optJSONArray("options") ?: return emptyList()
         return (0 until opts.length()).mapNotNull { i ->
             val o = opts.optJSONObject(i) ?: return@mapNotNull null
             val v = o.opt("value") ?: return@mapNotNull null
             v to o.optString("title", v.toString())
+        }
+    }
+    fun wallpaperIntervalValue(field: String, chosen: Int): Any? {
+        if (str("wallpaper", "wallMode") != "rotation" || fieldDisabledReason(field) != null ||
+            fieldOptions(field).none { (value, _) -> value == chosen }) return null
+        return when (field) {
+            "rotationSeconds" -> {
+                val current = value("wallpaper", field) as? Int ?: return null
+                val video = value("wallpaper", "wallVideo") as? Boolean ?: return null
+                JSONObject().put("seconds", chosen).put("expectedSeconds", current).put("video", video)
+            }
+            "rotation" -> chosen
+            else -> null
         }
     }
     fun wallpapers(): List<JSONObject> = arrayObjects(metadata.optJSONArray("wallpapers"))
@@ -154,7 +168,7 @@ class TvBridgeClient(
         val reply = request("GET", "/api/bootstrap", check = check)
         if (reply.status != 200) throw TvBridgeHttpException(reply.status, parseError(reply, "读取电视设置失败"))
         val frame = TvBridgeFrame.parse(reply.text())
-        sequence.set(maxOf(sequence.get(), frame.lastSequence))
+        sequence.updateAndGet { maxOf(it, frame.lastSequence) }
         return frame
     }
 
@@ -167,7 +181,7 @@ class TvBridgeClient(
         val delta = reply.json()
         if (delta.optString("generation") != current.generation) return bootstrap(check)
         val merged = current.mergeDelta(delta)
-        sequence.set(maxOf(sequence.get(), merged.lastSequence))
+        sequence.updateAndGet { maxOf(it, merged.lastSequence) }
         return merged
     }
 
@@ -180,8 +194,7 @@ class TvBridgeClient(
         check: () -> Unit = {},
     ): JSONObject {
         check()
-        val nextSeq = maxOf(sequence.get(), frame.lastSequence) + 1L
-        sequence.set(nextSeq)
+        val nextSeq = sequence.updateAndGet { maxOf(it, frame.lastSequence) + 1L }
         val payload = JSONObject()
             .put("requestId", requestId)
             .put("generation", frame.generation)

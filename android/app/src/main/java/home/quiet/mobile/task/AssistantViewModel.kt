@@ -24,6 +24,7 @@ import java.io.OutputStream
 import android.net.Uri
 import android.content.Intent
 import androidx.core.content.FileProvider
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.security.MessageDigest
 import java.util.UUID
@@ -50,6 +51,7 @@ data class TvBridgeState(
     val weatherPlaces: List<JSONObject> = emptyList(),
     val aboutDevice: JSONObject? = null,
     val aboutRuntime: JSONObject? = null,
+    val pendingAdjustments: Map<Pair<String, String>, Int> = emptyMap(),
 ) {
     val connected: Boolean get() = status == "CONNECTED" && session != null && frame != null
 }
@@ -179,6 +181,8 @@ class AssistantViewModel internal constructor(application: Application, private 
     private var pendingPersonal: PersonalSettings? = null
     @Volatile private var settingsClient: SettingsClient? = null
     @Volatile private var tvBridgeClient: TvBridgeClient? = null
+    private var bridgeAdjustmentJob: Job? = null
+    private var bridgeAdjustmentSession: TvBridgeSession? = null
     private val bridgeImageCache = android.util.LruCache<String, ByteArray>(24 * 1024 * 1024)
     @Volatile private var remoteClient: RemoteBindingClient? = null
     @Volatile private var aiClient: AiClient? = null
@@ -479,7 +483,8 @@ class AssistantViewModel internal constructor(application: Application, private 
         val device = current.device ?: return
         val adb = client ?: return
         if (current.tvBridge.status == "CONNECTING") return
-        mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTING", syncing = true, message = "正在通过 ADB 获取电视设置…")) }
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTING", syncing = true,
+            pendingAdjustments = emptyMap(), message = "正在通过 ADB 获取电视设置…")) }
         viewModelScope.launch {
             try {
                 val (bridge, frame) = withContext(Dispatchers.IO) {
@@ -529,12 +534,16 @@ class AssistantViewModel internal constructor(application: Application, private 
             viewModelScope.launch {
                 try {
                     val updated = withContext(Dispatchers.IO) { bridge.poll(currentFrame) }
-                    if (updated != null && tvBridgeClient === bridge && mutable.value.device?.key == device.key) {
-                        mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", frame = updated)) }
+                    if (updated != null && tvBridgeClient === bridge && mutable.value.device == device) {
+                        mutable.update {
+                            if (it.tvBridge.syncing || it.tvBridge.frame !== currentFrame) it
+                            else it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", frame = updated))
+                        }
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: TvBridgeHttpException) {
-                    if (e.status == 410 || e.status == 403) {
+                    if ((e.status == 410 || e.status == 403) && tvBridgeClient === bridge &&
+                        mutable.value.device == device && !mutable.value.tvBridge.syncing) {
                         tvBridgeClient = null
                         connectTvBridge(silent = true)
                     }
@@ -568,29 +577,72 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         }
     }
-    fun bridgeApply(domain: String, field: String, value: Any, fullRefresh: Boolean = false, onDone: ((JSONObject?) -> Unit)? = null) {
-        if (mutable.value.tvBridge.syncing) return
-        val bridge = tvBridgeClient ?: run { connectTvBridge(); return }
-        val frame = mutable.value.tvBridge.frame ?: run { refreshTvBridge(true); return }
+    fun bridgeAdjust(domain: String, field: String, value: Int) {
+        val bridge = tvBridgeClient ?: return
         val device = mutable.value.device ?: return
+        val session = mutable.value.tvBridge.session ?: return
+        fun current(state: AssistantState) =
+            tvBridgeClient === bridge && state.device == device && state.tvBridge.session == session && state.tvBridge.connected
+        if (!current(mutable.value)) return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(pendingAdjustments = it.tvBridge.pendingAdjustments + ((domain to field) to value))) }
+        if (bridgeAdjustmentJob?.isActive == true && bridgeAdjustmentSession == session) return
+        bridgeAdjustmentSession = session
+        bridgeAdjustmentJob?.cancel()
+        bridgeAdjustmentJob = viewModelScope.launch {
+            while (true) {
+                val ready = mutable.first { !current(it) || (!it.tvBridge.syncing && !it.busy && !it.deviceListBusy) }
+                if (!current(ready)) break
+                val (key, target) = ready.tvBridge.pendingAdjustments.entries.firstOrNull() ?: break
+                val (targetDomain, targetField) = key
+                var saved = ready.tvBridge.frame?.value(targetDomain, targetField) == target
+                if (!saved) {
+                    bridgeApply(targetDomain, targetField, target) { saved = true }?.join()
+                }
+                if (!current(mutable.value)) break
+                mutable.update { state ->
+                    val pending = state.tvBridge.pendingAdjustments
+                    val next = when {
+                        !saved -> emptyMap()
+                        pending[key] == target -> pending - key
+                        else -> pending
+                    }
+                    state.copy(tvBridge = state.tvBridge.copy(pendingAdjustments = next))
+                }
+                if (!saved) break
+            }
+            mutable.update { state ->
+                if (state.tvBridge.session == session && !current(state)) {
+                    state.copy(tvBridge = state.tvBridge.copy(pendingAdjustments = emptyMap()))
+                } else state
+            }
+        }
+    }
+
+    fun bridgeApply(domain: String, field: String, value: Any, fullRefresh: Boolean = false, onDone: ((JSONObject?) -> Unit)? = null): Job? {
+        if (mutable.value.tvBridge.syncing) return null
+        val bridge = tvBridgeClient ?: run { connectTvBridge(); return null }
+        val frame = mutable.value.tvBridge.frame ?: run { refreshTvBridge(true); return null }
+        val device = mutable.value.device ?: return null
         fun active(): Boolean = tvBridgeClient === bridge &&
             mutable.value.device?.let { it.key == device.key && it.user == device.user } == true
         fun requireActive() { if (!active()) throw CancellationException("目标电视已切换") }
         mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true, message = "正在同步到电视…"), error = null) }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 val (receipt, refreshed) = withContext(Dispatchers.IO) {
                     val res = try {
                         bridge.apply(frame, domain, field, value, check = ::requireActive)
                     } catch (conflict: TvBridgeHttpException) {
-                        if (conflict.status == 409 && domain !in setOf("power", "apps", "dock", "files", "backup", "memos", "icons")) {
+                        if (conflict.status == 409 && domain !in setOf("power", "apps", "dock", "files", "backup", "memos", "icons", "wallpaper")) {
                             val latest = bridge.bootstrap(::requireActive)
                             bridge.apply(latest, domain, field, value, check = ::requireActive)
                         } else throw conflict
                     }
+                    val taskId = res.optJSONObject("operation")?.optString("taskId").orEmpty()
                     if (domain == "icons" && field != "match") {
-                        val taskId = res.optJSONObject("operation")?.optString("taskId").orEmpty()
                         require(taskId.isNotBlank()) { "未收到操作凭据，请重新读取电视状态核对" }
+                    }
+                    if (taskId.isNotBlank() && domain in setOf("icons", "wallpaper")) {
                         val finished = withTimeoutOrNull(90_000) {
                             var task = bridge.task(taskId, ::requireActive)
                             while (task.optString("state") in setOf("queued", "running", "ready")) {
@@ -603,6 +655,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                             throw IOException(finished.optString("message").ifBlank { "操作未完成，请刷新电视状态核对" })
                         }
                         res.optJSONObject("operation")?.put("message", finished.optString("message"))
+                        if (domain == "wallpaper") bridgeImageCache.evictAll()
                     }
                     val next = if (fullRefresh || domain in setOf("catalog", "icons", "wallpaper", "dock", "apps", "backup", "files")) bridge.bootstrap(::requireActive) else (bridge.poll(frame, ::requireActive) ?: bridge.bootstrap(::requireActive))
                     res to next
@@ -748,10 +801,10 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         }
     }
-    suspend fun bridgeFetchImage(relativePath: String): ByteArray? {
+    suspend fun bridgeFetchImage(relativePath: String, revision: String = ""): ByteArray? {
         if (relativePath.isBlank()) return null
         val bridge = tvBridgeClient ?: return null
-        val key = "${bridge.session.token.take(8)}:$relativePath"
+        val key = "${bridge.session.token.take(8)}:$relativePath:$revision"
         bridgeImageCache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching { bridge.fetchBytes(relativePath) }
@@ -759,6 +812,33 @@ class AssistantViewModel internal constructor(application: Application, private 
                 .getOrNull()?.also { bytes ->
                     if (bytes.size in 1..4 * 1024 * 1024) bridgeImageCache.put(key, bytes)
                 }
+        }
+    }
+    internal suspend fun captureDesktopPreview(expected: DeviceSnapshot): Bitmap? = withContext(Dispatchers.IO) {
+        val adb = client ?: return@withContext null
+        fun current(): Boolean {
+            val state = mutable.value
+            return uiActive && client === adb && state.device == expected &&
+                !state.busy && !state.deviceListBusy && !state.tvBridge.syncing
+        }
+        try {
+            val bytes = synchronized(adb) {
+                if (!current()) return@withContext null
+                adb.assertCurrentUser(expected.user)
+                adb.screenshot().also { adb.assertCurrentUser(expected.user) }
+            }
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            options.inJustDecodeBounds = false
+            options.inSampleSize = 1
+            while (options.outWidth / options.inSampleSize > 1600 || options.outHeight / options.inSampleSize > 1080) {
+                options.inSampleSize *= 2
+            }
+            if (current()) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
     private fun childKey(device: DeviceSnapshot) = "child-binding:${device.key}:${device.user}"

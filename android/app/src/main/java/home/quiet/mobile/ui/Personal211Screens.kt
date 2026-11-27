@@ -14,12 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -36,6 +35,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import home.quiet.mobile.adb.DeviceSnapshot
 import home.quiet.mobile.personal.TvBridgeFrame
 import home.quiet.mobile.task.*
 import kotlinx.coroutines.Dispatchers
@@ -44,10 +47,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
-import java.util.*
 
 private val quickRanges = setOf("brightness", "volume", "homeBlur", "dockScale", "dockMagnification")
+private const val builtinWallpaper = "yosemite-valley"
 internal val personalCategories = listOf(
     "home" to "首屏",
     "wallpaper" to "壁纸",
@@ -71,13 +73,14 @@ internal fun BridgeImage(
     model: AssistantViewModel,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    revision: String = "",
     fallback: @Composable BoxScope.() -> Unit = { QtIcon(Glyph.Image, color = Color.White) },
 ) {
     val token = model.state.collectAsState().value.tvBridge.session?.token.orEmpty()
-    val bitmap by produceState<android.graphics.Bitmap?>(null, path, token) {
+    val bitmap by produceState<android.graphics.Bitmap?>(null, path, token, revision) {
         value = null
         if (path.isNotBlank() && token.isNotBlank()) {
-            val bytes = model.bridgeFetchImage(path)
+            val bytes = model.bridgeFetchImage(path, revision)
             if (bytes != null) value = withContext(Dispatchers.IO) {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }
@@ -112,12 +115,6 @@ internal fun Personal211Hub(
     var renameOriginal by rememberSaveable { mutableStateOf("") }
     var renameDraft by rememberSaveable { mutableStateOf("") }
 
-    val previewTab = when (category) {
-        "saver" -> "saver"
-        "second" -> "second"
-        "quick" -> "quick"
-        else -> "home"
-    }
     var quickActionId by rememberSaveable { mutableStateOf("") }
     var quickPickerMode by rememberSaveable { mutableStateOf("add") }
     var quickPickerAnchor by rememberSaveable { mutableStateOf("") }
@@ -146,7 +143,7 @@ internal fun Personal211Hub(
         }
     }
 
-    val showPinnedPreview = bridge.connected && frame != null && (
+    val showPinnedPreview = state.device != null && (
         route == "personal" ||
             route.startsWith("personal-section-") ||
             route in setOf("personal-greeting", "personal-moviewall")
@@ -175,10 +172,11 @@ internal fun Personal211Hub(
                     }
                 }
             }
-            if (showPinnedPreview && frame != null) {
+            val device = state.device
+            if (showPinnedPreview) {
                 QtGap(QtSpacing.Text)
-                LiveTvPreviewCard(frame, model, previewTab)
-                if (route == "personal") {
+                LiveTvPreviewCard(device, model)
+                if (route == "personal" && bridge.connected && frame != null) {
                     QtGap(QtSpacing.Text)
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = QtSpacing.Text),
@@ -241,10 +239,16 @@ internal fun Personal211Hub(
 
                 fun openFieldPicker(title: String, key: String, domain: String, fullRefresh: Boolean = false) {
                     val opts = frame.fieldOptions(key)
-                    if (opts.isEmpty()) return
+                    if (opts.isEmpty() || frame.fieldDisabledReason(key) != null) return
                     val cur = frame.value(domain, key)?.toString().orEmpty()
                     picker = PickerRequest(title, opts, cur) { chosen ->
-                        model.bridgeApply(domain, key, chosen, fullRefresh = fullRefresh)
+                        val current = model.state.value.tvBridge
+                        val latest = current.frame
+                        if (current.session == bridge.session && latest != null &&
+                            latest.fieldDisabledReason(key) == null && latest.fieldOptions(key).any { it.first == chosen } &&
+                            (key != "clockStyle" || latest.str("appearance", "layout") == "gallery")) {
+                            model.bridgeApply(domain, key, chosen, fullRefresh = fullRefresh)
+                        }
                     }
                 }
 
@@ -377,158 +381,52 @@ internal fun Personal211Hub(
 }
 
 @Composable
-private fun LiveTvPreviewCard(frame: TvBridgeFrame, model: AssistantViewModel, tab: String) {
+private fun LiveTvPreviewCard(device: DeviceSnapshot, model: AssistantViewModel) {
     val c = LocalPrototypeColors.current
-    var clock by remember { mutableStateOf(Date()) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); clock = Date() } }
-    val layout = frame.str("appearance", "layout", "classic")
-    val blur = if (tab == "saver") 0 else if (tab == "second") frame.int("appearance", "secondBlur", 35) else frame.int("appearance", "homeBlur", 0)
-    val brightness = if (tab == "saver") 100 else if (tab == "second") frame.int("appearance", "secondBrightness", 80) else frame.int("appearance", "homeBrightness", 100)
-    val wallId = if (tab == "saver") frame.str("screensaver", "saverMedia", frame.str("wallpaper", "wallpaper")) else frame.str("wallpaper", "wallpaper")
-    val previewPath = remember(wallId, frame.str("wallpaper", "previewKey")) {
-        if (wallId.isBlank() || wallId == "default") "/wallpaper/__current-background"
-        else "/wallpaper/${URLEncoder.encode(wallId, "UTF-8")}"
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var image by remember(device) { mutableStateOf<ImageBitmap?>(null) }
+    var unavailable by remember(device) { mutableStateOf(false) }
+    LaunchedEffect(device, lifecycle, model) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val state = model.state.value
+                if (!state.busy && !state.deviceListBusy && !state.tvBridge.syncing) {
+                    val captured = model.captureDesktopPreview(device)
+                    if (captured != null) {
+                        image = captured.asImageBitmap()
+                        unavailable = false
+                    } else {
+                        unavailable = true
+                    }
+                }
+                delay(if (unavailable) 2500L else 1000L)
+            }
+        }
     }
-    val weatherInfo = frame.domain("weatherInfo")
-    val weatherBadge = weatherInfo.optString("weatherText", "").ifBlank {
-        val temp = weatherInfo.optString("temperature", "")
-        if (temp.isNotBlank()) "${weatherInfo.optString("condition")} $temp".trim() else ""
-    }
-    val modeBadge = when (tab) {
-        "second" -> "第二屏预览"
-        "saver" -> "屏保预览"
-        "quick" -> ""
-        else -> "首屏预览"
-    }
-
-    BoxWithConstraints(
+    Box(
         Modifier.fillMaxWidth().aspectRatio(16f / 9)
             .clip(RoundedCornerShape(14.dp))
             .border(0.5.dp, c.line, RoundedCornerShape(14.dp))
             .background(TvPreviewColors.Night),
+        contentAlignment = Alignment.Center,
     ) {
-        val w = maxWidth; val h = maxHeight
-        BridgeImage(previewPath, model, Modifier.fillMaxSize().blur((blur / 8f).dp), fallback = {})
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = ((100 - brightness) / 100f).coerceIn(0f, 0.85f))))
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent, Color.Black.copy(alpha = 0.56f)))))
-
-        if (tab == "quick") {
-            QuickControlPanelPreview(frame, Modifier.fillMaxSize().padding(8.dp))
-        } else if (tab == "saver") {
-            val saverMode = frame.str("screensaver", "saverContent", "follow")
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
-                if (frame.bool("screensaver", "saverClock", true) || saverMode in setOf("clock", "flip")) {
-                    val fmt = if (frame.bool("screensaver", "saverSeconds") || frame.bool("screensaver", "saverFlipSeconds")) "HH:mm:ss" else "HH:mm"
-                    Text(SimpleDateFormat(fmt, Locale.CHINA).format(clock), fontSize = QtType.LargeTitle.fontSize, fontWeight = FontWeight.SemiBold, color = Color.White)
-                }
-                if (frame.bool("screensaver", "saverLunarDate")) {
-                    val lunar = frame.metadata.optJSONObject("saverLunar")?.optString("text").orEmpty()
-                    if (lunar.isNotBlank()) Text(lunar, fontSize = QtType.Caption.fontSize, color = TvPreviewColors.Text)
-                }
-                if (frame.bool("screensaver", "saverWeather") && weatherBadge.isNotBlank()) {
-                    Text(weatherBadge, fontSize = QtType.Caption.fontSize, color = Color.White)
-                }
-            }
-        } else if (tab == "second") {
-            val names = frame.homeApps().take(8).map { it.optString("name", "应用") }
-            Column(Modifier.fillMaxSize().padding(horizontal = w * 0.1f, vertical = h * 0.12f), verticalArrangement = Arrangement.SpaceAround) {
-                repeat(2) { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        repeat(4) { col ->
-                            val idx = row * 4 + col
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(52.dp)) {
-                                Box(Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)).background(Color.White.copy(alpha = 0.33f)))
-                                if (frame.bool("appearance", "secondNames", true)) {
-                                    Text(names.getOrElse(idx) { "应用 ${idx + 1}" }, fontSize = QtType.Caption.fontSize, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            val gallery = layout == "gallery"
-            Column(
-                Modifier.align(if (gallery) Alignment.TopCenter else Alignment.TopStart)
-                    .padding(top = h * 0.1f, start = if (gallery) 0.dp else w * 0.06f),
-                horizontalAlignment = if (gallery) Alignment.CenterHorizontally else Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline),
-            ) {
-                if (frame.bool("greeting", "showGreeting", true)) {
-                    val gText = frame.str("greeting", "greeting").ifBlank { frame.str("greeting", "automaticGreeting", "欢迎回家") }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
-                        val avatar = frame.str("greeting", "avatar")
-                        if (frame.bool("greeting", "showAvatar") && avatar.isNotBlank()) {
-                            BridgeImage("/$avatar", model, Modifier.size(18.dp).clip(CircleShape))
-                        }
-                        Text(gText, color = Color.White, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (frame.bool("appearance", "showTime", true)) {
-                    val fmt = if (frame.bool("appearance", "showSeconds")) "HH:mm:ss" else "HH:mm"
-                    Text(SimpleDateFormat(fmt, Locale.CHINA).format(clock), color = Color.White, fontSize = QtType.Title2.fontSize, fontWeight = FontWeight.SemiBold)
-                }
-                if (frame.bool("appearance", "showDate", true)) {
-                    val lunar = if (frame.bool("appearance", "showLunarDate")) "  ${frame.str("appearance", "lunarDate")}" else ""
-                    Text(SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(clock) + lunar, color = Color.White.copy(alpha = 0.9f), fontSize = QtType.Caption.fontSize)
-                }
-                if (frame.bool("appearance", "showHomeQuote")) {
-                    val quote = frame.str("appearance", "dailyQuote")
-                    if (quote.isNotBlank()) Text(quote, color = Color.White.copy(alpha = 0.8f), fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = w * 0.7f))
-                }
-            }
-            if (frame.bool("weather", "weatherEnabled", true) && weatherBadge.isNotBlank()) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).padding(QtSpacing.Text)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(Color.Black.copy(alpha = 0.35f))
-                        .padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Inline),
-                ) {
-                    Text(weatherBadge, fontSize = QtType.Caption.fontSize, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (frame.bool("appearance", "homeApps", true)) {
-                val dockIds = frame.list("dock", "dockApps")
-                val appMap = frame.homeApps().associateBy { it.optString("id") }
-                val shown = dockIds.take(minOf(frame.int("dock", "dockLimit", 5), 6)).map { id ->
-                    val app = appMap[id]
-                    (app?.optString("name") ?: id.substringAfterLast('.')) to (app?.optString("cover").orEmpty().ifBlank { app?.optString("icon").orEmpty() })
-                }
-                Row(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = h * 0.08f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (frame.bool("dock", "dockBackground", true)) TvPreviewColors.Surface.copy(alpha = .4f) else Color.Transparent)
-                        .padding(horizontal = QtSpacing.Related, vertical = QtSpacing.Inline),
-                    horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
-                ) {
-                    val items = if (shown.isNotEmpty()) shown else listOf("应用 1" to "", "应用 2" to "", "应用 3" to "", "应用 4" to "")
-                    items.forEach { (name, iconPath) ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(40.dp)) {
-                            if (iconPath.isNotBlank()) {
-                                BridgeImage(iconPath, model, Modifier.size(34.dp, 22.dp).clip(RoundedCornerShape(5.dp)), fallback = {
-                                    Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.33f)))
-                                })
-                            } else {
-                                Box(Modifier.size(34.dp, 22.dp).clip(RoundedCornerShape(5.dp)).background(Color.White.copy(alpha = 0.33f)))
-                            }
-                            if (frame.str("appearance", "appNames", "below") != "hidden") {
-                                Text(name, color = Color.White, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
+        val frame = image
+        if (frame != null) {
+            Image(frame, "电视当前画面", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
-
-        if (modeBadge.isNotEmpty()) {
-            Box(
-                Modifier.align(Alignment.BottomEnd).padding(QtSpacing.Text)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(Color.Black.copy(alpha = 0.42f))
+        if (frame == null || unavailable) {
+            Text(
+                if (frame == null) {
+                    if (unavailable) "暂时无法读取电视画面，正在重试…" else "正在读取电视画面…"
+                } else "画面更新中断，正在重试…",
+                color = Color.White,
+                fontSize = QtType.Caption.fontSize,
+                modifier = Modifier.align(if (frame == null) Alignment.Center else Alignment.BottomCenter)
+                    .padding(QtSpacing.Text)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.Black.copy(alpha = 0.7f))
                     .padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Inline),
-            ) {
-                Text(modeBadge, fontSize = QtType.Caption.fontSize, color = Color.White.copy(alpha = 0.9f))
-            }
+            )
         }
     }
 }
@@ -554,19 +452,6 @@ private fun quickGlyphFor(id: String): Glyph = when (id) {
     else -> Glyph.Tools
 }
 
-private fun quickShortTitle(id: String, full: String): String = when (id) {
-    "desktopSettings" -> "桌面设置"
-    "network" -> "网络"
-    "screensaver" -> "屏保"
-    "wallpaper" -> "壁纸"
-    "mute" -> "壁纸声"
-    "saverSound" -> "屏保声"
-    "transfer" -> "传文件"
-    "systemSettings" -> "原设置"
-    "apps" -> "应用"
-    else -> full
-}
-
 private fun quickSoundState(frame: TvBridgeFrame, id: String): Boolean? = when (id) {
     "keySounds" -> frame.bool("feedback", "keySounds")
     "mute" -> frame.bool("wallpaper", "wallSound")
@@ -588,89 +473,6 @@ private fun quickRangeMeta(frame: TvBridgeFrame, id: String): QuickRangeMeta = w
     "dockScale" -> QuickRangeMeta("Dock 栏大小", "dock", "dockScale", frame.int("dock", "dockScale", 100), 70, 130, 5, "%")
     "dockMagnification" -> QuickRangeMeta("Dock 聚焦放大幅度", "dock", "dockMagnification", frame.int("dock", "dockMagnification", 120), 100, 160, 5, "%", frame.bool("dock", "dockMagnify"))
     else -> QuickRangeMeta(id, "appearance", id, 0, 0, 100, 5, "%")
-}
-
-@Composable
-private fun QuickControlPanelPreview(frame: TvBridgeFrame, modifier: Modifier = Modifier) {
-    val current = frame.list("quick", "quickControls")
-    val catalog = frame.quickCatalog().associateBy { it.optString("id") }
-    val buttons = current.filter { it !in quickRanges }.let { list ->
-        if ("desktopSettings" in list) list else listOf("desktopSettings") + list
-    }.take(9)
-    val normalCount = buttons.count { it != "desktopSettings" }
-    val ranges = current.filter { it in quickRanges }.take(2)
-
-    Row(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Brush.linearGradient(listOf(TvPreviewColors.QuickPanelTop, TvPreviewColors.QuickPanelBottom)))
-            .border(0.75.dp, TvPreviewColors.QuickBorder, RoundedCornerShape(12.dp))
-            .padding(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.weight(1.36f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (r in 0 until 3) {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (col in 0 until 3) {
-                        val id = buttons.getOrNull(r * 3 + col)
-                        if (id == null) {
-                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(TvPreviewColors.QuickCardEmpty).border(0.5.dp, TvPreviewColors.QuickBorder, RoundedCornerShape(7.dp)))
-                        } else {
-                            val active = quickSoundState(frame, id) == true
-                            val title = quickShortTitle(id, catalog[id]?.optString("title") ?: id)
-                            val fg = if (active) TvPreviewColors.QuickCardActiveInk else Color.White
-                            Column(
-                                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp))
-                                    .background(if (active) TvPreviewColors.QuickCardActive else TvPreviewColors.QuickCardIdle)
-                                    .padding(horizontal = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                            ) {
-                                QtIcon(quickGlyphFor(id), color = fg, size = 13.dp)
-                                Text(title, color = fg, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("快捷控制", color = Color.White, fontSize = QtType.Caption.fontSize, fontWeight = FontWeight.Bold)
-                Text("$normalCount/8", color = TvPreviewColors.ScreenMuted, fontSize = QtType.Caption.fontSize)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (ranges.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(0.5.dp, TvPreviewColors.QuickBorder, RoundedCornerShape(8.dp)).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                        Text("未添加调节项", color = TvPreviewColors.ScreenMuted, fontSize = QtType.Caption.fontSize)
-                    }
-                } else {
-                    ranges.forEach { rid ->
-                        val meta = quickRangeMeta(frame, rid)
-                        val fraction = if (meta.available && meta.max > meta.min) ((meta.value - meta.min).toFloat() / (meta.max - meta.min)).coerceIn(0f, 1f) else 0f
-                        val label = if (!meta.available) (if (rid == "volume") "系统控制" else "未开启")
-                        else if (rid == "volume") "${(fraction * 100).toInt()}%" else "${meta.value}${meta.unit}"
-                        Column(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TvPreviewColors.QuickCardIdle).padding(horizontal = 7.dp, vertical = 5.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(meta.title, color = Color.White, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text(label, color = TvPreviewColors.Text, fontSize = QtType.Caption.fontSize)
-                            }
-                            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(TvPreviewColors.QuickBorder)) {
-                                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(Color.White))
-                            }
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("手机设置", color = TvPreviewColors.ScreenMuted, fontSize = QtType.Caption.fontSize)
-                Text("实时预览", color = TvPreviewColors.ScreenMuted, fontSize = QtType.Caption.fontSize)
-            }
-        }
-    }
 }
 
 @Composable
@@ -710,7 +512,7 @@ private fun HomeCategorySection(
         }
         BridgeToggle("时间", showTime, !syncing) { model.bridgeApply("appearance", "showTime", it) }
         if (showTime) {
-            if (frame.fieldOptions("clockStyle").isNotEmpty()) {
+            if (frame.str("appearance", "layout") == "gallery" && frame.fieldOptions("clockStyle").isNotEmpty()) {
                 FieldPickerRow(frame, "clockStyle", "appearance", "时钟样式", !syncing) {
                     onOpenPicker("时钟样式", "clockStyle", "appearance", false)
                 }
@@ -751,7 +553,9 @@ private fun WallpaperCategorySection(
     onOpenCustomPicker: (PickerRequest) -> Unit,
 ) {
     val c = LocalPrototypeColors.current
-    val syncing = model.state.collectAsState().value.tvBridge.syncing
+    val state = model.state.collectAsState().value
+    val syncing = state.tvBridge.syncing
+    val confirmation = LocalConfirmation.current
     val wallMode = frame.str("wallpaper", "wallMode", "fixed")
     val currentWall = frame.str("wallpaper", "wallpaper")
     val modeOpts = frame.fieldOptions("wallMode").ifEmpty {
@@ -778,14 +582,20 @@ private fun WallpaperCategorySection(
 
     when (wallMode) {
         "rotation" -> {
-            val sec = frame.int("wallpaper", "rotationSeconds", 300)
-            val presets = listOf<Pair<Any, String>>(60 to "1 分钟", 300 to "5 分钟", 900 to "15 分钟", 1800 to "30 分钟", 3600 to "1 小时")
-            val curLabel = presets.firstOrNull { it.first == sec }?.second ?: "$sec 秒"
+            val field = if (frame.fieldMeta("rotationSeconds") != null) "rotationSeconds" else "rotation"
+            val interval = frame.int("wallpaper", field, if (field == "rotationSeconds") 300 else 5)
+            val presets = frame.fieldOptions(field).filter { it.first is Int }
+            val reason = frame.fieldDisabledReason(field)
+            val unit = if (field == "rotationSeconds") "秒" else "分钟"
+            val curLabel = presets.firstOrNull { it.first == interval }?.second ?: "$interval $unit"
             QtGap(QtSpacing.Related)
             QtGroup {
-                QtRow("轮换间隔", value = curLabel, last = true, enabled = !syncing, onClick = {
-                    onOpenCustomPicker(PickerRequest("轮换间隔", presets, sec.toString()) { chosen ->
-                        model.bridgeApply("wallpaper", "rotationSeconds", chosen)
+                QtRow("轮换间隔", detail = reason, value = curLabel, last = true,
+                    enabled = !syncing && reason == null && presets.isNotEmpty(), onClick = {
+                    onOpenCustomPicker(PickerRequest("轮换间隔", presets, interval.toString()) { chosen ->
+                        if (model.state.value.tvBridge.session == state.tvBridge.session) {
+                            frame.wallpaperIntervalValue(field, chosen as Int)?.let { model.bridgeApply("wallpaper", field, it) }
+                        }
                     })
                 })
             }
@@ -833,6 +643,7 @@ private fun WallpaperCategorySection(
                 val selected = id == currentWall
                 val canRename = w.optBoolean("canRename", false)
                 val canDelete = w.optBoolean("canDelete", false)
+                val builtIn = id == builtinWallpaper
                 Column(
                     Modifier.width(148.dp).clip(RoundedCornerShape(12.dp))
                         .background(c.surface)
@@ -841,17 +652,46 @@ private fun WallpaperCategorySection(
                         .padding(QtSpacing.Text),
                 ) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).clip(RoundedCornerShape(8.dp))) {
-                        BridgeImage("/wallpaper/${URLEncoder.encode(id, "UTF-8")}", model, Modifier.fillMaxSize())
+                        BridgeImage("/wallpaper/${URLEncoder.encode(id, "UTF-8")}", model, Modifier.fillMaxSize(),
+                            revision = if (id == "daily") frame.dailyImageRevision() else "")
                         if (selected) QtIcon(Glyph.Success, Modifier.align(Alignment.BottomEnd).padding(QtSpacing.Inline), Color.White, 18.dp)
                     }
                     Text(name, fontSize = QtType.Footnote.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.ink, modifier = Modifier.padding(top = QtSpacing.Inline))
                     Row(Modifier.fillMaxWidth().padding(top = QtSpacing.Inline), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
-                        if (canRename) Text("改名", fontSize = QtType.Caption.fontSize, color = c.accent, modifier = Modifier.clickable { onRenameMedia(id, name) })
-                        if (canDelete) Text("删除", fontSize = QtType.Caption.fontSize, color = c.danger, modifier = Modifier.clickable { model.bridgeApply("wallpaper", "delete", id, fullRefresh = true) })
+                        if (canRename) Text("改名", fontSize = QtType.Caption.fontSize, color = c.accent,
+                            modifier = Modifier.clickable(enabled = !syncing) { onRenameMedia(id, name) })
+                        if (canDelete) {
+                            val action = if (builtIn) "隐藏" else "删除"
+                            Text(action, fontSize = QtType.Caption.fontSize, color = if (builtIn) c.accent else c.danger,
+                                modifier = Modifier.clickable(enabled = !syncing) {
+                                    confirmation.ask(
+                                        ConfirmationContent("${action}「$name」？", confirmationDevice(state),
+                                            if (builtIn) "壁纸将从电视壁纸库隐藏，可在这里重新显示。"
+                                            else "电视上的素材将被删除。正在使用该素材的桌面或屏保会切换背景。",
+                                            action, tone = if (builtIn) ConfirmationTone.Normal else ConfirmationTone.Danger, icon = Glyph.Trash),
+                                        {
+                                            it.matchesConfirmation(state) && !it.tvBridge.syncing && it.tvBridge.session == state.tvBridge.session &&
+                                                it.tvBridge.frame?.let { latest ->
+                                                    latest.domainRevision("wallpaper") == frame.domainRevision("wallpaper") &&
+                                                        latest.wallpapers().any { media -> media.optString("id") == id && media.optBoolean("canDelete") }
+                                                } == true
+                                        },
+                                    ) {
+                                        if (builtIn) model.bridgeApply("wallpaper", "builtinMediaVisible", false, fullRefresh = true)
+                                        else model.bridgeApply("wallpaper", "removeMedia", id, fullRefresh = true)
+                                    }
+                                })
+                        }
                         if (!canRename && !canDelete) Text(if (w.optBoolean("video")) "视频" else "内置", fontSize = QtType.Caption.fontSize, color = c.muted)
                     }
                 }
             }
+        }
+    }
+    if (frame.bool("wallpaper", "wallpaperBuiltinHidden")) {
+        QtGap(QtSpacing.Related)
+        QtButton("显示内置壁纸", secondary = true, enabled = !syncing) {
+            model.bridgeApply("wallpaper", "builtinMediaVisible", true, fullRefresh = true)
         }
     }
     QtGap(QtSpacing.Related)
@@ -861,7 +701,10 @@ private fun WallpaperCategorySection(
     }
     if (frame.bool("wallpaper", "wallVideo")) {
         QtGap(QtSpacing.Related)
-        QtGroup { BridgeToggle("动态壁纸声音", frame.bool("wallpaper", "wallSound"), !syncing, last = true) { model.bridgeApply("wallpaper", "wallSound", it) } }
+        QtGroup {
+            BridgeToggle("动态壁纸声音", frame.bool("wallpaper", "wallSound"), !syncing,
+                last = true, disabledReason = frame.fieldDisabledReason("wallSound")) { model.bridgeApply("wallpaper", "wallSound", it) }
+        }
     }
 
     QtGap(QtSpacing.Section); QtSection("背景效果"); QtGap(QtSpacing.Text)
@@ -871,9 +714,9 @@ private fun WallpaperCategorySection(
                 onOpenPicker("模糊方式", "homeBlurMode", "appearance", false)
             }
         }
-        BridgeRangeRow("背景模糊", frame.int("appearance", "homeBlur", 0), 0, 100, 5, "%") { model.bridgeApply("appearance", "homeBlur", it) }
-        BridgeRangeRow("背景明暗", frame.int("appearance", "homeBrightness", 100), 20, 100, 5, "%") { model.bridgeApply("appearance", "homeBrightness", it) }
-        BridgeRangeRow("淡入时间", frame.int("appearance", "homeFade", 600), 0, 1200, 100, "ms", last = true) { model.bridgeApply("appearance", "homeFade", it) }
+        BridgeRangeRow("背景模糊", model, "appearance", "homeBlur", frame.int("appearance", "homeBlur", 0), 0, 100, 5, "%")
+        BridgeRangeRow("背景明暗", model, "appearance", "homeBrightness", frame.int("appearance", "homeBrightness", 100), 20, 100, 5, "%")
+        BridgeRangeRow("淡入时间", model, "appearance", "homeFade", frame.int("appearance", "homeFade", 600), 0, 1200, 100, "ms", last = true)
     }
 }
 
@@ -927,10 +770,10 @@ private fun DockCategorySection(
         QtGap(QtSpacing.Section); QtSection("尺寸"); QtGap(QtSpacing.Text)
         val magnify = frame.bool("dock", "dockMagnify")
         QtGroup {
-            BridgeRangeRow("应用上限", frame.int("dock", "dockLimit", 5), 5, 12, 1, " 个") { model.bridgeApply("dock", "dockLimit", it) }
-            BridgeRangeRow("Dock 缩放", frame.int("dock", "dockScale", 100), 70, 130, 5, "%", last = !magnify) { model.bridgeApply("dock", "dockScale", it) }
+            BridgeRangeRow("应用上限", model, "dock", "dockLimit", frame.int("dock", "dockLimit", 5), 5, 12, 1, " 个", choices = frame.fieldOptions("dockLimit").mapNotNull { it.first as? Int }.ifEmpty { listOf(5, 7, 10, 12) })
+            BridgeRangeRow("Dock 缩放", model, "dock", "dockScale", frame.int("dock", "dockScale", 100), 70, 130, 5, "%", last = !magnify)
             if (magnify) {
-                BridgeRangeRow("放大倍率", frame.int("dock", "dockMagnification", 120), 100, 160, 5, "%", last = true) { model.bridgeApply("dock", "dockMagnification", it) }
+                BridgeRangeRow("放大倍率", model, "dock", "dockMagnification", frame.int("dock", "dockMagnification", 120), 100, 160, 5, "%", last = true)
             }
         }
     }
@@ -946,9 +789,9 @@ private fun SecondScreenCategorySection(frame: TvBridgeFrame, model: AssistantVi
     }
     QtGap(QtSpacing.Section); QtSection("背景效果"); QtGap(QtSpacing.Text)
     QtGroup {
-        BridgeRangeRow("背景模糊", frame.int("appearance", "secondBlur", 35), 0, 100, 5, "%") { model.bridgeApply("appearance", "secondBlur", it) }
-        BridgeRangeRow("背景明暗", frame.int("appearance", "secondBrightness", 80), 20, 100, 5, "%") { model.bridgeApply("appearance", "secondBrightness", it) }
-        BridgeRangeRow("淡入时间", frame.int("appearance", "secondFade", 600), 0, 1200, 100, "ms", last = true) { model.bridgeApply("appearance", "secondFade", it) }
+        BridgeRangeRow("背景模糊", model, "appearance", "secondBlur", frame.int("appearance", "secondBlur", 35), 0, 100, 5, "%")
+        BridgeRangeRow("背景明暗", model, "appearance", "secondBrightness", frame.int("appearance", "secondBrightness", 80), 20, 100, 5, "%")
+        BridgeRangeRow("淡入时间", model, "appearance", "secondFade", frame.int("appearance", "secondFade", 600), 0, 1200, 100, "ms", last = true)
     }
 }
 
@@ -1012,11 +855,12 @@ private fun ScreensaverCategorySection(
             BridgeToggle("日历", frame.bool("screensaver", "saverCalendar"), !syncing) { model.bridgeApply("screensaver", "saverCalendar", it) }
             BridgeToggle("农历", frame.bool("screensaver", "saverLunarDate"), !syncing) { model.bridgeApply("screensaver", "saverLunarDate", it) }
             BridgeToggle("秒", frame.bool("screensaver", "saverSeconds"), !syncing, last = true) { model.bridgeApply("screensaver", "saverSeconds", it) }
-        } else if (saverMode == "flip") {
+        } else if (saverMode == "flip-clock") {
             BridgeToggle("翻页显示秒", frame.bool("screensaver", "saverFlipSeconds"), !syncing) { model.bridgeApply("screensaver", "saverFlipSeconds", it) }
             BridgeToggle("翻页声音", frame.bool("screensaver", "saverFlipSound"), !syncing, last = true) { model.bridgeApply("screensaver", "saverFlipSound", it) }
         } else {
-            BridgeToggle("视频声音", frame.bool("screensaver", "saverSound"), !syncing, last = true) { model.bridgeApply("screensaver", "saverSound", it) }
+            BridgeToggle("视频声音", frame.bool("screensaver", "saverSound"), !syncing,
+                last = true, disabledReason = frame.fieldDisabledReason("saverSound")) { model.bridgeApply("screensaver", "saverSound", it) }
         }
     }
 
@@ -1055,7 +899,8 @@ private fun QuickControlCategorySection(
     val c = LocalPrototypeColors.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val syncing = model.state.collectAsState().value.tvBridge.syncing
+    val bridge = model.state.collectAsState().value.tvBridge
+    val syncing = bridge.syncing
     val current = frame.list("quick", "quickControls")
     val catalog = frame.quickCatalog().associateBy { it.optString("id") }
 
@@ -1096,7 +941,13 @@ private fun QuickControlCategorySection(
         buttonOrder.forEachIndexed { index, id ->
             val title = catalog[id]?.optString("title") ?: if (id == "desktopSettings") "桌面设置" else id
             val sound = quickSoundState(frame, id)
+            val soundUnavailable = when (id) {
+                "mute" -> frame.fieldDisabledReason("wallSound")
+                "saverSound" -> frame.fieldDisabledReason("saverSound")
+                else -> null
+            }
             val statusLabel = when {
+                soundUnavailable != null -> soundUnavailable
                 id == "desktopSettings" -> "固定"
                 sound == true -> "已开启"
                 sound == false -> "已关闭"
@@ -1119,7 +970,7 @@ private fun QuickControlCategorySection(
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
                         Text(title, color = c.ink, fontSize = QtType.Callout.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (statusLabel != null) {
-                            Text(statusLabel, color = if (sound == true) c.good else c.muted, fontSize = QtType.Caption.fontSize, fontWeight = FontWeight.Medium)
+                            Text(statusLabel, color = if (sound == true && soundUnavailable == null) c.good else c.muted, fontSize = QtType.Caption.fontSize, fontWeight = FontWeight.Medium)
                         }
                     }
                     Box(
@@ -1205,13 +1056,8 @@ private fun QuickControlCategorySection(
         val rangeRowHeightPx = with(density) { 104.dp.toPx() }
         rangeOrder.forEachIndexed { index, id ->
             val meta = quickRangeMeta(frame, id)
-            var localVal by remember(id, meta.value) { mutableIntStateOf(meta.value) }
-            LaunchedEffect(localVal) {
-                if (meta.available && localVal != meta.value) {
-                    delay(180)
-                    model.bridgeApply(meta.domain, meta.field, localVal)
-                }
-            }
+            var draft by remember(bridge.session, id) { mutableStateOf<Int?>(null) }
+            val localVal = draft ?: bridge.pendingAdjustments[meta.domain to meta.field] ?: meta.value
             val isDragging = draggingRangeId == id
             val isLast = index == rangeOrder.lastIndex && remainingRanges == 0
             val displayLabel = when {
@@ -1287,7 +1133,10 @@ private fun QuickControlCategorySection(
                         Row(Modifier.fillMaxWidth().padding(end = QtSpacing.Text), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
                             QtIcon(quickGlyphFor(id), color = c.muted, size = 15.dp)
                             Box(Modifier.weight(1f)) {
-                                QtRangeSlider(meta.title, localVal, meta.min, meta.max, meta.step) { localVal = it }
+                                QtRangeSlider(meta.title, localVal, meta.min, meta.max, meta.step, onChangeFinished = {
+                                    draft?.let { model.bridgeAdjust(meta.domain, meta.field, it) }
+                                    draft = null
+                                }) { draft = it }
                             }
                             QtIcon(quickGlyphFor(id), color = c.ink, size = 17.dp)
                         }
@@ -1335,7 +1184,8 @@ private fun Greeting211Subpage(frame: TvBridgeFrame, model: AssistantViewModel, 
     var text by rememberSaveable(frame.str("greeting", "greeting")) { mutableStateOf(frame.str("greeting", "greeting")) }
     QtGroup {
         BridgeToggle("问候语", frame.bool("greeting", "showGreeting", true), !syncing) { model.bridgeApply("greeting", "showGreeting", it) }
-        BridgeToggle("头像", frame.bool("greeting", "showAvatar"), !syncing, last = true) { model.bridgeApply("greeting", "showAvatar", it) }
+        BridgeToggle("头像", frame.bool("greeting", "showAvatar"), !syncing,
+            last = true, disabledReason = frame.fieldDisabledReason("showAvatar")) { model.bridgeApply("greeting", "showAvatar", it) }
     }
     QtGap()
     QtField("问候语", text, { text = it.take(80) }, frame.str("greeting", "automaticGreeting", "留空按时段自动问候"), framed = true)
@@ -1598,13 +1448,17 @@ private fun QuickResetSheet(model: AssistantViewModel, close: () -> Unit) {
 private fun DailyWallpaperSheet(frame: TvBridgeFrame, model: AssistantViewModel, close: () -> Unit) {
     val info = frame.domain("wallpaper").optJSONObject("dailyWallpaper") ?: frame.metadata.optJSONObject("dailyWallpaper") ?: JSONObject()
     QtSheet(info.optString("title", "今日壁纸"), info.optString("copyright", ""), close) {
-        BridgeImage("/wallpaper/daily", model, Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(10.dp)))
+        BridgeImage("/wallpaper/daily", model, Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(10.dp)),
+            revision = frame.dailyImageRevision())
         val desc = info.optString("description", info.optString("summary", ""))
         if (desc.isNotBlank()) { QtGap(QtSpacing.Related); Text(desc, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, color = LocalPrototypeColors.current.muted) }
         QtGap()
         QtButton("换下一张") { model.bridgeApply("wallpaper", "dailyRefresh", true, fullRefresh = true); close() }
     }
 }
+
+private fun TvBridgeFrame.dailyImageRevision(): String =
+    str("wallpaper", "manualVersion") + ":" + domain("wallpaper").optJSONObject("dailyWallpaper")?.toString().orEmpty()
 
 @Composable
 private fun FieldPickerRow(
@@ -1619,33 +1473,37 @@ private fun FieldPickerRow(
     val options = frame.fieldOptions(key)
     val currentVal = frame.value(domain, key)?.toString().orEmpty()
     val currentTitle = options.firstOrNull { it.first.toString() == currentVal }?.second ?: currentVal
-    QtRow(title = title, value = currentTitle, last = last, enabled = enabled, onClick = onClick)
+    val reason = frame.fieldDisabledReason(key)
+    QtRow(title = title, detail = reason, value = currentTitle, last = last, enabled = enabled && reason == null, onClick = onClick)
 }
 
 @Composable
-private fun BridgeToggle(title: String, checked: Boolean, enabled: Boolean, last: Boolean = false, onChange: (Boolean) -> Unit) {
-    QtRow(title, last = last, trailing = { QtSwitch(checked, title, enabled, onChange) })
+private fun BridgeToggle(title: String, checked: Boolean, enabled: Boolean, last: Boolean = false,
+    disabledReason: String? = null, onChange: (Boolean) -> Unit) {
+    QtRow(title, detail = disabledReason, last = last, enabled = enabled && disabledReason == null,
+        trailing = { QtSwitch(checked, title, enabled && disabledReason == null, onChange) })
 }
 
 @Composable
 private fun BridgeRangeRow(
     title: String,
+    model: AssistantViewModel,
+    domain: String,
+    field: String,
     value: Int,
     min: Int,
     max: Int,
     step: Int,
     unit: String,
     last: Boolean = false,
-    onCommit: (Int) -> Unit,
+    choices: List<Int> = emptyList(),
 ) {
     val c = LocalPrototypeColors.current
-    var local by remember(value) { mutableIntStateOf(value) }
-    LaunchedEffect(local) {
-        if (local != value) {
-            delay(180)
-            onCommit(local)
-        }
-    }
+    val bridge = model.state.collectAsState().value.tvBridge
+    var draft by remember(bridge.session, domain, field) { mutableStateOf<Int?>(null) }
+    val local = draft ?: bridge.pendingAdjustments[domain to field] ?: value
+    val discrete = choices.size > 1
+    val position = if (discrete) choices.indices.minBy { kotlin.math.abs(choices[it] - local) } else local
     Column {
         Column(Modifier.padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Text)) {
             Row {
@@ -1653,7 +1511,11 @@ private fun BridgeRangeRow(
                 Text("$local$unit", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
             }
             QtGap(QtSpacing.Text)
-            QtRangeSlider(title, local, min, max, step) { local = it }
+            QtRangeSlider(title, position, if (discrete) 0 else min, if (discrete) choices.lastIndex else max,
+                if (discrete) 1 else step, onChangeFinished = {
+                    draft?.let { model.bridgeAdjust(domain, field, it) }
+                    draft = null
+                }) { draft = if (discrete) choices[it] else it }
         }
         if (!last) Box(Modifier.fillMaxWidth().padding(start = QtSpacing.Content).height(0.5.dp).background(c.line))
     }

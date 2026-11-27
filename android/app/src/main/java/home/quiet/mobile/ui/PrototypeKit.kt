@@ -87,12 +87,14 @@ enum class Glyph(val drawable: Int) {
     }
 }
 
-@Composable fun QtRangeSlider(label: String, value: Int, minimum: Int, maximum: Int, step: Int, onChange: (Int) -> Unit) {
+@Composable fun QtRangeSlider(label: String, value: Int, minimum: Int, maximum: Int, step: Int,
+    onChangeFinished: (() -> Unit)? = null, onChange: (Int) -> Unit) {
     val c = LocalPrototypeColors.current
     val radius = with(LocalDensity.current) { 8.dp.toPx() }
     var width by remember { mutableIntStateOf(1) }
     var dragPosition by remember { mutableFloatStateOf(0f) }
     val change by rememberUpdatedState(onChange)
+    val finish by rememberUpdatedState(onChangeFinished)
     fun snapped(raw: Float) = (minimum + ((raw - minimum) / step).roundToInt() * step).coerceIn(minimum, maximum)
     fun fromPosition(x: Float) {
         if (width <= radius * 2 || !x.isFinite()) return
@@ -107,14 +109,15 @@ enum class Glyph(val drawable: Int) {
             .semantics {
                 contentDescription = label
                 progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), minimum.toFloat()..maximum.toFloat(), (maximum - minimum) / step - 1)
-                setProgress { target -> if (!target.isFinite()) false else { change(snapped(target)); true } }
+                setProgress { target -> if (!target.isFinite()) false else { change(snapped(target)); finish?.invoke(); true } }
             }
             .onKeyEvent { event -> if (event.type == KeyEventType.KeyDown && event.key in listOf(Key.DirectionLeft, Key.DirectionRight)) {
-                change((value + if (event.key == Key.DirectionRight) step else -step).coerceIn(minimum, maximum)); true
+                change((value + if (event.key == Key.DirectionRight) step else -step).coerceIn(minimum, maximum)); finish?.invoke(); true
             } else false }
             .focusable()
-            .pointerInput(minimum, maximum, step, width) { detectTapGestures { fromPosition(it.x) } }
-            .draggable(drag, Orientation.Horizontal, onDragStarted = { dragPosition = it.x; fromPosition(it.x) })) {
+            .pointerInput(minimum, maximum, step, width) { detectTapGestures { fromPosition(it.x); finish?.invoke() } }
+            .draggable(drag, Orientation.Horizontal, onDragStarted = { dragPosition = it.x; fromPosition(it.x) },
+                onDragStopped = { finish?.invoke() })) {
             val start = Offset(radius, size.height / 2); val end = Offset(size.width - radius, start.y)
             val fraction = ((value - minimum).toFloat() / (maximum - minimum)).coerceIn(0f, 1f)
             val thumb = Offset(start.x + (end.x - start.x) * fraction, start.y)
