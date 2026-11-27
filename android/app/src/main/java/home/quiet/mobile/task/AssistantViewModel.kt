@@ -641,7 +641,9 @@ class AssistantViewModel internal constructor(application: Application, private 
         fun active(): Boolean = tvBridgeClient === bridge &&
             mutable.value.device?.let { it.key == device.key && it.user == device.user } == true
         fun requireActive() { if (!active()) throw CancellationException("目标电视已切换") }
-        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true, message = "正在同步到电视…"), error = null) }
+        val copyingText = domain == "power" && field == "clipboard"
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true, message = "正在同步到电视…"),
+            error = null, feedback = if (copyingText) null else it.feedback) }
         return viewModelScope.launch {
             try {
                 val (receipt, refreshed) = withContext(Dispatchers.IO) {
@@ -687,7 +689,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                 }
                 if (!active()) return@launch
                 val msg = receipt.optJSONObject("operation")?.optString("message").orEmpty().ifBlank { "已同步到电视" }
-                mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", frame = refreshed, syncing = false, message = msg), feedback = msg) }
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", frame = refreshed, syncing = false, message = msg),
+                    feedback = if (copyingText) "已写入电视剪贴板，请在电视输入框粘贴。" else msg) }
                 onDone?.invoke(receipt)
             } catch (e: CancellationException) { throw e }
             catch (e: TvBridgeHttpException) {
@@ -2749,7 +2752,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         if (value.length !in 1..200 || value.any { it.code !in 32..126 } || value.contains("%s")) {
             mutable.update { it.copy(error = "当前输入通道仅支持 1 至 200 个英文、数字与常规符号，中文需电视输入接口") }; return
         }
-        execute("REMOTE_TEXT", "发送输入文字", write = true, summary = "文字指令已发送  输入结果请在电视上观察",
+        execute("REMOTE_TEXT", "发送输入文字", write = true, summary = "文字指令已发送，请查看电视输入框。",
             work = { session, _, sent -> sent("focused-input", "当前用户已核对  不记录输入文字", "退出码 0  输入效果待观察"); session.text(value) }, apply = { onSent() })
     }
     fun screenshot() = execute("SCREENSHOT", "读取电视画面", summary = "已读取当前电视截图  未修改电视",
