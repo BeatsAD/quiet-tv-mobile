@@ -479,7 +479,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         val device = current.device ?: return
         val adb = client ?: return
         if (current.tvBridge.status == "CONNECTING") return
-        mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTING", syncing = true, message = "正在通过 ADB 获取电视 2.1.1 设置…")) }
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTING", syncing = true, message = "正在通过 ADB 获取电视设置…")) }
         viewModelScope.launch {
             try {
                 val (bridge, frame) = withContext(Dispatchers.IO) {
@@ -492,9 +492,9 @@ class AssistantViewModel internal constructor(application: Application, private 
                         reply = runCatching { adb.componentCall(pkg, device.user, "phone-session") }.getOrNull()
                         if (reply != null && reply.optString("token").isNotBlank()) break
                     }
-                    if (pkgFound == null) throw TaskPreconditionException("尚未安装 QuietTV，请先在首页安装")
+                    if (pkgFound == null) throw TaskPreconditionException("尚未安装 QuietTV，请先在电视页安装")
                     if (reply == null || reply.optString("token").isBlank()) {
-                        throw TaskPreconditionException("当前电视 QuietTV 版本尚不支持 ADB 免扫码同步，请先在首页更新至最新 2.1.1 桥接版")
+                        throw TaskPreconditionException("当前电视 QuietTV 版本尚不支持 ADB 免扫码同步，请先更新电视端 QuietTV")
                     }
                     val session = TvBridgeSession.fromProviderReply(device.key, device.user, reply, device.endpoint.host, mutable.value.remoteConnected)
                     val bridgeClient = TvBridgeClient(session) { if (client === adb) adb else null }
