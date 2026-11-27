@@ -17,11 +17,11 @@ import androidx.compose.ui.unit.sp
 import home.quiet.mobile.results.*
 
 @Composable fun HomeAdObservations(context:AdContext?,observations:AdObservations?,busy:Boolean,open:(AdKind)->Unit) {
-    val base=LocalPrototypeColors.current;val c=if(base.ink==Color.Black)base.copy(muted=Color(0xFF63636B)) else base
+    val base=LocalPrototypeColors.current;val c=base
     QtGap(QtSpacing.Related)
-    Text("本次观察",color=c.ink,fontSize=17.sp,lineHeight=24.sp,fontWeight=FontWeight.SemiBold)
+    Text("本次观察",color=c.ink,fontSize = QtType.Headline.fontSize,lineHeight = QtType.Headline.lineHeight,fontWeight=FontWeight.SemiBold)
     if(context==null) {
-        Text("核对当前电视配置后可记录广告观察",color=c.muted,fontSize=13.sp,lineHeight=20.sp)
+        Text("核对当前电视配置后可记录广告观察",color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
         return
     }
     val saved=observations?.takeIf { it.matches(context) }
@@ -32,13 +32,13 @@ import home.quiet.mobile.results.*
         val note=if(o.at>0)(if(previous)"上次观察  " else "本次观察  ")+recordTime(o.at) else ""
         Row(Modifier.fillMaxWidth().heightIn(min=56.dp).semantics(mergeDescendants=true) {
             contentDescription="${kind.title}  ${o.result.label}"+if(previous)"  上次观察，需重新确认" else ""
-        }.clickable(enabled=!busy,role=Role.Button){open(kind)}.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        }.clickable(enabled=!busy,role=Role.Button){open(kind)}.padding(vertical=QtSpacing.Text),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(QtSpacing.Text)) {
             if(clear)QtIcon(Glyph.Success,color=c.good,size=20.dp,modifier=Modifier.semantics { contentDescription="${kind.title}  本次观察未出现" })
             Column(Modifier.weight(1f)) {
-                Text(kind.title,color=c.ink,fontSize=15.sp,lineHeight=22.sp)
-                if(note.isNotEmpty())Text(note,color=c.muted,fontSize=12.sp,lineHeight=18.sp)
+                Text(kind.title,color=c.ink,fontSize = QtType.Subhead.fontSize,lineHeight = QtType.Subhead.lineHeight)
+                if(note.isNotEmpty())Text(note,color=c.muted,fontSize = QtType.Caption.fontSize,lineHeight = QtType.Caption.lineHeight)
             }
-            Text(o.result.label,color=when { previous->c.muted;clear->c.good;o.result==AdResult.SEEN->c.danger;else->c.muted },fontSize=14.sp,lineHeight=22.sp)
+            Text(o.result.label,color=when { previous->c.muted;clear->c.good;o.result==AdResult.SEEN->c.danger;else->c.muted },fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
             QtIcon(Glyph.Chevron,color=c.muted,size=16.dp)
         }
     }
@@ -46,7 +46,7 @@ import home.quiet.mobile.results.*
 
 @Composable fun AdObservationSheet(kind:AdKind,target:AdContext,current:AdContext?,targetName:String,observations:AdObservations?,
     busy:Boolean,error:String?,save:(AdResult)->Unit,close:()->Unit) {
-    val base=LocalPrototypeColors.current;val c=if(base.ink==Color.Black)base.copy(muted=Color(0xFF63636B)) else base
+    val base=LocalPrototypeColors.current;val c=base
     var choice by rememberSaveable(kind,target) { mutableStateOf<String?>(null) }
     val selected=AdResult.entries.firstOrNull { it.name==choice }
     val matches=current==target
@@ -56,10 +56,10 @@ import home.quiet.mobile.results.*
             QtTextButton("取消",enabled=!busy,onClick=close)
         }) {
             QtRow(targetName,detail="当前用户 ${target.user}",icon=Glyph.Tv,last=true)
-            Text(kind.guidance,color=c.muted,fontSize=14.sp,lineHeight=22.sp)
+            Text(kind.guidance,color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
             observations?.takeIf { it.matches(target) }?.item(kind)?.takeIf { it.at>0 }?.let { o ->
                 QtGap(QtSpacing.Related)
-                Text("${if(o.current(target))"已记录" else "上次观察"}  ${o.result.label}  ${recordTime(o.at)}",color=c.muted,fontSize=13.sp,lineHeight=20.sp)
+                Text("${if(o.current(target))"已记录" else "上次观察"}  ${o.result.label}  ${recordTime(o.at)}",color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
             }
             QtGap()
             QtGroup { AdResult.entries.forEachIndexed { index,result ->

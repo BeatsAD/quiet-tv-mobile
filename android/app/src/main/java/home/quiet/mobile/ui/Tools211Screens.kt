@@ -24,8 +24,6 @@ internal fun TvWeatherSettingsScreen(state: AssistantState, model: AssistantView
     LaunchedEffect(state.device?.key, bridge.status) {
         if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
     }
-    QtHeading("天气设置", "配置电视天气位置、数据源与动态天气资源。")
-    QtGap()
     if (!bridge.connected || frame == null) {
         QtNotice(if (state.device == null) "连接电视后配置天气位置与来源。" else bridge.message)
         QtGap()
@@ -103,8 +101,6 @@ internal fun TvBackupScreen(state: AssistantState, model: AssistantViewModel, go
         if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
     }
 
-    QtHeading("桌面备份与恢复", "备份当前 QuietTV 桌面布局、设置与素材，支持导出到手机或导入恢复。")
-    QtGap()
     if (!bridge.connected || frame == null) {
         QtNotice(if (state.device == null) "连接电视后管理桌面备份。" else bridge.message)
         QtGap()
@@ -121,7 +117,7 @@ internal fun TvBackupScreen(state: AssistantState, model: AssistantViewModel, go
         })
     }
     QtGap()
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         Box(Modifier.weight(1f)) {
             QtButton("备份仅配置", enabled = !syncing) {
                 model.bridgeApply("backup", "create", JSONObject().put("includeAssets", false), fullRefresh = true)
@@ -152,7 +148,7 @@ internal fun TvBackupScreen(state: AssistantState, model: AssistantViewModel, go
             val sizeText = item.optLong("bytes", 0L).takeIf { it > 0 }?.let(::formatSize).orEmpty()
             QtGroup {
                 QtRow(item.optString("name", kindText), detail = listOf(kindText, timeText, sizeText).filter(String::isNotBlank).joinToString("  "), icon = Glyph.Record)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Text)) {
                     Box(Modifier.weight(1f)) {
                         QtTextButton("恢复此备份", enabled = !syncing) {
                             model.bridgeApply("backup", "restore", id, fullRefresh = true)
@@ -183,8 +179,6 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
     LaunchedEffect(state.device?.key, bridge.status) {
         if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
     }
-    QtHeading("信号源、启动与开机广告", "配置电视默认信号源、开机去向、开机广告与原设置入口。")
-    QtGap()
     if (!bridge.connected || frame == null) {
         QtNotice(if (state.device == null) "连接电视后配置信号源与开机去向。" else bridge.message)
         QtGap()
@@ -250,12 +244,10 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
 internal fun TvMemosScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     val bridge = state.tvBridge
     val frame = bridge.frame
-    var draft by rememberSaveable { mutableStateOf("") }
+    var draft by rememberSaveable(state.device?.key, state.device?.user) { mutableStateOf("") }
     LaunchedEffect(state.device?.key, bridge.status) {
         if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
     }
-    QtHeading("电视备忘录", "手机输入并实时同步到电视 QuietTV。")
-    QtGap()
     if (!bridge.connected || frame == null) {
         QtNotice(if (state.device == null) "连接电视后管理备忘录。" else bridge.message)
         QtGap()
@@ -265,24 +257,34 @@ internal fun TvMemosScreen(state: AssistantState, model: AssistantViewModel, go:
     }
     val syncing = bridge.syncing
     val notes = frame.domain("memos").optJSONArray("notes")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
-    QtField("新建备忘录", draft, { draft = it.take(200) }, "例如：提醒爸妈今晚看新闻联播", framed = true)
-    QtGap(QtSpacing.Related)
-    QtButton("添加到电视", enabled = !syncing && draft.isNotBlank()) {
-        val id = UUID.randomUUID().toString()
-        model.bridgeApply("memos", "save", JSONObject().put("id", id).put("text", draft.trim()), fullRefresh = true)
-        draft = ""
+    var editing by rememberSaveable(state.device?.key, state.device?.user) { mutableStateOf(false) }
+    val confirm = LocalConfirmation.current
+    QtButton("新建备忘录", enabled = !syncing) { editing = true }
+    if (editing) {
+        fun cancel() { if (draft.isBlank()) editing = false else confirm.ask(ConfirmationContent("放弃备忘录？",
+            emptyList(), "尚未保存的内容将丢失。", "放弃修改", "继续编辑")) { editing = false; draft = "" } }
+        QtSheet("新建备忘录", "", ::cancel, protectDraft = draft.isNotEmpty()) {
+            QtField("内容", draft, { draft = it.take(200) }, "输入内容", framed = true)
+            QtGap()
+            QtButton("保存", enabled = !syncing && draft.isNotBlank()) {
+                model.bridgeApply("memos", "save", JSONObject().put("id", UUID.randomUUID().toString()).put("text", draft.trim()), fullRefresh = true) {
+                    draft = ""; editing = false
+                }
+            }
+            state.error?.let { QtNotice(it, true) }
+        }
     }
     QtGap(QtSpacing.Section); QtSection("备忘录列表（${notes.size}）"); QtGap(QtSpacing.Text)
     if (notes.isEmpty()) {
-        QtEmpty("暂无备忘录", "在上方输入内容并添加到电视。", illustration = EmptyIllustration.Records)
+        QtEmpty("暂无备忘录")
     } else {
         QtGroup {
             notes.forEachIndexed { idx, note ->
                 val id = note.optString("id")
                 val done = note.optBoolean("done")
                 QtRow(note.optString("text"), value = if (done) "已完成" else "待办", last = idx == notes.lastIndex, trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (done) "还原" else "完成", fontSize = 12.sp, color = LocalPrototypeColors.current.accent, modifier = Modifier.padding(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                        Text(if (done) "还原" else "完成", fontSize = QtType.Caption.fontSize, color = LocalPrototypeColors.current.accent, modifier = Modifier.padding(QtSpacing.Inline))
                     }
                 }, onClick = { model.bridgeApply("memos", "toggle", id) })
             }
@@ -307,8 +309,6 @@ internal fun TvUpdateAndDiagnosticsScreen(state: AssistantState, model: Assistan
     LaunchedEffect(state.device?.key, bridge.status) {
         if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
     }
-    QtHeading("电视更新与诊断", "检查电视端 QuietTV 在线更新，或导出 2.1.1 诊断日志包。")
-    QtGap()
     if (!bridge.connected || frame == null) {
         QtNotice(if (state.device == null) "连接电视后检查电视更新或导出诊断日志。" else bridge.message)
         QtGap()
@@ -334,7 +334,7 @@ internal fun TvUpdateAndDiagnosticsScreen(state: AssistantState, model: Assistan
         }, last = true)
     }
     QtGap(QtSpacing.Related)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         Box(Modifier.weight(1f)) {
             QtButton("电视端检查更新", secondary = true, enabled = !syncing) { model.bridgeApply("update", "check", true) }
         }

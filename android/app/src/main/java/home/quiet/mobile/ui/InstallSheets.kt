@@ -16,7 +16,7 @@ import home.quiet.mobile.task.*
     var checking by rememberSaveable(stage) { mutableStateOf<Int?>(null) }
     var checkingColdBoot by rememberSaveable(stage) { mutableStateOf(false) }
     var details by rememberSaveable(stage) { mutableStateOf(false) }
-    if (sheet == "home-plan" || sheet == "package") QtSheet(if (sheet == "home-plan") "安装 QuietTV" else "安装包确认", "", close) {
+    if (sheet == "home-plan" || sheet == "package") QtSheet(if (sheet == "home-plan") "安装 QuietTV" else "安装包确认", "", close, height = if (sheet == "home-plan") fullSheetHeight() else null) {
         val device = state.device; val artifact = state.artifact; val plan = state.installPlan
         QtGroup {
             QtRow(device?.model ?: "尚未连接电视", device?.let { "Android ${it.release}  当前用户 ${it.user}" }, icon = Glyph.Tv)
@@ -51,8 +51,8 @@ import home.quiet.mobile.task.*
             if (artifact.origin.startsWith("RECOVERY:")) { QtGap(QtSpacing.Related); QtNotice("APK 副本可重装应用，不能恢复账号、设置和进度。") }
         }
         if (state.busy) {
-            Text(state.phase, color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 16.dp))
-            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), color = c.accent, trackColor = c.soft)
+            Text(state.phase, color = c.muted, fontSize = QtType.Footnote.fontSize, modifier = Modifier.padding(top = QtSpacing.Content))
+            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = QtSpacing.Related), color = c.accent, trackColor = c.soft)
         }
         PerformanceBaselinePrompt(state,performance)
         if (plan != null) { QtGap(); QtButton("确认安装", enabled = !state.busy && device?.uniqueIdentity == true && !state.hasPendingDesktopWrite() && (sheet!="home-plan" || plan.purpose==InstallPurpose.QUIET_TV)) { model.installPrepared(); if (sheet == "home-plan") show("home-progress") else close() } }
@@ -71,13 +71,13 @@ import home.quiet.mobile.task.*
         AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Installation,onAgentHandoff)
         QtTextButton("取消", onClick = close)
     }
-    if (sheet == "home-progress") QtSheet("安装 QuietTV", "", close) {
-        Text(state.phase, color = c.ink, fontSize = 17.sp, lineHeight = 24.sp)
+    if (sheet == "home-progress") QtSheet("安装 QuietTV", "", close, height = fullSheetHeight()) {
+        Text(state.phase, color = c.ink, fontSize = QtType.Body.fontSize, lineHeight = QtType.Body.lineHeight)
         if (state.busy) {
             state.progress?.let { progress ->
-                androidx.compose.material3.LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp), color = c.accent, trackColor = c.soft)
-                Text("${(progress.fraction * 100).toInt()}%", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
-            } ?: androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 16.dp), color = c.accent, trackColor = c.soft)
+                androidx.compose.material3.LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth().padding(top = QtSpacing.Content), color = c.accent, trackColor = c.soft)
+                Text("${(progress.fraction * 100).toInt()}%", color = c.muted, fontSize = QtType.Footnote.fontSize, modifier = Modifier.padding(top = QtSpacing.Text))
+            } ?: androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = QtSpacing.Content), color = c.accent, trackColor = c.soft)
         }
         state.device?.let { QtRow(it.model, "当前用户 ${it.user}", icon = Glyph.Tv, last = true) }
         if(!state.busy && state.hasPendingDesktopWrite()) QtNotice("现场尚未与原记录匹配。保留待核对状态，请勿重复安装或更改桌面。",true)
@@ -89,7 +89,7 @@ import home.quiet.mobile.task.*
         QtTextButton("收起", onClick = close)
         if (state.busy) QtTextButton("停止后续步骤") { confirmation.stopTask(state, model) }
     }
-    if(sheet=="home-result") QtSheet("QuietTV 已安装", "", close) {
+    if(sheet=="home-result") QtSheet("QuietTV 已安装", "", close, height = fullSheetHeight()) {
         val receipt=state.installation?.takeIf { r->state.device?.let(r::belongsTo)==true }
         if(receipt!=null && state.installRead) {
             QtGroup {
@@ -123,14 +123,14 @@ import home.quiet.mobile.task.*
         if(state.hasPendingDesktopWrite()) QtTextButton("核对操作结果",enabled=!state.busy,onClick=model::readInstallation)
     }
     if (sheet == "home-configure" || sheet == "home-configuring") DesktopConfigureSheet(state,model,close,show,onAgentHandoff,onRecovery)
-    if (sheet == "home-verify") QtSheet(checking?.let { checkNames[it] } ?: if (state.setup?.complete == true) "设置已完成" else "验证使用效果", "", { if (checking != null) checking = null else close() }) {
+    if (sheet == "home-verify") QtSheet(checking?.let { checkNames[it] } ?: if (state.setup?.complete == true) "设置已完成" else "验证使用效果", "", { if (checking != null) checking = null else close() }, height = fullSheetHeight()) {
         val index = checking
         if (index != null) {
             if(index==1) {
                 QtRow("正在记录",value=if(checkingColdBoot)"断电冷启动" else "系统重启",last=true)
                 QtTextButton(if(checkingColdBoot)"切换到重启记录" else "切换到冷启动记录"){checkingColdBoot=!checkingColdBoot}
             }
-            Text("请根据此次配置后的实际观察记录结果。", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
+            Text("请根据此次配置后的实际观察记录结果。", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
             QtGap()
             fun record(value:String) { if(index==1 && checkingColdBoot)model.recordColdBootCheck(value) else model.recordUsageCheck(index,value);checking=null }
             QtButton("记录通过") { record("PASS") }
@@ -138,7 +138,7 @@ import home.quiet.mobile.task.*
             QtButton("记录未通过", secondary = true) { record("FAIL") }
             QtTextButton("稍后验证") { record("PENDING") }
         } else {
-            Text("按实际观察逐项记录，可稍后继续。", color = c.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 16.dp))
+            Text("按实际观察逐项记录，可稍后继续。", color = c.muted, fontSize = QtType.Footnote.fontSize, modifier = Modifier.padding(bottom = QtSpacing.Content))
             QtGroup { checkNames.forEachIndexed { i, name ->
                 val check = state.setup?.checks?.get(i)
                 val value=if(i==1 && check?.value=="PASS" && state.setup?.coldBoot?.value!="PASS") "冷启动${checkLabel(state.setup?.coldBoot?.value)}" else checkLabel(check?.value)

@@ -25,24 +25,24 @@ import home.quiet.mobile.task.AssistantState
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .clickable(enabled = !state.busy && !state.deviceListBusy, role = Role.Button, onClick = manage)
         .semantics(mergeDescendants = true) { contentDescription = "当前电视，${state.targetName}，${state.connectionStatus.label}，选择电视" },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
         QtIcon(Glyph.Tv, color = c.muted, size = 18.dp)
         Text(if (state.selectedDevice == null && state.device == null) "选择电视" else state.targetName,
-            modifier = Modifier.weight(1f), color = c.ink, fontSize = 14.sp, lineHeight = 22.sp,
+            modifier = Modifier.weight(1f), color = c.ink, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(state.connectionStatus.label, color = connectionColor(state.connectionStatus), fontSize = 12.sp, lineHeight = 18.sp)
+        Text(state.connectionStatus.label, color = connectionColor(state.connectionStatus), fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight)
         QtIcon(Glyph.Chevron, color = c.muted, size = 16.dp)
     }
 }
 
 @Composable internal fun connectionColor(status: ConnectionStatus, darkSurface: Boolean = false): Color {
-    val light = !darkSurface && LocalPrototypeColors.current.ink == Color.Black
+    val c = if (darkSurface) prototypeColors(true) else LocalPrototypeColors.current
     return when (status.tone) {
-        ConnectionTone.Neutral -> if (light) Color(0xFF63636B) else Color(0xFF98989E)
-        ConnectionTone.Progress -> if (light) Color(0xFF005AC1) else Color(0xFF0A84FF)
-        ConnectionTone.Warning -> if (light) Color(0xFF986224) else Color(0xFFFFD18A)
-        ConnectionTone.Success -> if (light) Color(0xFF25845F) else Color(0xFF6ED5B3)
-        ConnectionTone.Failure -> if (light) Color(0xFFC3414D) else Color(0xFFFF9A9F)
+        ConnectionTone.Neutral -> c.muted
+        ConnectionTone.Progress -> c.accent
+        ConnectionTone.Warning -> c.warning
+        ConnectionTone.Success -> c.good
+        ConnectionTone.Failure -> c.danger
     }
 }
 internal fun connectionGlyph(status: ConnectionStatus) = when (status.tone) {
@@ -55,12 +55,12 @@ internal fun connectionGlyph(status: ConnectionStatus) = when (status.tone) {
 @Composable fun ConnectionSummary(status: ConnectionStatus, method: ConnectionMethod, modifier: Modifier = Modifier, details: String? = null, showMethod: Boolean = true) {
     val color = connectionColor(status)
     val muted = connectionColor(ConnectionStatus.Disconnected)
-    FlowRow(modifier.semantics { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(modifier.semantics { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related), verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
             QtIcon(connectionGlyph(status), color = color, size = 16.dp)
-            Text(status.label, color = color, fontSize = 14.sp, lineHeight = 22.sp)
+            Text(status.label, color = color, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
         }
-        if (showMethod) Text("方式  ${method.label}", color = muted, fontSize = 14.sp, lineHeight = 22.sp)
-        if (details != null) Text(details, color = muted, fontSize = 12.sp, lineHeight = 18.sp)
+        if (showMethod) Text("方式  ${method.label}", color = muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
+        if (details != null) Text(details, color = muted, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight)
     }
 }

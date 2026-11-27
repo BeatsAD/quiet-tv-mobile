@@ -144,7 +144,7 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
         selected = selected.filter { it in ids }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(QtSpacing.Content), verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         CurrentTelevision(state, manage)
         QtHeading(
             when (page) {
@@ -410,7 +410,7 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
 @Composable
 private fun ChildSelection(title: String, selected: Boolean, enabled: Boolean, radio: Boolean, onSelect: () -> Unit) {
     val c = LocalPrototypeColors.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, enabled, role = if (radio) Role.RadioButton else Role.Checkbox, onClick = onSelect).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, enabled, role = if (radio) Role.RadioButton else Role.Checkbox, onClick = onSelect).padding(QtSpacing.Related), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         Canvas(Modifier.size(24.dp)) {
             val edge = if (selected) c.accent else c.muted
             if (radio) {
@@ -428,7 +428,7 @@ private fun ChildSelection(title: String, selected: Boolean, enabled: Boolean, r
 @Composable
 private fun ChildSubjectGrid(selected: List<String>, onSelect: (String) -> Unit) {
     childSubjects.chunked(3).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
             row.forEach { subject -> Box(Modifier.weight(1f)) { QtButton(subject, secondary = subject !in selected) { onSelect(subject) } } }
             repeat(if (row.size == 1) 1 else 3 - row.size) { Spacer(Modifier.weight(1f)) }
         }

@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
 
-@Composable fun AiScreens(route:String,state:AssistantState,model:AssistantViewModel,go:(String)->Unit,onHandoff:(AiHomeHandoff)->Unit,onFloat:()->Unit) {
+@Composable fun AiScreens(route:String,state:AssistantState,model:AssistantViewModel,go:(String)->Unit,onHandoff:(AiHomeHandoff)->Unit) {
     val ai=state.ai;val c=LocalPrototypeColors.current
     val confirmation=LocalConfirmation.current
     val editorExit=LocalEditorExit.current
@@ -49,7 +49,7 @@ import home.quiet.mobile.task.*
         QtGap()
         QtField("API Key（模型密钥）",key,{key=it},if(savedKey) "留空保留已保存的密钥" else "请输入 API Key",transformation=PasswordVisualTransformation())
         QtGap(QtSpacing.Text)
-        Text(if(key.isNotEmpty()) "待保存" else if(savedKey) "已保存" else "未设置",color=c.muted,fontSize=13.sp,lineHeight=20.sp)
+        Text(if(key.isNotEmpty()) "待保存" else if(savedKey) "已保存" else "未设置",color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
         if(addressChanged) { QtGap(QtSpacing.Related); QtNotice("服务地址已更改，请填写对应的模型密钥。") }
         QtGap(QtSpacing.Related)
         QtNotice("支持流式 Chat Completions；协助安装配置还需模型支持工具调用。")
@@ -69,27 +69,27 @@ import home.quiet.mobile.task.*
             val submitted=searchKey;model.saveSearchKey(submitted){if(searchKey==submitted)searchKey=""}
         }
         if(ai.hasSearchKey)QtTextButton("移除此手机的搜索凭据",enabled=!ai.busy && !ai.saving,onClick=model::clearSearchKey)
-        if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=12.dp))
+        if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight,modifier=Modifier.padding(top=QtSpacing.Related))
     } else {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(QtSpacing.Related)) {
             QtIconBox(Glyph.Ai)
-            Column { Text("一起把电视设置好",color=c.ink,fontSize=23.sp,lineHeight=30.sp,fontWeight=FontWeight.Bold);ai.config?.model?.let { Text(it,color=c.muted,fontSize=12.sp,lineHeight=18.sp,modifier=Modifier.padding(top=8.dp)) } }
+            Column { Text("一起把电视设置好",color=c.ink,fontSize = QtType.Title2.fontSize,lineHeight = QtType.Title2.lineHeight,fontWeight=FontWeight.Bold);ai.config?.model?.let { Text(it,color=c.muted,fontSize = QtType.Title2.fontSize,lineHeight = QtType.Title2.lineHeight,modifier=Modifier.padding(top=QtSpacing.Text)) } }
         }
         QtGap()
         QtNotice("AI 为可选能力，可通过内置任务直接研究安装、接管和应用问题。写入仍需确认。")
         AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Installation,onHandoff)
         QtGap()
-        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            QtIcon(Glyph.Ai);Column { Text(if(ai.answer.isEmpty()) "你想先做什么？" else "这是模型的建议",color=c.ink,fontWeight=FontWeight.SemiBold,fontSize=16.sp,lineHeight=24.sp)
-                if(ai.answer.isNotEmpty()) Text(ai.answer,color=c.muted,fontSize=14.sp,lineHeight=22.sp,modifier=Modifier.padding(top=8.dp))
+        Row(horizontalArrangement=Arrangement.spacedBy(QtSpacing.Related)) {
+            QtIcon(Glyph.Ai);Column { Text(if(ai.answer.isEmpty()) "你想先做什么？" else "这是模型的建议",color=c.ink,fontWeight=FontWeight.SemiBold,fontSize = QtType.Callout.fontSize,lineHeight = QtType.Callout.lineHeight)
+                if(ai.answer.isNotEmpty()) Text(ai.answer,color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight,modifier=Modifier.padding(top=QtSpacing.Text))
             }
         }
         val homePrompt=if(state.setup?.complete==true) "查看设置结果" else if(state.setup?.configured==true) "继续验证 QuietTV" else if(state.setup!=null) "继续配置 QuietTV" else "帮我安装 QuietTV"
         QtGap()
-        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement=Arrangement.spacedBy(QtSpacing.Text)) {
             listOf(homePrompt,"这个应用可以停用吗？","分析连接失败").forEach { value->
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(9.dp)).background(c.surface).border(1.dp,c.line,RoundedCornerShape(9.dp)).clickable {question=value}.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Text(value,Modifier.weight(1f),color=c.ink,fontSize=13.sp,lineHeight=20.sp);QtIcon(Glyph.Right,color=c.ink,size=17.dp)
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(9.dp)).background(c.surface).border(1.dp,c.line,RoundedCornerShape(9.dp)).clickable {question=value}.padding(QtSpacing.Related),verticalAlignment=Alignment.CenterVertically) {
+                    Text(value,Modifier.weight(1f),color=c.ink,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight);QtIcon(Glyph.Right,color=c.ink,size=17.dp)
                 }
             }
         }
@@ -103,8 +103,8 @@ import home.quiet.mobile.task.*
             if(ai.config==null || !ai.hasKey) go("ai-settings") else {context=model.aiContext(includeApp);requestKey=state.device?.key;requestRevision=state.operationRevision;requestTools=allowTools;prompt=question}
         }
         if(ai.busy) { QtGap(QtSpacing.Related); QtTextButton("停止本次请求",onClick=model::stopAi) }
-        if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=12.dp))
-        if(ai.usage.isNotEmpty()) { QtGap(QtSpacing.Text); Text(ai.usage,color=c.muted,fontSize=12.sp,lineHeight=18.sp) }
+        if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight,modifier=Modifier.padding(top=QtSpacing.Related))
+        if(ai.usage.isNotEmpty()) { QtGap(QtSpacing.Text); Text(ai.usage,color=c.muted,fontSize = QtType.Caption.fontSize,lineHeight = QtType.Caption.lineHeight) }
         ai.handoff?.let { request ->
             QtGap(QtSpacing.Related)
             QtButton(request.tool.title,enabled=request.matches(state)) { onHandoff(request) }
@@ -123,10 +123,10 @@ import home.quiet.mobile.task.*
         QtGap(QtSpacing.Related)
         QtGroup {QtRow("模型设置",value=if(ai.config==null || !ai.hasKey) "未配置" else null,icon=Glyph.Settings,last=true,onClick={go("ai-settings")})}
         QtGap(QtSpacing.Related)
-        QtTextButton("收为应用内小浮窗",onClick=onFloat)
+
     }
     if(context!=null) QtSheet("预览本次模型请求","发送到 ${ai.config?.destination.orEmpty()}  模型 ${ai.config?.model.orEmpty()}。由该服务处理，可能产生费用。",{context=null}) {
-        Text("$prompt\n\n${context.orEmpty()}",color=c.ink,fontSize=14.sp,lineHeight=22.sp)
+        Text("$prompt\n\n${context.orEmpty()}",color=c.ink,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
         QtGap(QtSpacing.Related)
         QtNotice("未附加截图、文件、完整应用列表或设备地址。请勿在问题中输入访问凭据。")
         if(requestTools) { QtGap(QtSpacing.Related); QtNotice("本次最多十二轮模型，可读取当前任务现场、按已配置能力联网检索并准备方案。核对结果会发送给同一模型服务；电视写入与实际观察由你确认。") }

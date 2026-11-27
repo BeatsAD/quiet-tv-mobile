@@ -13,11 +13,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,6 +50,10 @@ import java.io.File
     var pickerKey by rememberSaveable { mutableStateOf("") }
     var preparing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var fileMode by rememberSaveable(state.device?.key, state.device?.user) { mutableStateOf("adb") }
+    var sort by rememberSaveable { mutableStateOf("名称") }
+    val showTime = fileMode != "grid" || !state.tvBridge.connected
+    val activeSort = if (!showTime && sort == "时间") "名称" else sort
     val send = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             preparing = true
@@ -50,13 +64,13 @@ import java.io.File
             preparing = false
         }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f)) { QtHeading("文件", "电视目录与 2.1.1 共享浏览") }
-        Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = history).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-            Text("传输记录", color = c.accent, fontSize = 14.sp, lineHeight = 22.sp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
+        QtMenu("排序", if (showTime) listOf("名称", "大小", "时间") else listOf("名称", "大小"), activeSort) { sort = it }
+        Spacer(Modifier.weight(1f))
+        Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = history).padding(horizontal = QtSpacing.Text), contentAlignment = Alignment.Center) {
+            Text("传输记录", color = c.accent, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
         }
     }
-    var fileMode by rememberSaveable { mutableStateOf("adb") }
     if (state.tvBridge.connected && state.tvBridge.frame != null) {
         QtGap(QtSpacing.Text)
         QtSegments(listOf("ADB 目录", "已接收", "本地 / U 盘"), when (fileMode) { "received" -> "已接收"; "grid" -> "本地 / U 盘"; else -> "ADB 目录" }) { chosen ->
@@ -79,7 +93,7 @@ import java.io.File
                 }
             }
             if (fileMode == "received") {
-                val received = filesDomain.optJSONArray("receivedFiles")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
+                val received = sortedBridgeFiles(frame, "receivedFiles", activeSort)
                 if (received.isEmpty()) QtEmpty("暂无已接收文件", "发送到电视的文件会显示在这里。", illustration = EmptyIllustration.Folder)
                 else received.forEach { item ->
                     val id = item.optString("id")
@@ -87,12 +101,18 @@ import java.io.File
                     val isApk = name.endsWith(".apk", true)
                     QtGroup {
                         QtRow(name, detail = formatSize(item.optLong("bytes")), icon = if (isApk) Glyph.Package else Glyph.File)
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Text)) {
                             if (isApk) Box(Modifier.weight(1f)) {
                                 QtTextButton("在电视安装", enabled = !syncing) { model.bridgeApply("files", "install", id) }
                             }
                             Box(Modifier.weight(1f)) {
-                                QtTextButton("删除", danger = true, enabled = !syncing) { model.bridgeApply("files", "remove", id, fullRefresh = true) }
+                                QtTextButton("删除", danger = true, enabled = !syncing) {
+                                    confirmation.ask(ConfirmationContent("删除接收文件？", confirmationDevice(state) + ("文件" to name),
+                                        "删除后无法从电视接收箱恢复。", "删除", tone = ConfirmationTone.Danger),
+                                        { it.matchesConfirmation(state) && it.tvBridge.frame?.domainRevision("files") == frame.domainRevision("files") }) {
+                                        model.bridgeApply("files", "remove", id, fullRefresh = true)
+                                    }
+                                }
                             }
                         }
                     }
@@ -102,7 +122,7 @@ import java.io.File
                 QtButton("发送文件到电视（2.1.1 接收箱）", enabled = !syncing) { bridgeSend.launch(arrayOf("*/*")) }
             } else {
                 var browseSource by rememberSaveable { mutableStateOf("usb") }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
                     Box(Modifier.weight(1f)) {
                         QtButton("U 盘", secondary = browseSource != "usb", enabled = !syncing) {
                             browseSource = "usb"
@@ -117,32 +137,32 @@ import java.io.File
                     }
                 }
                 QtGap(QtSpacing.Related)
-                val folderName = filesDomain.optString("browseFolder", "")
-                val parentId = filesDomain.optString("browseParent", "")
-                if (folderName.isNotBlank()) Text("当前位置  $folderName", fontSize = 12.sp, color = c.muted)
-                if (parentId.isNotBlank()) {
+                val folderName = filesDomain.optString("fileFolder")
+                val parentId = filesDomain.optString("fileParent")
+                if (folderName.isNotBlank()) Text("当前位置  $folderName", fontSize = QtType.Caption.fontSize, color = c.muted)
+                if (filesDomain.optString("fileFolderId").isNotBlank()) {
                     QtGap(QtSpacing.Text)
                     QtRow("返回上一级", icon = Glyph.Up, last = true, enabled = !syncing, onClick = {
                         model.bridgeApply("files", "browse", org.json.JSONObject().put("source", browseSource).put("id", parentId), fullRefresh = true)
                     })
                 }
-                val entries = filesDomain.optJSONArray("browseEntries")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
+                val entries = sortedBridgeFiles(frame, "sourceFiles", activeSort)
                 QtGap(QtSpacing.Related)
                 if (entries.isEmpty()) {
-                    QtEmpty(if (filesDomain.optString("browseStatus") == "permission") "需在电视授予目录权限" else "目录为空或未检测到 U 盘", "可切换本地存储或 ADB 目录浏览。", illustration = EmptyIllustration.Folder)
+                    QtEmpty(if (filesDomain.optString("fileBrowseStatus") == "permission") "需在电视授予目录权限" else "目录为空或未检测到 U 盘", "可切换本地存储或 ADB 目录浏览。", illustration = EmptyIllustration.Folder)
                 } else {
                     entries.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
                             pair.forEach { entry ->
                                 val isDir = entry.optBoolean("directory")
                                 val id = entry.optString("id")
                                 Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(c.surface)
                                     .clickable(enabled = !syncing) {
                                         if (isDir) model.bridgeApply("files", "browse", org.json.JSONObject().put("source", browseSource).put("id", id), fullRefresh = true)
-                                    }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    }.padding(QtSpacing.Related), verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
                                     QtIconBox(if (isDir) Glyph.Files else if (entry.optString("name").endsWith(".apk", true)) Glyph.Package else Glyph.File, size = 34.dp)
-                                    Text(entry.optString("name"), fontSize = 14.sp, maxLines = 2, color = c.ink)
-                                    Text(if (isDir) "文件夹" else formatSize(entry.optLong("bytes")), fontSize = 11.sp, color = c.muted)
+                                    Text(entry.optString("name"), fontSize = QtType.Footnote.fontSize, maxLines = 2, color = c.ink)
+                                    Text(if (isDir) "文件夹" else formatSize(entry.optLong("bytes")), fontSize = QtType.Caption.fontSize, color = c.muted)
                                 }
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -159,22 +179,27 @@ import java.io.File
     BackHandler(canBrowse && parent != null) { parent?.let { model.readFiles(it) } }
     val parts = state.fileDirectory.split('/').filter { it.isNotEmpty() }
     QtGap(QtSpacing.Text)
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
         (listOf("电视根目录" to "/") + parts.mapIndexed { i, part -> part to "/${parts.take(i + 1).joinToString("/")}" }).forEachIndexed { i, (label, path) ->
-            if (i > 0) Text("/", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically))
-            Box(Modifier.heightIn(min = 48.dp).clickable(enabled = canBrowse, role = Role.Button) { model.readFiles(path) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                Text(label, color = if (path == state.fileDirectory) c.muted else c.accent, fontSize = 12.sp, lineHeight = 18.sp)
+            if (i > 0) Text("/", color = c.muted, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight, modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically))
+            Box(Modifier.heightIn(min = 48.dp).clickable(enabled = canBrowse, role = Role.Button) { model.readFiles(path) }.padding(horizontal = QtSpacing.Text), contentAlignment = Alignment.Center) {
+                Text(label, color = if (path == state.fileDirectory) c.muted else c.accent, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight)
             }
         }
     }
-    if (state.device == null) { QtGap(QtSpacing.Section); QtEmpty("电视未连接", "连接后查看电视文件。", illustration = EmptyIllustration.Connection) }
-    else {
+    if (state.device != null) {
         QtGap()
         QtButton(if (state.busy) state.phase else "读取电视目录", secondary = true, enabled = !state.busy, onClick = { model.readFiles() })
         Spacer(Modifier.height(12.dp))
         parent?.let { QtRow("返回上一级", it, icon = Glyph.Up, last = true, enabled = canBrowse, onClick = { model.readFiles(it) }) }
         if (state.filesRead && state.files.isEmpty()) { QtGap(QtSpacing.Related); QtEmpty("文件夹为空", illustration = EmptyIllustration.Folder) }
-        QtGroup { state.files.forEachIndexed { i, file -> QtRow(file.name, if (file.directory || file.symbolicLink) null else formatSize(file.bytes), value = if (file.directory) "文件夹" else if (file.symbolicLink) "链接" else if (!file.regular) "只读" else null,
+        val ordered = state.files.sortedWith(compareByDescending<RemoteFile> { it.directory }.then(
+            when (sort) {
+                "大小" -> compareByDescending { it.bytes }
+                "时间" -> compareByDescending { it.modified }
+                else -> compareBy { it.name.lowercase() }
+            }))
+        QtGroup { ordered.forEachIndexed { i, file -> QtRow(file.name, if (file.directory || file.symbolicLink) null else formatSize(file.bytes), value = if (file.directory) "文件夹" else if (file.symbolicLink) "链接" else if (!file.regular) "只读" else null,
             icon = if (file.directory || file.symbolicLink) Glyph.Files else if (file.name.endsWith(".apk", true)) Glyph.Package else if (file.name.substringAfterLast('.').lowercase() in listOf("jpg", "jpeg", "png", "webp")) Glyph.Image else Glyph.Record,
             minHeight = 68.dp, last = i == state.files.lastIndex, onClick = if (canBrowse) ({
                 if (file.directory || file.symbolicLink) model.readFiles(file.path) else open(file, state.device.key)
@@ -183,14 +208,26 @@ import java.io.File
     QtGap(if (state.device == null || state.filesRead && state.files.isEmpty()) QtSpacing.Section else QtSpacing.Content)
     if (state.device == null) QtButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
     else QtButton(if (preparing) "正在读取手机文件" else "发到电视", enabled = state.device.uniqueIdentity && !state.busy && !preparing) { pickerKey = state.device.key; send.launch(arrayOf("*/*")) }
-    if (state.fileDirectory != RemotePaths.DOWNLOAD) Text("文件发送至 /sdcard/Download", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
+    if (state.fileDirectory != RemotePaths.DOWNLOAD) Text("文件发送至 /sdcard/Download", color = c.muted, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text))
     if (state.busy) { QtGap(QtSpacing.Related); QtTextButton("停止任务并断开连接") { confirmation.stopTask(state, model) } }
     FileTransferNotice(state)
     if (state.device?.uniqueIdentity == false) { QtGap(QtSpacing.Related); QtNotice("缺少稳定设备标识，当前保持只读。") }
-    error?.let { QtGap(QtSpacing.Text); Text(it, color = c.danger, fontSize = 14.sp, lineHeight = 22.sp) }
+    error?.let { QtGap(QtSpacing.Text); Text(it, color = c.danger, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight) }
  }
+internal fun sortedBridgeFiles(frame: home.quiet.mobile.personal.TvBridgeFrame, key: String, sort: String): List<org.json.JSONObject> {
+    val files = frame.domain("files").optJSONArray(key) ?: return emptyList()
+    val byName = compareBy<org.json.JSONObject> { it.optString("name").lowercase() }
+    val order = when (sort) {
+        "大小" -> compareByDescending<org.json.JSONObject> { it.optLong("bytes") }.then(byName)
+        "时间" -> compareByDescending<org.json.JSONObject> { it.optLong("created") }.then(byName)
+        else -> byName
+    }
+    return (0 until files.length()).mapNotNull(files::optJSONObject)
+        .sortedWith(compareByDescending<org.json.JSONObject> { it.optBoolean("directory") }.then(order))
+}
+
 @Composable fun FileTransfersScreen(state: AssistantState) {
-    QtHeading("传输记录")
+
     val records = state.records.filter { it.kind in listOf("PUSH_FILE", "PULL_FILE", "DELETE_FILE") }
     QtGap(if (records.isEmpty()) QtSpacing.Section else QtSpacing.Content)
     if (records.isEmpty()) QtEmpty("暂无传输记录", illustration = EmptyIllustration.Records)
@@ -215,8 +252,8 @@ import java.io.File
     val canDelete = enabled && state.device?.uniqueIdentity == true
     Box(Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)).background(c.surface), contentAlignment = Alignment.Center) { QtIcon(Glyph.File, size = 38.dp) }
     QtGap()
-    Text(file.name, color = c.ink, fontSize = 23.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
-    Text(formatSize(file.bytes), color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
+    Text(file.name, color = c.ink, fontSize = QtType.Title2.fontSize, lineHeight = QtType.Title2.lineHeight, fontWeight = FontWeight.SemiBold)
+    Text(formatSize(file.bytes), color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text, bottom = QtSpacing.Content))
     QtRow("位置", detail = file.path, last = true)
     if (!supported) { QtGap(QtSpacing.Related); QtNotice("此位置仅支持浏览和查看文件信息。"); return }
     QtGap()
@@ -236,17 +273,18 @@ import java.io.File
         }
     }
 }
-@Composable fun RemoteControlScreen(state: AssistantState, model: AssistantViewModel) {
+@Composable fun RemoteControlScreen(state: AssistantState, model: AssistantViewModel, connect: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
-    var text by rememberSaveable { mutableStateOf("") }
-    QtHeading(detail = "${state.device?.model ?: "尚未连接电视"}  方向、HOME、返回与文字输入")
-    QtGap()
-    Text(state.feedback ?: if (state.busy) state.phase else "点击按键后，请在电视上观察效果。", color = c.muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.fillMaxWidth())
+    var entry by rememberSaveable(state.device?.key, state.device?.user) { mutableStateOf(false) }
+    var power by rememberSaveable(state.device?.key) { mutableStateOf(false) }
+    if (entry) TextEntrySheet(state, model) { entry = false }
+    if (power) PowerMenu(state, model, { power = false }, { power = false; connect() })
+    if (state.device == null) QtButton("连接电视", onClick = connect)
     val enabled = state.device?.uniqueIdentity == true && !state.busy
     QtGap()
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
         RemoteButton("向上", Glyph.Up, enabled) { model.sendKey(RemoteKey.Up) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
             RemoteButton("向左", Glyph.Left, enabled) { model.sendKey(RemoteKey.Left) }
             RemoteButton("确定", Glyph.Check, enabled) { model.sendKey(RemoteKey.Select) }
             RemoteButton("向右", Glyph.Right, enabled) { model.sendKey(RemoteKey.Right) }
@@ -260,7 +298,7 @@ import java.io.File
         QtRow("菜单", icon = Glyph.Menu, enabled = enabled, last = true, onClick = { model.sendKey(RemoteKey.Menu) })
     }
     QtGap(QtSpacing.Related)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         Column(Modifier.weight(1f)) { QtButton("音量 −", secondary = true, enabled = enabled) { model.sendKey(RemoteKey.VolumeDown) } }
         Column(Modifier.weight(1f)) { QtButton("音量 +", secondary = true, enabled = enabled) { model.sendKey(RemoteKey.VolumeUp) } }
     }
@@ -270,25 +308,52 @@ import java.io.File
         val maxVol = audio.optInt("maximum", 15).coerceAtLeast(1)
         val curVol = audio.optInt("volume", 0)
         QtGroup {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Row { Text("实时音量调节", Modifier.weight(1f), color = c.ink, fontSize = 15.sp); Text("$curVol / $maxVol", color = c.muted, fontSize = 13.sp) }
+            Column(Modifier.padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Text)) {
+                Row { Text("实时音量调节", Modifier.weight(1f), color = c.ink, fontSize = QtType.Subhead.fontSize); Text("$curVol / $maxVol", color = c.muted, fontSize = QtType.Subhead.fontSize) }
                 QtGap(QtSpacing.Text)
                 QtRangeSlider("电视音量", curVol, 0, maxVol, 1) { model.bridgeApply("audio", "volume", it) }
             }
         }
     }
     QtGap()
-    QtField("输入文字", text, { text = it.take(200) }, "在电视已选中的输入框中发送")
+    RemoteExtras(state, model)
     QtGap()
-    QtButton("发送文字", enabled = enabled && text.isNotBlank()) { model.sendText(text) }
-    QtGap(QtSpacing.Related)
-    QtNotice("支持英文、数字与符号，暂不支持中文。")
+    QtGroup {
+        QtRow("电源", enabled = enabled, onClick = { power = true })
+        QtRow("输入文字", enabled = enabled, last = true, onClick = { entry = true })
+    }
     if (state.device?.uniqueIdentity == false) { QtGap(QtSpacing.Related); QtNotice("缺少稳定设备标识，当前保持只读。") }
 }
 @Composable private fun RemoteButton(label: String, icon: Glyph, enabled: Boolean, action: () -> Unit) {
     val c = LocalPrototypeColors.current
-    Box(Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(16.dp))
-        .clickable(enabled, role = Role.Button, onClick = action).semantics { contentDescription = label }, contentAlignment = Alignment.Center) { QtIcon(icon, color = if (enabled) c.accent else c.muted) }
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val active by rememberUpdatedState(enabled)
+    val press by rememberUpdatedState(action)
+    Box(Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(c.surface)
+        .semantics { contentDescription = label; role = Role.Button
+            if (!enabled) disabled()
+            onClick { if (active) press(); active }
+        }.pointerInput(label) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                if (!active) return@awaitEachGesture
+                down.consume()
+                var repeated = false
+                val repeat = scope.launch {
+                    delay(viewConfiguration.longPressTimeoutMillis)
+                    while (true) {
+                        if (active) { repeated = true; haptics.performHapticFeedback(HapticFeedbackType.LongPress); press() }
+                        delay(180)
+                    }
+                }
+                try {
+                    val up = waitForUpOrCancellation()
+                    if (up != null && !repeated && active) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); press() }
+                    up?.consume()
+                } finally { repeat.cancel() }
+            }
+        }, contentAlignment = Alignment.Center) { QtIcon(icon, color = if (enabled) c.accent else c.muted) }
 }
 @Composable fun ScreenshotScreen(state: AssistantState, model: AssistantViewModel, connect: () -> Unit) {
     val c = LocalPrototypeColors.current
@@ -307,7 +372,7 @@ import java.io.File
     }
     if (bitmap != null) {
         Image(bitmap!!.asImageBitmap(), "已读取的电视截图", Modifier.fillMaxWidth().aspectRatio(bitmap!!.width.toFloat() / bitmap!!.height), contentScale = ContentScale.Fit)
-        Text("读取时间  ${recordTime(capture!!.createdAt)}", color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
+        Text("读取时间  ${recordTime(capture!!.createdAt)}", color = c.muted, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text))
     } else if (state.device == null) QtEmpty("电视未连接", "连接后获取电视画面。", illustration = EmptyIllustration.Connection)
     else QtEmpty("尚未获取电视画面", "获取一次当前电视画面。", illustration = EmptyIllustration.Media)
     QtGap(if (bitmap == null) QtSpacing.Section else QtSpacing.Content)

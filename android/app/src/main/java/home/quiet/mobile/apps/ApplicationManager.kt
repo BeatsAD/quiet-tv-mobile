@@ -71,6 +71,11 @@ class ApplicationManager(private val context: Context, private val policy: Packa
             session.startApplication(launcher, device.user, device.api)
             return read(session, device, pkg, controls::checkActive)
         }
+        if (action == AppAction.CLEAR_CACHE) {
+            controls(pkg, current.state.json(), "PackageManager 确认仅清理缓存")
+            session.clearCache(pkg, device.user)
+            return read(session, device, pkg, controls::checkActive)
+        }
         if (action == AppAction.STOP) {
             controls(pkg, current.state.json(), "stopped=true")
             session.stopApplication(pkg, device.user, device.api); controls.checkActive()

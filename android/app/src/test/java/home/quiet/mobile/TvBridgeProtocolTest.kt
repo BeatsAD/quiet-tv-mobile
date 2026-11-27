@@ -72,6 +72,19 @@ class TvBridgeProtocolTest {
         assertTrue(merged.bool("child", "childEnabled"))
     }
 
+    @Test fun receivedAndSourceFilesUseTelevisionKeysAndKeepFoldersFirst() {
+        fun item(name: String, size: Int, time: Int, folder: Boolean = false) =
+            JSONObject().put("name", name).put("bytes", size).put("created", time).put("directory", folder)
+        val entries = JSONArray(listOf(item("B", 1, 30), item("A", 90, 2), item("Z", 0, 0, true)))
+        val files = JSONObject().put("sourceFiles", entries).put("receivedFiles", entries)
+        val frame = TvBridgeFrame("", "", "", 0, JSONObject().put("files", files), JSONObject(), JSONObject())
+        fun names(key: String, order: String) = home.quiet.mobile.ui.sortedBridgeFiles(frame, key, order)
+            .map { it.getString("name") }
+        assertEquals(listOf("Z", "A", "B"), names("sourceFiles", "大小"))
+        assertEquals(listOf("Z", "B", "A"), names("receivedFiles", "时间"))
+        assertTrue(names("missing", "名称").isEmpty())
+    }
+
     @Test fun adbStreamIgnoresLargeBurstOfStaleCloseEchoesFromPreviousLargeStream() {
         val incoming = ArrayDeque<AdbPacket>().apply {
             repeat(90) { addLast(AdbPacket(AdbPacket.CLSE, 0, 1)) }

@@ -27,6 +27,40 @@ import home.quiet.mobile.task.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@Composable internal fun AppActionsSheet(state: AssistantState, model: AssistantViewModel, pkg: String, close: () -> Unit) {
+    val detail = state.appDetails?.takeIf { it.state.packageName == pkg && it.deviceKey == state.device?.key && it.user == state.device.user }
+    val confirmation = LocalConfirmation.current
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri ->
+        if (uri != null && detail != null) model.exportApk(uri, pkg, detail.deviceKey)
+        close()
+    }
+    QtSheet(detail?.archive?.label ?: pkg, "", close) {
+        if (detail == null) {
+            QtNotice(state.error ?: if (state.busy) "正在核对应用" else "请重新读取应用")
+            if (!state.busy && state.device != null) QtTextButton("重新读取") { model.readApp(pkg) }
+        } else {
+            val actions = listOf(AppAction.OPEN, AppAction.DISABLE, AppAction.UNINSTALL, AppAction.EXPORT)
+                .filter { it in detail.eligibility.allowed && (it != AppAction.OPEN || !detail.archive?.launchers.isNullOrEmpty()) }
+            if (actions.isEmpty()) QtNotice(detail.eligibility.reasons.joinToString("  ").ifBlank { "当前应用无可用操作" })
+            QtGroup { actions.forEach { action ->
+                QtRow(actionLabel(action), danger = action == AppAction.UNINSTALL, enabled = !state.busy,
+                    last = action == actions.last(), onClick = {
+                        when (action) {
+                            AppAction.EXPORT -> export.launch("${pkg}_${detail.state.versionCode}.apk")
+                            AppAction.OPEN -> { close(); model.changeApp(action) }
+                            else -> {
+                                close()
+                                confirmation.ask(ConfirmationContent("${actionLabel(action)}？", confirmationDevice(state) + ("目标应用" to pkg),
+                                    actionExplanation(action), actionLabel(action), tone = ConfirmationTone.Warning),
+                                    { it.matchesConfirmation(state) && it.appDetails == detail }) { model.changeApp(action) }
+                            }
+                        }
+                    })
+            } }
+        }
+    }
+}
+
 @Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit, connect: () -> Unit = {}, performance: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
     val detail = state.appDetails?.takeIf { it.state.packageName == pkg && it.deviceKey == state.device?.key }
@@ -48,10 +82,10 @@ import kotlinx.coroutines.withContext
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri -> if (uri != null) model.exportApk(uri, exportPkg, exportKey) }
     val archive = detail?.archive ?: changes.firstOrNull()?.backup
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(bottom = QtSpacing.Content), horizontalAlignment = Alignment.CenterHorizontally) {
         ArchiveIcon(archive?.path, 62.dp); QtGap()
-        Text(archive?.label ?: changes.firstOrNull()?.label ?: pkg, color = c.ink, fontSize = 25.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-        Text(pkg, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
+        Text(archive?.label ?: changes.firstOrNull()?.label ?: pkg, color = c.ink, fontSize = QtType.Title2.fontSize, lineHeight = QtType.Title2.lineHeight, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+        Text(pkg, color = c.muted, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text))
     }
     changes.firstOrNull { it.status == "PLANNED" }?.let { pending ->
         QtNotice("上次指令可能已经发出，需重新读取现场。核对不会重发停用或卸载。", true)
@@ -102,6 +136,7 @@ import kotlinx.coroutines.withContext
         PerformanceBaselinePrompt(state,performance)
         Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         if (AppAction.OPEN in actions && archive?.launchers?.isNotEmpty() == true) QtButton("打开应用", enabled = enabled) { confirm(AppAction.OPEN) }
+        if (AppAction.CLEAR_CACHE in actions) QtButton("清除缓存", secondary = true, enabled = enabled) { confirm(AppAction.CLEAR_CACHE) }
         if (AppAction.STOP in actions) QtButton("结束运行", secondary = true, enabled = enabled) { confirm(AppAction.STOP) }
         if (AppAction.DISABLE in actions) QtButton("停用此应用", secondary = true, enabled = enabled) { confirm(AppAction.DISABLE) }
         if (AppAction.ENABLE in actions) QtButton("启用此应用", secondary = true, enabled = enabled) { confirm(AppAction.ENABLE) }
@@ -120,34 +155,35 @@ import kotlinx.coroutines.withContext
         QtGap()
         QtButton("从 APK 副本重新安装", enabled = enabled) { model.prepareAppRecovery(last.id); install() }
     }
+    val actions = bridgeApp?.optJSONArray("actions")
     if (state.tvBridge.connected && bridgeFrame != null) {
-        val syncing = state.tvBridge.syncing
-        val inDock = pkg in bridgeFrame.list("dock", "dockApps")
-        val hidden = bridgeApp?.optBoolean("hidden", false) == true
-        QtGap(QtSpacing.Section); QtSection("QuietTV 2.1.1 桌面设置"); QtGap(QtSpacing.Text)
+        val available = actions?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
+        QtGap(QtSpacing.Section); QtSection("桌面设置"); QtGap(QtSpacing.Text)
+        val editable = enabled && !state.tvBridge.syncing
         QtGroup {
-            QtRow("重命名应用", value = bridgeApp?.optString("customName").orEmpty().ifBlank { "默认名称" }, enabled = !syncing, onClick = { renameSheet = true })
-            QtRow(if (inDock) "从首页 Dock 移出" else "添加到首页 Dock", enabled = !syncing, onClick = {
-                model.bridgeApply("apps", if (inDock) "dockRemove" else "dockAdd", pkg, fullRefresh = true)
-            })
-            QtRow(if (hidden) "在桌面恢复显示" else "在桌面隐藏应用", enabled = !syncing, onClick = {
-                model.bridgeApply("apps", if (hidden) "show" else "hide", pkg, fullRefresh = true)
-            })
-            QtRow("设为开机自启应用", enabled = !syncing, onClick = {
-                model.bridgeApply("apps", "boot", pkg, fullRefresh = true)
-            })
-            QtRow("上传自定义封面", enabled = !syncing, onClick = { coverPicker.launch(arrayOf("image/*")) })
-            QtRow("恢复默认封面", last = true, enabled = !syncing, onClick = {
-                model.bridgeApply("apps", "restoreCover", pkg, fullRefresh = true)
-            })
+            if (actions == null) QtRow("读取桌面应用", enabled = editable, onClick = { model.bridgeApply("apps", "refresh", true, true) })
+            available.filter { it.optString("id") in setOf("rename","cover","hide","show","dockAdd","dockRemove","boot","restoreCover") }
+                .forEach { item ->
+                    val id = item.getString("id")
+                    val reason = item.optString("reason")
+                    QtRow(item.getString("title"), value = reason.takeIf(String::isNotEmpty), enabled = editable && reason.isEmpty(), onClick = {
+                        when (id) {
+                            "rename" -> { renameDraft = bridgeApp?.optString("customName").orEmpty(); renameSheet = true }
+                            "cover" -> coverPicker.launch(arrayOf("image/*"))
+                            else -> model.bridgeApply("apps", id, org.json.JSONObject().put("package", pkg), fullRefresh = true)
+                        }
+                    })
+                }
         }
     }
-    if (renameSheet) QtSheet("重命名应用", "留空将恢复应用原始名称。", { renameSheet = false }) {
-        QtField("显示名称", renameDraft, { renameDraft = it.take(40) }, "输入自定义应用名", framed = true)
+    if (renameSheet) QtSheet("重命名应用", "留空恢复原名。", { renameSheet = false }) {
+        QtField("显示名称", renameDraft, { renameDraft = it.take(40) }, "输入名称", framed = true)
         QtGap()
-        QtButton("保存到电视", enabled = !state.tvBridge.syncing) {
-            model.bridgeApply("apps", "rename", org.json.JSONObject().put("package", pkg).put("name", renameDraft.trim()), fullRefresh = true)
-            renameSheet = false
+        QtButton("保存", enabled = !state.tvBridge.syncing && enabled) {
+            model.bridgeApply("apps", "renameApp", org.json.JSONObject().put("package", pkg)
+                .put("expectedAlias", bridgeApp?.optString("customName").orEmpty()).put("name", renameDraft.trim()), fullRefresh = true) {
+                renameSheet = false
+            }
         }
     }
     QtGap(QtSpacing.Related)
@@ -168,9 +204,10 @@ import kotlinx.coroutines.withContext
     if (bitmap != null) Image(bitmap!!.asImageBitmap(), null, Modifier.size(size).clip(RoundedCornerShape(if (size > 40.dp) 17.dp else 6.dp)))
     else QtIconBox(Glyph.Apps, size = size)
 }
-private fun actionLabel(action: AppAction) = when (action) { AppAction.OPEN -> "打开应用"; AppAction.STOP -> "结束运行"; AppAction.DISABLE -> "停用应用"; AppAction.ENABLE -> "启用应用"; AppAction.UNINSTALL -> "卸载应用"; AppAction.RESTORE_ENABLED -> "恢复启用状态"; AppAction.RESTORE_INSTALLED -> "恢复当前用户安装"; AppAction.EXPORT -> "导出 APK 副本" }
+private fun actionLabel(action: AppAction) = when (action) { AppAction.CLEAR_CACHE -> "清除缓存"; AppAction.OPEN -> "打开应用"; AppAction.STOP -> "结束运行"; AppAction.DISABLE -> "停用应用"; AppAction.ENABLE -> "启用应用"; AppAction.UNINSTALL -> "卸载应用"; AppAction.RESTORE_ENABLED -> "恢复启用状态"; AppAction.RESTORE_INSTALLED -> "恢复当前用户安装"; AppAction.EXPORT -> "导出 APK 副本" }
 private fun actionExplanation(action: AppAction) = when (action) {
     AppAction.OPEN -> "在电视当前用户中打开已核对的应用入口。"
+    AppAction.CLEAR_CACHE -> "仅清理本应用缓存，保留账号和设置。"
     AppAction.STOP -> "结束此应用运行，保留应用数据。"
     AppAction.DISABLE -> "应用将无法运行，数据保留，可按记录恢复。"
     AppAction.ENABLE -> "将此应用设为启用状态，与恢复原状态分别记录。"

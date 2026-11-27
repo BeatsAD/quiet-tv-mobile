@@ -47,16 +47,16 @@ import home.quiet.mobile.R
             animationSpec = infiniteRepeatable(tween(2000, easing = LinearEasing)), label = "扫描扇面")
     } else rememberUpdatedState(45f)
     val tint = ColorFilter.tint(c.accent)
-    Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp)
+    Column(Modifier.fillMaxWidth().padding(top = QtSpacing.Content, bottom = QtSpacing.Block)
         .semantics { liveRegion = LiveRegionMode.Polite }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(88.dp), contentAlignment = Alignment.Center) {
-            Image(painterResource(R.drawable.qt_radar_grid), null, Modifier.requiredSize(108.dp), colorFilter = ColorFilter.tint(if (c.ink == Color.Black) c.accent else Color(0xFF78B8EC)))
+            Image(painterResource(R.drawable.qt_radar_grid), null, Modifier.requiredSize(108.dp), colorFilter = ColorFilter.tint(c.accent))
             Image(painterResource(R.drawable.qt_radar_sweep), null,
                 Modifier.requiredSize(97.dp).graphicsLayer { rotationZ = angle.value }, colorFilter = tint)
-            QtIcon(Glyph.Tv, color = if (c.ink == Color.Black) c.accent else Color(0xFFABDFFF), size = 14.dp)
+            QtIcon(Glyph.Tv, color = c.accent, size = 14.dp)
         }
-        Text("正在搜索附近的电视", color = if (c.ink == Color.Black) Color(0xFF63636B) else c.muted,
-            fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp))
+        Text("正在搜索附近的电视", color = c.muted,
+            fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = QtSpacing.Text))
     }
 }

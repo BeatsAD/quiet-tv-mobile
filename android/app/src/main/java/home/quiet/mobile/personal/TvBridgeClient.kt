@@ -303,7 +303,10 @@ class TvBridgeClient(
             try {
                 return directHttp(method, path, body, contentType, check)
             } catch (e: IOException) {
-                if (adbProvider() != null) forceTunnel = true else throw e
+                if (adbProvider() == null) throw e
+                forceTunnel = true
+                // A missing reply can follow a committed write. Only repeat a read.
+                if (method != "GET") throw IOException("电视写入结果待核对，请刷新状态", e)
             }
         }
         return adbTunnelHttp(method, path, body, contentType, check)
@@ -337,7 +340,7 @@ class TvBridgeClient(
             if (body != null) conn.outputStream.use { it.write(body) }
             check()
             val status = conn.responseCode
-            val stream = if (status in 200..399) conn.inputStream else (conn.errorStream ?: InputStream.nullInputStream())
+            val stream = if (status in 200..399) conn.inputStream else (conn.errorStream ?: byteArrayOf().inputStream())
             val bytes = stream.use { readLimited(it, 16 * 1024 * 1024, check) }
             return RawReply(status, bytes, conn.contentType.orEmpty())
         } finally {
@@ -383,13 +386,14 @@ class TvBridgeClient(
                         }
                     }
                     val status = conn.responseCode
-                    val stream = if (status in 200..399) conn.inputStream else (conn.errorStream ?: InputStream.nullInputStream())
+                    val stream = if (status in 200..399) conn.inputStream else (conn.errorStream ?: byteArrayOf().inputStream())
                     return RawReply(status, stream.use { readLimited(it, 2 * 1024 * 1024, check) }, conn.contentType.orEmpty())
                 } finally {
                     conn.disconnect()
                 }
             } catch (e: IOException) {
-                if (adbProvider() != null) forceTunnel = true else throw e
+                if (adbProvider() != null) forceTunnel = true
+                throw IOException("文件发送结果待核对，请刷新电视文件列表", e)
             }
         }
         val adb = adbProvider() ?: throw IOException("ADB 会话不可用，无法上传素材")

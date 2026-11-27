@@ -53,10 +53,11 @@ data class TvBridgeState(
 ) {
     val connected: Boolean get() = status == "CONNECTED" && session != null && frame != null
 }
-data class DeviceInfo(val storage: StorageSpace?, val quietPackages: List<PackageState>, val readAt: Long)
+data class DeviceInfo(val storage: StorageSpace?, val quietPackages: List<PackageState>, val readAt: Long, val display: List<String?> = emptyList(), val mac: String? = null)
 class TaskPreconditionException(message: String) : IllegalStateException(message)
 class InstallSourceException(message: String) : IllegalStateException(message)
 data class AssistantState(
+    val screenPower: ScreenPower = ScreenPower.Unknown,
     val tvComponents: String = "",
     val tvComponentsTarget: String = "",
     val tvBridge: TvBridgeState = TvBridgeState(),
@@ -139,6 +140,7 @@ data class AssistantState(
     val appRecommendations get() = apps.map { a -> AppRecommendations.evaluate(RecommendationInput(a.packageName,a.system,a.versionCode,a.enabled),recommendationProfile,retainedFunctions,
         appDetails?.takeIf { it.deviceKey==device?.key && it.user==device?.user }) }
     fun deviceLabel(key: String, fallback: String): String = deviceNames[key]?.takeIf { it.isNotBlank() } ?: fallback
+    val currentPower get() = screenPower.takeIf { device != null }
     val targetName: String get() = device?.let { deviceLabel(it.key, it.model) }
         ?: selectedDevice?.let { deviceLabel(it.identityKey, it.model) } ?: "尚未连接电视"
     val personalSettingsReady: Boolean get() = device?.let { target ->
@@ -240,6 +242,8 @@ class AssistantViewModel internal constructor(application: Application, private 
             finishMobileUpdate(false)
         }
     }
+    fun setControlNotification(value: Boolean) { viewModelScope.launch { app.preferences.setControlNotification(value) } }
+    fun setFollowSystem(value: Boolean) { viewModelScope.launch { app.preferences.setFollowSystem(value) } }
     fun setDark(value: Boolean) { viewModelScope.launch { app.preferences.setDark(value) } }
     private fun remoteForDevice(key: String): RemoteBinding? = dao.item("remote-binding:$key")?.takeIf { it.kind == "REMOTE_BINDING" }
         ?.json?.let { runCatching { RemoteBinding.parse(it) }.getOrNull() }
@@ -313,6 +317,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                         storeDeviceDraft(key, draft)
                     }
                     dao.forgetDevice(key)
+                    app.getSharedPreferences("television-wake", 0).edit().remove(key).apply()
                     if (current) {
                         saveDocument("selected-device", "DEVICE_SELECTION", JSONObject().put("key", "").toString())
                         app.preferences.activateDeviceDraft(PersonalSettings(), false)
@@ -503,6 +508,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         }
     }
     fun bridgeApply(domain: String, field: String, value: Any, fullRefresh: Boolean = false, onDone: ((JSONObject?) -> Unit)? = null) {
+        if (mutable.value.tvBridge.syncing) return
         val bridge = tvBridgeClient ?: run { connectTvBridge(); return }
         val frame = mutable.value.tvBridge.frame ?: run { refreshTvBridge(true); return }
         val device = mutable.value.device ?: return
@@ -513,7 +519,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val res = try {
                         bridge.apply(frame, domain, field, value)
                     } catch (conflict: TvBridgeHttpException) {
-                        if (conflict.status == 409) {
+                        if (conflict.status == 409 && domain !in setOf("power", "apps", "dock", "files", "backup", "memos")) {
                             val latest = bridge.bootstrap()
                             bridge.apply(latest, domain, field, value)
                         } else throw conflict
@@ -1482,7 +1488,15 @@ class AssistantViewModel internal constructor(application: Application, private 
                 ensureActive()
                 val performance = withContext(Dispatchers.IO) { if (result.uniqueIdentity) performanceStore.recovered(result.key,result.user) else null }
                 val ads=withContext(Dispatchers.IO) { if(result.uniqueIdentity)adStore.load(result.key,result.user) else null }
-                mutable.update { it.copy(device = result,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,tvGuard=null,availableQuietTvUpdate=null,selectedRelease=null,tvBridge=TvBridgeState(),recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, installation = null, remoteConnected = remote != null, remoteCheckedAt = 0) }
+                val power = withContext(Dispatchers.IO) {
+                    if (result.uniqueIdentity && remote == null) {
+                        val mac = session.activeMac(result.endpoint.host)
+                        val wake = app.getSharedPreferences("television-wake", 0)
+                        wake.edit().putString("${result.key}:${result.user}", mac?.let { "${result.endpoint.host}|$it" }).apply()
+                    }
+                    try { session.screenPower() } catch (_: CommandRejectedException) { ScreenPower.Unknown }
+                }
+                mutable.update { it.copy(device = result,screenPower = power,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,tvGuard=null,availableQuietTvUpdate=null,selectedRelease=null,tvBridge=TvBridgeState(),recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, installation = null, remoteConnected = remote != null, remoteCheckedAt = 0) }
                 mutable.update { it.copy(performanceReport=performance,performanceProgress=null,adObservations=ads) }
                 connectTvBridge(silent = true)
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
@@ -1546,9 +1560,9 @@ class AssistantViewModel internal constructor(application: Application, private 
     fun changeApp(action: AppAction, restorationId: String? = null) {
         if(mutable.value.ai.session?.pending?.tool==InstallTool.ProposeApp && action!=AppAction.DISABLE)stopAi()
         val details = mutable.value.appDetails ?: return
-        execute("PACKAGE_ACTION", when (action) { AppAction.OPEN -> "打开应用"; AppAction.STOP -> "停止应用运行"; AppAction.DISABLE -> "停用当前用户应用"; AppAction.ENABLE -> "启用当前用户应用";
+        execute("PACKAGE_ACTION", when (action) { AppAction.CLEAR_CACHE -> "清除缓存"; AppAction.OPEN -> "打开应用"; AppAction.STOP -> "停止应用运行"; AppAction.DISABLE -> "停用当前用户应用"; AppAction.ENABLE -> "启用当前用户应用";
             AppAction.UNINSTALL -> "卸载当前用户应用"; else -> "按记录恢复应用" }, write = true,
-            summary = when (action) { AppAction.UNINSTALL -> "当前用户卸载已读回  APK 副本单独保存  账号与私有数据不能凭副本恢复"; AppAction.STOP -> "应用停止状态已读回  未更改启用与开机配置";
+            summary = when (action) { AppAction.CLEAR_CACHE -> "系统已确认清理此应用缓存"; AppAction.UNINSTALL -> "当前用户卸载已读回  APK 副本单独保存  账号与私有数据不能凭副本恢复"; AppAction.STOP -> "应用停止状态已读回  未更改启用与开机配置";
                 AppAction.OPEN -> "打开请求与前台应用身份已核对"; else -> "当前用户的安装或启用状态已读回  原状态记录保留" },
             work = { s, d, c ->
                 if(action in setOf(AppAction.DISABLE,AppAction.ENABLE,AppAction.UNINSTALL,AppAction.RESTORE_ENABLED,AppAction.RESTORE_INSTALLED) && appChanges().any{it.deviceKey==d.key && it.user==d.user && it.pkg==details.state.packageName && it.status=="PLANNED"})
@@ -2108,7 +2122,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             saveDocument("setup:${d.key}", "SETUP", next.json()); next
         }, apply = { setup -> mutable.update { it.copy(setup = setup) } })
     fun readDeviceInfo() = execute("READ_DEVICE_INFO", "读取设备信息", summary = "已读取存储和当前用户的 QuietTV 状态  未修改应用状态",
-        work = { s, d, _ -> DeviceInfo(s.storageSpace(), listOfNotNull(s.packageState("home.quiet.tv", d.user), s.packageState("com.coocaa.quiettv", d.user)).filter { it.installed }, System.currentTimeMillis()) },
+        work = { s, d, _ -> DeviceInfo(s.storageSpace(), listOfNotNull(s.packageState("home.quiet.tv", d.user), s.packageState("com.coocaa.quiettv", d.user)).filter { it.installed }, System.currentTimeMillis(), s.displayInfo(), if (!mutable.value.remoteConnected) s.activeMac(d.endpoint.host) else null) },
         apply = { info -> mutable.update { it.copy(deviceInfo = info) } })
     fun readApps() = execute("LIST_APPS", "读取当前用户应用", write = mutable.value.device?.uniqueIdentity == true,
         summary = "当前用户的应用信息已读取  未修改应用状态",
@@ -2189,7 +2203,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (e: Exception) {
                 var message = errorMessage(e)
-                val confirmedNoChange = e is SettingsConflict || e is SettingsRejected || e is InstallRejectedException || e is OpenRejectedException || e is InstallUserUnavailableException
+                val confirmedNoChange = e is CommandRejectedException && kind in setOf("OPEN_SETTINGS", "READ_POWER") || e is SettingsConflict || e is SettingsRejected || e is InstallRejectedException || e is OpenRejectedException || e is InstallUserUnavailableException
                 withContext(NonCancellable + Dispatchers.IO) { id?.let {
                     val target = dao.task(it)?.target.orEmpty()
                     val media = if (target.startsWith("settings-request:")) dao.item("settings-request:${target.removePrefix("settings-request:")}")?.json?.let { raw -> JSONObject(raw).optInt("mediaCommitted", 0) } ?: 0 else 0
@@ -2267,14 +2281,83 @@ class AssistantViewModel internal constructor(application: Application, private 
     fun checkConnection() = execute("CHECK_CONNECTION", "检查管理连接", summary = "握手后的设备身份与当前用户已重新读回  未修改电视",
         work = { session, device, _ -> session.inspect(device.endpoint).also { require(it.key == device.key) { "当前会话的设备身份已变化，请重新连接核对" } } },
         apply = { device -> mutable.update { it.copy(device = device) } })
+    fun readPower() = execute("READ_POWER", "读取电源状态", summary = "已查询电视电源",
+        work = { session, _, _ -> session.screenPower() }, apply = { power -> mutable.update { it.copy(screenPower = power) } })
+
+    fun togglePower() {
+        val before = mutable.value.currentPower ?: return
+        if (before.actionable) sendPower(if (before == ScreenPower.Awake) PowerCommand.Sleep else PowerCommand.Wake, before)
+    }
+
+    fun sendPower(command: PowerCommand, expected: ScreenPower? = null) = execute("TV_POWER", command.label,
+        write = true, summary = "电源指令已发送，实际状态以读回或现场为准", work = { session, device, sent ->
+            val before = session.screenPower()
+            if (expected != null && before != expected) throw TaskPreconditionException("电源状态已变化，请重新读取")
+            if ((command == PowerCommand.Sleep && before == ScreenPower.Asleep) ||
+                (command == PowerCommand.Wake && before == ScreenPower.Awake)) return@execute before
+            if (device.api < 20 && !before.actionable && command in setOf(PowerCommand.Sleep, PowerCommand.Wake))
+                throw TaskPreconditionException("旧系统需先核对亮屏状态")
+            sent(command.name, before.label, command.label)
+            session.power(command, before, device.api)
+            if (command == PowerCommand.Sleep || command == PowerCommand.Wake) session.screenPower() else ScreenPower.Unknown
+        }, apply = { after -> mutable.update { it.copy(screenPower = after) } })
+
+    fun canWakeSelected(): Boolean = mutable.value.selectedDevice?.let { wakeMac(it) != null } == true
+
+    private fun wakeMac(target: DeviceEntry): String? {
+        val saved = app.getSharedPreferences("television-wake", 0)
+            .getString("${target.identityKey}:${target.androidUser}", null) ?: return null
+        return saved.substringAfter('|').takeIf { saved.substringBefore('|') == target.host && NetworkWake.validMac(it) }
+    }
+
+    fun wakeSelected() {
+        val target = mutable.value.selectedDevice ?: return
+        if (mutable.value.busy || mutable.value.deviceListBusy) return
+        val mac = wakeMac(target) ?: return
+        mutable.update { it.copy(deviceListBusy = true, error = null, feedback = null) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { NetworkWake.send(app, target.host, mac) }
+                mutable.update { it.copy(feedback = "已发送网络唤醒包，请重新连接核对") }
+            } catch (error: Exception) { mutable.update { it.copy(error = error.message ?: "网络唤醒未发送") } }
+            finally { mutable.update { it.copy(deviceListBusy = false) } }
+        }
+    }
+
+    fun setScreenTimeout(minutes: Int) = execute("SCREEN_TIMEOUT", "设置屏幕休眠时间", write = true,
+        summary = "屏幕休眠时间已读回", work = { session, device, sent ->
+            if (device.api < 17) throw TaskPreconditionException("电视未提供按用户设置休眠时间")
+            val before = session.sleepTimeout(device.user) ?: throw TaskPreconditionException("无法读取原休眠时间")
+            sent("screen_off_timeout", before.toString(), (minutes * 60000L).toString())
+            session.setSleepTimeout(device.user, minutes)
+        })
+
+    fun openSystemSettings(destination: TvSettings) = execute("OPEN_SETTINGS", "打开电视设置", write = true,
+        summary = "电视已接收设置跳转", work = { session, device, sent ->
+            sent(destination.name, "当前用户已核对", destination.label)
+            session.openSettings(destination, device.user, device.api)
+        })
+
+    fun cleanBackground() = execute("CLEAN_BACKGROUND", "清理后台", write = true,
+        summary = "系统已处理可回收后台进程", work = { session, device, sent ->
+            if (!session.onlyUser(device.user)) throw TaskPreconditionException("多用户或用户范围不明，无法单独清理当前用户后台")
+            sent("background-processes", "已核对唯一安卓用户", "系统选择可回收的后台进程")
+            session.systemBackgroundCleanup()
+        })
+
     fun sendKey(key: RemoteKey) = execute("REMOTE_KEY", "发送遥控按键", write = true,
         summary = "按键指令已发送  画面效果请在电视上观察", work = { session, _, sent -> sent("keyevent:${key.code}", "当前用户已核对", "退出码 0  画面效果待观察"); session.key(key) })
-    fun sendText(value: String) {
+    fun sendText(value: String, onSent: () -> Unit = {}) {
+        if (value.length in 1..200 && (value.any { it.code !in 32..126 } || value.contains("%s")) &&
+            mutable.value.device?.uniqueIdentity == true && mutable.value.tvBridge.frame?.bool("power", "clipboardAvailable") == true) {
+            bridgeApply("power", "clipboard", value) { onSent() }
+            return
+        }
         if (value.length !in 1..200 || value.any { it.code !in 32..126 } || value.contains("%s")) {
             mutable.update { it.copy(error = "当前输入通道仅支持 1 至 200 个英文、数字与常规符号，中文需电视输入接口") }; return
         }
         execute("REMOTE_TEXT", "发送输入文字", write = true, summary = "文字指令已发送  输入结果请在电视上观察",
-            work = { session, _, sent -> sent("focused-input", "当前用户已核对  不记录输入文字", "退出码 0  输入效果待观察"); session.text(value) })
+            work = { session, _, sent -> sent("focused-input", "当前用户已核对  不记录输入文字", "退出码 0  输入效果待观察"); session.text(value) }, apply = { onSent() })
     }
     fun screenshot() = execute("SCREENSHOT", "读取电视画面", summary = "已读取当前电视截图  未修改电视",
         work = { session, device, _ ->

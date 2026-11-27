@@ -21,29 +21,29 @@ import home.quiet.mobile.task.*
 }
 @Composable private fun PerformanceNote(text:String) {
     val c=LocalPrototypeColors.current
-    Text(text,color=if(c.ink==Color.Black)Color(0xFF63636B) else c.muted,fontSize=13.sp,lineHeight=20.sp)
+    Text(text,color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
 }
 @Composable fun PerformanceTable(report:PerformanceReport?) {
-    val base=LocalPrototypeColors.current;val c=if(base.ink==Color.Black)base.copy(muted=Color(0xFF63636B)) else base
+    val base=LocalPrototypeColors.current;val c=base
     QtGap(QtSpacing.Related)
-    Text("性能前后对比",color=c.ink,fontSize=17.sp,lineHeight=24.sp,fontWeight=FontWeight.SemiBold)
+    Text("性能前后对比",color=c.ink,fontSize = QtType.Headline.fontSize,lineHeight = QtType.Headline.lineHeight,fontWeight=FontWeight.SemiBold)
     QtGap(QtSpacing.Related)
     Row(Modifier.fillMaxWidth()) {
         Text("",Modifier.weight(1f))
-        Text("处理前",Modifier.weight(1f),color=c.muted,fontSize=13.sp)
-        Text("处理后",Modifier.weight(1f),color=c.muted,fontSize=13.sp)
+        Text("处理前",Modifier.weight(1f),color=c.muted,fontSize = QtType.Footnote.fontSize)
+        Text("处理后",Modifier.weight(1f),color=c.muted,fontSize = QtType.Footnote.fontSize)
     }
     val before=report?.baseline;val after=report?.after
     listOf(Triple("CPU 占用率",before?.cpu,after?.cpu),Triple("可用内存",before?.available,after?.available),Triple("桌面内存",before?.pss,after?.pss)).forEachIndexed { i,(label,a,b) ->
         QtGap(QtSpacing.Related)
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text(label,Modifier.weight(1f),color=c.ink,fontSize=14.sp,lineHeight=22.sp)
-            Text(PerformanceDisplay.value(a,i==0),Modifier.weight(1f),color=c.muted,fontSize=14.sp,lineHeight=22.sp)
-            Text(PerformanceDisplay.value(b,i==0),Modifier.weight(1f),color=c.ink,fontSize=14.sp,lineHeight=22.sp)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(QtSpacing.Text)) {
+            Text(label,Modifier.weight(1f),color=c.ink,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
+            Text(PerformanceDisplay.value(a,i==0),Modifier.weight(1f),color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
+            Text(PerformanceDisplay.value(b,i==0),Modifier.weight(1f),color=c.ink,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
         }
         if(report?.comparable==true)PerformanceDisplay.delta(a,b,i==0)?.let { delta ->
             val improved=if(i==1)b!!.value!!>a!!.value!! else b!!.value!!<a!!.value!!
-            Text(delta,color=if(a!!.value==b!!.value)c.muted else if(improved)c.good else c.danger,fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(top=4.dp))
+            Text(delta,color=if(a!!.value==b!!.value)c.muted else if(improved)c.good else c.danger,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight,modifier=Modifier.padding(top=QtSpacing.Inline))
         }
     }
     QtGap(QtSpacing.Related)
@@ -74,7 +74,7 @@ import home.quiet.mobile.task.*
     }) {
         QtRow(state.targetName,detail="当前用户 ${state.outcomeUser ?: "未核对"}",icon=Glyph.Tv,last=true)
         if(measuring) {
-            Text(state.performanceProgress?.stage ?: state.phase,color=LocalPrototypeColors.current.ink,fontSize=17.sp,lineHeight=24.sp)
+            Text(state.performanceProgress?.stage ?: state.phase,color=LocalPrototypeColors.current.ink,fontSize = QtType.Body.fontSize,lineHeight = QtType.Body.lineHeight)
             QtGap();PerformanceNote("请保持电视停在桌面，不操作、不播放视频。预计30～45秒，最多60秒。")
         } else {
             PerformanceTable(report)

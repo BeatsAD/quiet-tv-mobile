@@ -13,7 +13,9 @@ object QtSpacing {
     val Text = 8.dp
     val Related = 12.dp
     val Content = 16.dp
-    val Section = 24.dp
+    val Wide = 20.dp
+    val Block = 24.dp
+    val Section = 32.dp
 }
 
 @Composable fun QtGap(size: Dp = QtSpacing.Content) = Spacer(Modifier.height(size))

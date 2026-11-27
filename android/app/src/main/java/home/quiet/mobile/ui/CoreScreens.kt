@@ -32,12 +32,12 @@ import home.quiet.mobile.results.AppOutcomeFilter
 
 @Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit, recommendations: () -> Unit = {},
     filter: String = "全部", selectFilter: (String) -> Unit = {}, outcomeFilter: AppOutcomeFilter? = null,
-    showAllOutcomes: () -> Unit = {}, returnHome: (() -> Unit)? = null, openIcons: () -> Unit = {}) {
-    val base = LocalPrototypeColors.current
-    val c = if (outcomeFilter != null && base.ink == Color.Black) base.copy(muted = Color(0xFF63636B)) else base
+    showAllOutcomes: () -> Unit = {}, returnHome: (() -> Unit)? = null, openIcons: () -> Unit = {}, more: (String) -> Unit = {}) {
+    val c = LocalPrototypeColors.current
+    var sort by rememberSaveable { mutableStateOf("名称") }
     var search by rememberSaveable { mutableStateOf("") }
     returnHome?.let { QtTextButton("返回电视", onClick = it) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
         Column(Modifier.weight(1f)) { CompositionLocalProvider(LocalPrototypeColors provides c) { QtHeading("电视应用", when {
             outcomeFilter != null -> "当前用户 ${state.outcomeUser}  已核实处理名单"
             state.appsRead -> "${state.apps.size} 个应用  当前用户 ${state.device?.user}"
@@ -45,7 +45,7 @@ import home.quiet.mobile.results.AppOutcomeFilter
             else -> "连接后读取当前用户的应用"
         }) } }
         val canRefresh = state.device != null && !state.busy
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
             Box(Modifier.size(48.dp).alpha(if (canRefresh) 1f else .42f).clip(RoundedCornerShape(12.dp)).background(c.soft)
                 .semantics { contentDescription = if (outcomeFilter != null) "核对处理名单" else if (state.busy) "正在读取应用列表" else "读取应用列表" }
                 .clickable(enabled = canRefresh, role = Role.Button, onClick = refresh), contentAlignment = Alignment.Center) { QtIcon(Glyph.Refresh) }
@@ -58,18 +58,15 @@ import home.quiet.mobile.results.AppOutcomeFilter
         QtField("搜索应用", search, { search = it.take(40) }, "输入应用名称或包名", framed = true)
         QtGap(QtSpacing.Related)
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("全部", "用户应用", "预装应用", "已停用", "已处理").forEach { label ->
-            Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).selectable(label == filter, role = Role.RadioButton, onClick = { selectFilter(label) }).padding(horizontal = 12.dp, vertical = 12.dp)) {
-                Text(label, color = if (label == filter) c.accent else c.muted, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = if (filter == label) FontWeight.SemiBold else FontWeight.Normal)
-            }
-        }
+    Row(Modifier.fillMaxWidth()) {
+        QtMenu("筛选", listOf("全部", "用户应用", "预装应用", "已停用", "已处理"), filter, selectFilter)
+        QtMenu("排序", listOf("名称", "大小", "包名"), sort) { sort = it }
     }
     if (outcomeFilter != null) {
         CompositionLocalProvider(LocalPrototypeColors provides c) {
         val summary = state.appOutcomes
         QtGap(QtSpacing.Related)
-        Text("${outcomeFilter.title}  ${summary?.items(outcomeFilter)?.size ?: 0} 个${if (state.device == null) "  上次核对" else ""}", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp)
+        Text("${outcomeFilter.title}  ${summary?.items(outcomeFilter)?.size ?: 0} 个${if (state.device == null) "  上次核对" else ""}", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
         QtTextButton("查看全部已处理", onClick = showAllOutcomes)
         if (summary?.incomplete == true || (summary?.pendingCount ?: 0) > 0) QtNotice("部分记录待核对，名单仅展示已核实结果。")
         val items = summary?.items(outcomeFilter).orEmpty()
@@ -83,7 +80,7 @@ import home.quiet.mobile.results.AppOutcomeFilter
         }
         return
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
         Box(Modifier.weight(1f)) { QtTextButton("停用建议", enabled = !state.busy, onClick = recommendations) }
         if (state.tvBridge.connected) Box(Modifier.weight(1f)) { QtTextButton("应用图标库", enabled = !state.busy, onClick = openIcons) }
     }
@@ -95,13 +92,16 @@ import home.quiet.mobile.results.AppOutcomeFilter
     val rawApps = if (filter == "已处理") changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
         ?: ListedApp(change.pkg, change.source == "SYSTEM", change.label ?: change.backup?.label) }
         else state.apps.filter { when (filter) { "用户应用" -> !it.system; "预装应用" -> it.system; "已停用" -> it.enabled in 2..4; else -> true } }
-    val apps = if (queryText.isBlank()) rawApps else rawApps.filter {
+    val filtered = if (queryText.isBlank()) rawApps else rawApps.filter {
         val display = bridgeNameMap[it.packageName]?.takeIf(String::isNotBlank) ?: it.label.orEmpty()
         display.contains(queryText, ignoreCase = true) || it.packageName.contains(queryText, ignoreCase = true)
     }
+    val apps = when (sort) {
+        "大小" -> filtered.sortedWith(compareByDescending<ListedApp> { it.bytes ?: -1 }.thenBy { it.packageName })
+        "包名" -> filtered.sortedBy { it.packageName }
+        else -> filtered.sortedBy { (bridgeNameMap[it.packageName] ?: it.label ?: it.packageName).lowercase() }
+    }
     if (state.device == null && filter != "已处理") {
-        QtGap(QtSpacing.Section)
-        QtEmpty("电视未连接", "连接后查看电视应用。", illustration = EmptyIllustration.Connection)
         QtGap(QtSpacing.Section)
         QtButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
     }
@@ -116,11 +116,13 @@ import home.quiet.mobile.results.AppOutcomeFilter
         }
         QtGroup { apps.forEachIndexed { index, app ->
             val change = changes.firstOrNull { it.pkg == app.packageName }
-            QtRow(app.label ?: app.packageName,
+            QtRow(bridgeNameMap[app.packageName]?.takeIf(String::isNotBlank) ?: app.label ?: app.packageName,
                 metadata = listOfNotNull(app.versionName?.takeIf { it.isNotBlank() }?.let { "版本  $it" } ?: app.versionCode?.let { "构建  $it" },
                     app.bytes?.let(::formatSize)).joinToString("  "),
                 value = if (filter == "已处理") when (change?.status) { "APPLIED" -> if (change.expectedInstalled) "已处理" else "已卸载"; "RESTORED" -> "已恢复"; else -> "待核对" }
                 else when (app.enabled) { 0, 1 -> "已启用"; 2, 3, 4 -> "已停用"; else -> "待核对" },
+                trailing = { if (state.device != null) androidx.compose.material3.TextButton(onClick = { more(app.packageName) }, enabled = !state.busy,
+                    modifier = Modifier.semantics { contentDescription = "${app.label ?: app.packageName}的更多操作" }) { Text("更多", style = QtType.Footnote) } },
                 icon = Glyph.Apps, leading = { ListedAppIcon(app.icon) }, minHeight = 68.dp, last = index == apps.lastIndex, enabled = !state.busy, onClick = { open(app.packageName) })
         } }
     }
@@ -149,18 +151,29 @@ import home.quiet.mobile.results.AppOutcomeFilter
             model.bridgeLoadAbout(true)
         }
     }
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(bottom = QtSpacing.Content), horizontalAlignment = Alignment.CenterHorizontally) {
         QtIconBox(Glyph.Tv, size = 62.dp); QtGap()
-        Text(d?.model ?: "尚未连接电视", color = c.ink, fontSize = 25.sp, lineHeight = 32.sp)
-        Text(d?.manufacturer ?: "连接后读取设备信息", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+        Text(d?.model ?: "尚未连接电视", color = c.ink, fontSize = QtType.Title2.fontSize, lineHeight = QtType.Title2.lineHeight)
+        Text(d?.manufacturer ?: "连接后读取设备信息", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text))
     }
-    ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 16.dp))
+    ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = QtSpacing.Content))
     QtRow("Android 版本", value = d?.let { "${it.release}  API ${it.api}" } ?: "未读取")
     QtRow("连接地址", value = d?.let { "${it.endpoint.host}:${it.endpoint.port}" } ?: "未连接")
     QtRow("当前用户", value = d?.user?.toString() ?: "未读取")
     val info = state.deviceInfo
     QtRow("存储空间", value = info?.storage?.let { "剩余  ${capacity(it.free)} / ${capacity(it.total)}" }
         ?: if (info != null) "系统未提供" else if (state.activeTask == "READ_DEVICE_INFO") "正在读取" else "未读取")
+    QtRow("显示分辨率", value = info?.display?.getOrNull(0) ?: "未读取")
+    QtRow("显示密度", value = info?.display?.getOrNull(1)?.let { "$it DPI" } ?: "未读取")
+    QtRow("网络 MAC", value = info?.mac ?: "未读取")
+    if (d != null && model != null) {
+        QtGap()
+        QtSection("系统设置")
+        QtGroup { home.quiet.mobile.adb.TvSettings.entries.forEach { setting ->
+            QtRow(setting.label, enabled = !state.busy && d.uniqueIdentity, onClick = { model.openSystemSettings(setting) })
+        } }
+        QtTextButton("清理后台", enabled = !state.busy && d.uniqueIdentity) { model.cleanBackground() }
+    }
     val quiet = info?.quietPackages
     QtRow("QuietTV 状态", value = when {
         quiet != null -> if (quiet.isEmpty()) "未安装" else quiet.joinToString("\n") { "已安装  ${it.versionName}（${it.versionCode}）" }
@@ -208,7 +221,7 @@ private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java
         "adb" -> {
             QtHeading(detail = "管理手机连接与电视调试通道。")
             QtGap()
-            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 16.dp))
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = QtSpacing.Content))
             QtRow(if (state.device == null) "上次连接地址" else "连接地址", value = state.device?.let { "${it.endpoint.host}:${it.endpoint.port}" } ?: state.cached?.let { "${it.host}:${it.port}" } ?: "无记录")
             QtRow("网络 ADB 状态", value = if (state.device != null) "当前通道可用" else "未核实", last = true)
             Spacer(Modifier.height(24.dp))
@@ -238,7 +251,7 @@ private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java
         "adb-close" -> {
             QtHeading(detail = "关闭后，手机将失去这条管理通道。")
             QtGap()
-            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = 16.dp))
+            ConnectionSummary(state.connectionStatus, state.connectionMethod, Modifier.padding(bottom = QtSpacing.Content))
             QtRow("远程关闭能力", value = "尚未核实", last = true)
             QtGap(QtSpacing.Related)
             QtNotice("当前没有可用的远程关闭适配，请使用电视端的网络调试或无线调试开关。", true)
@@ -287,10 +300,10 @@ private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java
 }
 @Composable fun AboutScreen() {
     val c = LocalPrototypeColors.current
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(bottom = QtSpacing.Content), horizontalAlignment = Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.quiettv_launcher_glass), null, Modifier.size(80.dp))
-        Text("QuietTV 助手", color = c.ink, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp))
-        Text("用手机安装、配置和管理 QuietTV。", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+        Text("QuietTV 助手", color = c.ink, fontSize = QtType.Title2.fontSize, lineHeight = QtType.Title2.lineHeight, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = QtSpacing.Content))
+        Text("用手机安装、配置和管理 QuietTV。", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text))
     }
     QtGroup { QtRow("版本", value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"); QtRow("更新通道", value = if (BuildConfig.DEBUG) "开发版" else "正式版"); QtRow("支持平台", value = "Android 8 及以上", last = true) }
 }
@@ -306,7 +319,7 @@ private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java
     QtGroup { faq.forEachIndexed { i, item -> QtRow(item.first, detail = if (answer == i) item.second else null, last = i == faq.lastIndex, onClick = { answer = if (answer == i) -1 else i }) } }
     QtGap(QtSpacing.Section); QtSection("问题反馈"); QtGap(QtSpacing.Text)
     QtField("描述问题与发生步骤", feedback, { feedback = it.take(1200); error = false }, "例如：在哪一步发生，电视出现什么提示", multiline = true)
-    if (error) Text("请至少填写 5 个字，描述问题和发生步骤。", color = c.danger, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+    if (error) Text("请至少填写 5 个字，描述问题和发生步骤。", color = c.danger, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text))
     QtGap()
     QtGroup { QtRow("附上设备与系统信息", "不包含地址、密钥、配对码或私有数据", last = true, trailing = { QtSwitch(include, "附上设备与系统信息", onChange = { include = it }) }) }
     QtGap()

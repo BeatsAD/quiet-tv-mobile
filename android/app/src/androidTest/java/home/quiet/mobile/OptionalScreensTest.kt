@@ -30,7 +30,7 @@ class OptionalScreensTest {
         ui.activityRule.scenario.onActivity { activity ->
             val model = ViewModelProvider(activity)[AssistantViewModel::class.java]
             val state = AssistantState(ai = AiState(config = AiConfig("https://saved.example.test/v1", "qa-model"), hasKey = true))
-            activity.setContent { AssistantTheme(true) { Column(Modifier.verticalScroll(rememberScrollState())) { AiScreens("ai-settings", state, model, {}, {}, {}) } } }
+            activity.setContent { AssistantTheme(true) { Column(Modifier.verticalScroll(rememberScrollState())) { AiScreens("ai-settings", state, model, {}, {}) } } }
         }
         ui.onNodeWithText("已保存").assertExists()
         ui.onNodeWithContentDescription("服务地址").performTextReplacement("https://another.example.test/v1")
@@ -40,7 +40,7 @@ class OptionalScreensTest {
         ui.onNodeWithText("待保存").assertExists()
     }
     @Test fun installAssistanceRequiresOptInAndPreviewsItsScopeWithoutStartingAConnection() {
-        ui.onNode(hasText("工具") and hasClickAction()).performClick()
+        ui.onNode(hasText("我的") and hasClickAction()).performClick()
         ui.onNodeWithText("AI 助手").performScrollTo().performClick()
         ui.onNodeWithText("你的问题").performScrollTo()
         ui.onNodeWithContentDescription("你的问题").performTextReplacement("帮我安装 QuietTV")
@@ -56,18 +56,18 @@ class OptionalScreensTest {
         }
     }
     @Test fun optionalRoutesKeepNativePrototypeControlsAndNeverStartNetworksOnNavigation(){
-        ui.onNode(hasText("工具") and hasClickAction()).performClick()
+        ui.onNode(hasText("我的") and hasClickAction()).performClick()
         ui.onNodeWithText("Tailscale 组网").performScrollTo().performClick()
-        ui.onNodeWithText("两端内置，无需另装").assertExists();save("remote-intro")
-        ui.onNodeWithText("扫码绑定电视").performScrollTo().performClick();ui.onNodeWithText("将电视二维码放入框内").assertExists();save("remote-bind");back()
-        ui.onAllNodesWithText("开启远程访问").onFirst().performScrollTo().performClick()
-        ui.onNodeWithText("登录对象").assertExists();ui.onNodeWithText("开启内置远程连接").performScrollTo().assertExists();save("remote-login")
+        ui.onNodeWithText("继续组网设置").performScrollTo().assertExists()
         assertEquals("OFF",RemoteNodeService.states.value.state)
-        back();back()
-        ui.onNodeWithText("AI 助手").performScrollTo().performClick();ui.onNodeWithText("一起把电视设置好").assertExists();save("ai-intro")
+        back()
+        ui.onNodeWithText("AI 助手").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("你的问题").assertExists()
         ui.onNodeWithText("模型设置").performScrollTo().performClick()
         ui.onNodeWithContentDescription("服务地址").assertExists();ui.onNodeWithContentDescription("API Key（模型密钥）").performScrollTo().assertExists();save("ai-settings")
-        back();ui.onNodeWithText("收为应用内小浮窗").performScrollTo().performClick();ui.onNodeWithContentDescription("展开 AI 小浮窗").assertExists();save("ai-floating")
-        ui.onNodeWithContentDescription("展开 AI 小浮窗").performClick();ui.onNodeWithText("一起把电视设置好").assertExists();assertEquals("OFF",RemoteNodeService.states.value.state)
+        back();back()
+        ui.onNodeWithText("AI 助手").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("展开 AI 小浮窗").assertDoesNotExist()
+        assertEquals("OFF",RemoteNodeService.states.value.state)
     }
 }

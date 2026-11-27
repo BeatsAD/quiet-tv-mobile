@@ -213,17 +213,17 @@ import kotlinx.coroutines.withContext
                     val pool = media.filter { (it.kind == "video") == (category == "video") }
                     QtGap(if (pool.isEmpty()) QtSpacing.Section else QtSpacing.Related)
                     if (pool.isEmpty()) QtEmpty("暂无视频素材", "从手机选择，核对电视格式后使用。", illustration = EmptyIllustration.Media)
-                    else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    else Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
                         pool.forEach { m -> Column(Modifier.width(142.dp).clip(RoundedCornerShape(12.dp))
                             .border(2.dp, if (candidate == m.id) c.accent else Color.Transparent, RoundedCornerShape(12.dp))
-                            .clickable { candidate = m.id }.padding(8.dp)) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).clip(RoundedCornerShape(7.dp)).background(Color(0xFF183448))) {
+                            .clickable { candidate = m.id }.padding(QtSpacing.Text)) {
+                            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).clip(RoundedCornerShape(7.dp)).background(TvPreviewColors.Surface)) {
                                 MediaPicture(m, Modifier.fillMaxSize())
-                                if (m.id == if (saver) p.saverMedia else p.wallpaper) QtIcon(Glyph.Success, Modifier.align(Alignment.BottomEnd).padding(6.dp), Color.White, 18.dp)
+                                if (m.id == if (saver) p.saverMedia else p.wallpaper) QtIcon(Glyph.Success, Modifier.align(Alignment.BottomEnd).padding(QtSpacing.Inline), Color.White, 18.dp)
                             }
-                            Text(m.name, fontSize = 13.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.ink, modifier = Modifier.padding(top = 8.dp))
+                            Text(m.name, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.ink, modifier = Modifier.padding(top = QtSpacing.Text))
                             Text(if (m.id == if (saver) p.saverMedia else p.wallpaper) if (confirmed) if (saver) "当前屏保" else "当前壁纸" else "已用于预览"
-                                else if (m.kind == "daily") "必应中国" else if (m.kind == "video") "视频" else "", fontSize = 12.sp, lineHeight = 18.sp, color = c.muted, modifier = Modifier.padding(top = 4.dp))
+                                else if (m.kind == "daily") "必应中国" else if (m.kind == "video") "视频" else "", fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight, color = c.muted, modifier = Modifier.padding(top = QtSpacing.Inline))
                         } }
                     }
                     QtGap(if (pool.isEmpty()) QtSpacing.Section else QtSpacing.Content)
@@ -363,8 +363,8 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
 }
 @Composable private fun PersonalRange(title: String, value: Int, min: Int, max: Int, step: Int, screen: String, change: (Int) -> Unit) {
     val c = LocalPrototypeColors.current
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row { Text(title, Modifier.weight(1f), color = c.ink, fontSize = 15.sp, lineHeight = 24.sp); Text(if (title == "淡入时间") String.format(Locale.CHINA, "%.1f 秒", value / 1000f) else "$value%", color = c.muted, fontSize = 13.sp, lineHeight = 20.sp) }
+    Column(Modifier.padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related)) {
+        Row { Text(title, Modifier.weight(1f), color = c.ink, fontSize = QtType.Subhead.fontSize, lineHeight = QtType.Subhead.lineHeight); Text(if (title == "淡入时间") String.format(Locale.CHINA, "%.1f 秒", value / 1000f) else "$value%", color = c.muted, fontSize = QtType.Subhead.fontSize, lineHeight = QtType.Subhead.lineHeight) }
         QtGap(QtSpacing.Text)
         QtRangeSlider("$screen$title", value, min, max, step, change)
     }
@@ -380,53 +380,53 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
         if (fade > 0) fadeAlpha.animateTo(1f, tween(fade, easing = CubicBezierEasing(.25f, .1f, .25f, 1f)))
     }
     Column(Modifier.fillMaxWidth().background(c.background)) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-            Text(if (saver) "屏保预览" else if (second) "第二屏预览" else "首页预览", Modifier.weight(1f), color = c.muted, fontSize = 12.sp, lineHeight = 18.sp)
-            Text(status, color = c.accent, fontSize = 12.sp, lineHeight = 18.sp)
+        Row(Modifier.fillMaxWidth().padding(bottom = QtSpacing.Text)) {
+            Text(if (saver) "屏保预览" else if (second) "第二屏预览" else "首页预览", Modifier.weight(1f), color = c.muted, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight)
+            Text(status, color = c.accent, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight)
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9).graphicsLayer { alpha = fadeAlpha.value }.border(2.dp, Color(0xFF3B3C40), RoundedCornerShape(9.dp)).clip(RoundedCornerShape(9.dp)).background(Color(0xFF080D17))) {
+        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9).graphicsLayer { alpha = fadeAlpha.value }.border(2.dp, TvPreviewColors.Border, RoundedCornerShape(9.dp)).clip(RoundedCornerShape(9.dp)).background(TvPreviewColors.Night)) {
             val width = maxWidth; val height = maxHeight
             val blur = if (saver) 0 else if (second) p.secondBlur else p.homeBlur
             val brightness = if (saver) 100 else if (second) p.secondBrightness else p.homeBrightness
             MediaPicture(media, Modifier.fillMaxSize().blur((blur / 8f).dp), play = media?.kind == "video" && media.previewKind == "full", sound = p.sound && !saver)
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = (100 - brightness) / 100f)))
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color.Transparent, Color(0x88000000)))))
-            if (saver) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (p.saverTime) Text(SimpleDateFormat("HH:mm", Locale.CHINA).format(clock), fontSize = 44.sp, color = Color.White)
-                if (p.saverWeather) Text("天气待同步", fontSize = 12.sp, color = Color.White)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.13f), Color.Transparent, Color.Black.copy(alpha = 0.53f)))))
+            if (saver) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                if (p.saverTime) Text(SimpleDateFormat("HH:mm", Locale.CHINA).format(clock), fontSize = QtType.LargeTitle.fontSize, color = Color.White)
+                if (p.saverWeather) Text("天气待同步", fontSize = QtType.Caption.fontSize, color = Color.White)
             } else if (second) Column(Modifier.fillMaxSize().padding(horizontal = width * .14f, vertical = height * .12f), verticalArrangement = Arrangement.SpaceAround) {
                 repeat(2) { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { repeat(4) { PreviewApp(row * 4 + it, p.secondNames) } } }
             } else {
                 Column(Modifier.align(if (p.layout == "gallery") Alignment.TopCenter else Alignment.TopStart).padding(top = height * .11f, start = if (p.layout == "gallery") 0.dp else width * .06f),
-                    horizontalAlignment = if (p.layout == "gallery") Alignment.CenterHorizontally else Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (p.greeting) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    horizontalAlignment = if (p.layout == "gallery") Alignment.CenterHorizontally else Alignment.Start, verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
+                    if (p.greeting) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
                         if (p.avatar && p.avatarImage.isNotBlank()) MediaPicture(PersonalMedia("avatar", "头像", "image", p.avatarImage), Modifier.size(19.dp).clip(CircleShape))
-                        Text(p.greetingText, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 230.dp))
+                        Text(p.greetingText, color = Color.White, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 230.dp))
                     }
-                    if (p.time) Text(SimpleDateFormat("HH:mm", Locale.CHINA).format(clock), color = Color.White, fontSize = if (p.layout == "gallery") 25.sp else 30.sp, lineHeight = 34.sp)
-                    if (p.date) Text(SimpleDateFormat("M月d日  EEEE", Locale.CHINA).format(clock), color = Color.White, fontSize = 9.sp)
-                    if (p.weather) Text("天气待同步", color = Color.White, fontSize = 9.sp)
+                    if (p.time) Text(SimpleDateFormat("HH:mm", Locale.CHINA).format(clock), color = Color.White, fontSize = if (p.layout == "gallery") QtType.Title2.fontSize else QtType.LargeTitle.fontSize, lineHeight = 34.sp)
+                    if (p.date) Text(SimpleDateFormat("M月d日  EEEE", Locale.CHINA).format(clock), color = Color.White, fontSize = QtType.Caption.fontSize)
+                    if (p.weather) Text("天气待同步", color = Color.White, fontSize = QtType.Caption.fontSize)
                 }
-                Column(Modifier.align(Alignment.TopEnd).padding(top = height * .15f, end = width * .06f), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                Column(Modifier.align(Alignment.TopEnd).padding(top = height * .15f, end = width * .06f), verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
                     if (p.input) QtIcon(Glyph.Tv, color = Color.White, size = 13.dp)
                     if (p.network) QtIcon(Glyph.Link, color = Color.White, size = 13.dp)
                     if (p.settings) QtIcon(Glyph.Settings, color = Color.White, size = 13.dp)
                 }
                 if (p.homeApps) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = height * .07f).clip(RoundedCornerShape(12.dp))
-                    .background(if (p.dock) Color(0x65101319) else Color.Transparent).padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(if (p.layout == "gallery") 18.dp else 14.dp)) {
+                    .background(if (p.dock) TvPreviewColors.Surface.copy(alpha = .4f) else Color.Transparent).padding(start = QtSpacing.Related, end = QtSpacing.Related, top = QtSpacing.Text, bottom = QtSpacing.Inline), horizontalArrangement = Arrangement.spacedBy(if (p.layout == "gallery") 18.dp else 14.dp)) {
                     repeat(4) { PreviewApp(it, p.appTitles) }
                 }
             }
         }
-        Text(source, color = c.muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
+        Text(source, color = c.muted, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text))
     }
 }
 @Composable private fun PreviewApp(index: Int, title: Boolean) {
     // Neutral slots illustrate visibility/layout; the TV's app placement has not been read.
     val colors = listOf(0xFFAF52DE, 0xFF007AFF, 0xFFFF9500, 0xFF007AFF, 0xFF007AFF, 0xFF8E8E93, 0xFF8E8E93, 0xFF30B85B)
-    Column(Modifier.width(42.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.width(42.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
         QtIconBox(Glyph.Apps, Color(colors[index]), size = 30.dp, iconSize = 19.dp)
-        if (title) Text("应用 ${index + 1}", color = Color.White, fontSize = 7.sp, lineHeight = 10.sp, maxLines = 1, modifier = Modifier.wrapContentWidth(unbounded = true))
+        if (title) Text("应用 ${index + 1}", color = Color.White, fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight, maxLines = 1, modifier = Modifier.wrapContentWidth(unbounded = true))
     }
 }
 @Composable fun MediaPicture(media: PersonalMedia?, modifier: Modifier, play: Boolean = false, sound: Boolean = false) {
@@ -455,10 +455,10 @@ private fun minute(value: Int) = when (value) { 0 -> "关闭"; 60 -> "1 小时";
     } else if (uri.isNotBlank()) {
         val bitmap by produceState<android.graphics.Bitmap?>(null, uri) { value = withContext(Dispatchers.IO) { runCatching { loadBitmap(context, Uri.parse(uri), media?.kind == "video" && media.previewKind == "full") }.getOrNull() } }
         if (bitmap != null) Image(bitmap!!.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
-        else Box(modifier.background(Color(0xFF183448)), contentAlignment = Alignment.Center) { QtIcon(if (media?.kind == "video") Glyph.Video else Glyph.Image, color = Color.White) }
+        else Box(modifier.background(TvPreviewColors.Surface), contentAlignment = Alignment.Center) { QtIcon(if (media?.kind == "video") Glyph.Video else Glyph.Image, color = Color.White) }
     } else if (media?.id in listOf("coast", "mountains")) {
         Image(painterResource(if (media?.id == "mountains") R.drawable.personal_mountains else R.drawable.personal_coast), null, modifier, contentScale = ContentScale.Crop)
-    } else Box(modifier.background(Brush.radialGradient(listOf(Color(0xFF44698E), Color(0xFF111823), Color(0xFF05070C)))), contentAlignment = Alignment.Center) {
+    } else Box(modifier.background(Brush.radialGradient(listOf(TvPreviewColors.Glow, TvPreviewColors.Night, TvPreviewColors.Shadow))), contentAlignment = Alignment.Center) {
         if (media?.id == "daily") QtIcon(Glyph.Image, color = Color.White)
     }
 }

@@ -31,11 +31,11 @@ import home.quiet.mobile.task.*
         QtTextButton(if(state.ai.busy)"正在研究解决办法" else "AI ${skill.title}",enabled=!state.busy && !state.ai.busy && !state.ai.saving) {request(false)}
     }
     if(session!=null) {
-        Text(session.message.ifBlank{state.ai.message},color=c.muted,fontSize=13.sp,lineHeight=20.sp)
-        if(state.ai.answer.isNotBlank()) { QtGap(QtSpacing.Text);Text(state.ai.answer,color=c.ink,fontSize=14.sp,lineHeight=22.sp) }
+        Text(session.message.ifBlank{state.ai.message},color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
+        if(state.ai.answer.isNotBlank()) { QtGap(QtSpacing.Text);Text(state.ai.answer,color=c.ink,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight) }
         state.ai.proposal?.let { proposal ->
             QtGap(QtSpacing.Related);QtNotice(proposal.reason+"\n"+proposal.limitation,!proposal.available)
-            proposal.sources.forEach{url->Text(url,color=c.muted,fontSize=12.sp,lineHeight=18.sp)}
+            proposal.sources.forEach{url->Text(url,color=c.muted,fontSize = QtType.Caption.fontSize,lineHeight = QtType.Caption.lineHeight)}
         }
         state.ai.handoff?.takeIf{it.tool!=InstallTool.ProposeApp}?.let { request ->
             QtGap(QtSpacing.Related);QtButton(request.tool.title,enabled=request.matches(state)){onHandoff(request)}

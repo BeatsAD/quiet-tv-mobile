@@ -94,4 +94,7 @@ object RemotePaths {
     fun isDownloadFile(value: String) = runCatching { download(value) }.isSuccess
     internal fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 }
-enum class RemoteKey(val code: Int) { Up(19), Down(20), Left(21), Right(22), Select(23), Home(3), Back(4), Menu(82), VolumeUp(24), VolumeDown(25), Mute(164), PlayPause(85) }
+enum class RemoteKey(val code: Int) { Up(19), Down(20), Left(21), Right(22), Select(23), Home(3), Back(4), Menu(82), VolumeUp(24), VolumeDown(25), Mute(164), PlayPause(85),
+    Settings(176), ChannelUp(166), ChannelDown(167), Digit0(7), Digit1(8), Digit2(9), Digit3(10),
+    Digit4(11), Digit5(12), Digit6(13), Digit7(14), Digit8(15), Digit9(16)
+}

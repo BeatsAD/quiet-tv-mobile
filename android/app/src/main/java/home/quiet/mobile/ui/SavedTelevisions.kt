@@ -33,7 +33,7 @@ import kotlin.math.roundToInt
         .semantics { customActions = listOf(CustomAccessibilityAction("删除设备") { if (enabled) remove(); enabled }) }) {
         Box(Modifier.align(Alignment.CenterEnd).width(88.dp).fillMaxHeight().background(c.danger)
             .clickable(enabled = enabled && offset < 0, role = Role.Button, onClick = remove), contentAlignment = Alignment.Center) {
-            if (offset < 0) Text("删除", color = androidx.compose.ui.graphics.Color.White, fontSize = 16.sp)
+            if (offset < 0) Text("删除", color = androidx.compose.ui.graphics.Color.White, fontSize = QtType.Callout.fontSize)
         }
         Row(Modifier.offset { IntOffset(offset.roundToInt(), 0) }.fillMaxWidth().background(c.surface)
             .draggable(drag, Orientation.Horizontal, enabled = enabled,
@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
                     icon = Glyph.Tv, last = true, onClick = if (enabled) ({ if (offset < 0) offset = 0f else select() }) else null)
             }
             Box(Modifier.width(56.dp).heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = rename), contentAlignment = Alignment.Center) {
-                Text("备注", fontSize = 14.sp, color = c.accent)
+                Text("备注", fontSize = QtType.Footnote.fontSize, color = c.accent)
             }
         }
     }

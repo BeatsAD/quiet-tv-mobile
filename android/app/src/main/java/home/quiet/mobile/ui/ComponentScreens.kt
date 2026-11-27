@@ -59,9 +59,6 @@ private fun componentLabel(value:JSONObject?):String {
             QtButton("取消",secondary=true){uninstallConfirm=false}
         }
         QtGap(QtSpacing.Related);QtNotice("下载到电视后，在桌面显示中选择天气。")
-        QtGap(QtSpacing.Section);QtSection("Tailscale 组网");QtGap(QtSpacing.Text)
-        QtGroup { QtRow("组网组件",value=componentLabel(phone),icon=Glyph.Tailscale,last=true,onClick={go("general-remote")}) }
-        QtGap(QtSpacing.Related);QtTextButton("准备组网组件"){go("general-remote")}
     }else{
         QtSection("手机组件");QtGap(QtSpacing.Text)
         QtGroup { QtRow("本机状态",value=componentLabel(phone));QtRow("下载大小",value=phone.optLong("totalBytes").takeIf { it>0 }?.let { android.text.format.Formatter.formatShortFileSize(context,it) }?:"下载前读取",last=true) }

@@ -14,9 +14,11 @@ private val Context.settings by preferencesDataStore("assistant_settings")
 data class Preferences(val dark: Boolean = true, val gallery: Boolean = false, val blur: Int = 0, val brightness: Int = 100,
     val personal: PersonalSettings = PersonalSettings(), val media: List<PersonalMedia> = emptyList(), val live: Boolean = true,
     val autoUpdate: Boolean = true, val personalDirty: Boolean = false,
-    val personalPreviewAvailable: Boolean = false, val personalReadAt: Long = 0, val personalSource: String = "")
+    val personalPreviewAvailable: Boolean = false, val personalReadAt: Long = 0, val personalSource: String = "", val followSystem: Boolean = true, val controlNotification: Boolean = false)
 
 class PreferenceStore(private val context: Context) {
+    private val controls = booleanPreferencesKey("control_notification")
+    private val followSystem = booleanPreferencesKey("theme_follow_system")
     private val dark = booleanPreferencesKey("dark")
     private val gallery = booleanPreferencesKey("preview_gallery")
     private val blur = intPreferencesKey("preview_blur")
@@ -35,9 +37,11 @@ class PreferenceStore(private val context: Context) {
         Preferences(p[dark] ?: true, draft.layout == "gallery", draft.homeBlur, draft.homeBrightness,
             draft, PersonalMedia.parse(p[media]), p[live] ?: true, p[autoUpdate] ?: true, p[personalDirty] ?: false,
             p[personal] != null || p[gallery] != null || p[blur] != null || p[brightness] != null,
-            p[personalReadAt] ?: 0, p[personalSource].orEmpty())
+            p[personalReadAt] ?: 0, p[personalSource].orEmpty(), p[followSystem] ?: (p[dark] == null), p[controls] ?: false)
     }
-    suspend fun setDark(value: Boolean) { context.settings.edit { it[dark] = value } }
+    suspend fun setDark(value: Boolean) { context.settings.edit { it[dark] = value; it[followSystem] = false } }
+    suspend fun setControlNotification(value: Boolean) { context.settings.edit { it[controls] = value } }
+    suspend fun setFollowSystem(value: Boolean) { context.settings.edit { it[followSystem] = value } }
     suspend fun deviceDraftBaseline(): String? = context.settings.data.first()[personalBaseline]
     suspend fun activateDeviceDraft(value: PersonalSettings, available: Boolean, baseline: String? = null, dirty: Boolean = available) { context.settings.edit {
         it[personal] = value.normalized().json(); it[personalBaseline] = baseline ?: value.normalized().json()

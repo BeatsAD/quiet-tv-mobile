@@ -90,8 +90,8 @@ internal fun confirmationDevice(state: AssistantState): List<Pair<String, String
 
 @Composable fun QtConfirmDialog(content: ConfirmationContent, dismiss: () -> Unit, confirm: () -> Unit) {
     val c = LocalPrototypeColors.current
-    val muted = if (c.background == Color.Black) Color(0xFFB0B0B8) else Color(0xFF63636B)
-    val soft = if (c.background == Color.Black) c.soft else Color(0xFFF2F2F7)
+    val muted = c.muted
+    val soft = if (c.background == Color.Black) c.soft else c.background
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val density = LocalDensity.current
@@ -102,39 +102,39 @@ internal fun confirmationDevice(state: AssistantState): List<Pair<String, String
     val cancelFocus = remember { FocusRequester() }
     val tone = when (content.tone) { ConfirmationTone.Normal -> c.accent; ConfirmationTone.Warning -> c.warning; ConfirmationTone.Danger -> c.danger }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.padding(16.dp).widthIn(max = 344.dp).fillMaxWidth()
+        Column(Modifier.padding(QtSpacing.Content).widthIn(max = 344.dp).fillMaxWidth()
             .heightIn(max = (height - 64.dp).coerceAtLeast(180.dp))
             .clip(RoundedCornerShape(20.dp)).background(c.surface)
-            .border(1.dp, c.line, RoundedCornerShape(20.dp)).padding(24.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QtIcon(content.icon, Modifier.padding(top = 4.dp), color = tone, size = 20.dp)
-                Text(content.title, color = c.ink, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+            .border(1.dp, c.line, RoundedCornerShape(20.dp)).padding(QtSpacing.Block)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                QtIcon(content.icon, Modifier.padding(top = QtSpacing.Inline), color = tone, size = 20.dp)
+                Text(content.title, color = c.ink, fontSize = QtType.Title3.fontSize, lineHeight = QtType.Title3.lineHeight, fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 if (content.facts.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(soft).padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(soft).padding(QtSpacing.Related),
+                        verticalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
                         content.facts.forEach { (label, value) ->
-                            if (stacked) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(label, color = muted, fontSize = 13.sp, lineHeight = 20.sp)
-                                Text(value, color = c.ink, fontSize = 13.sp, lineHeight = 20.sp)
-                            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(label, Modifier.width(56.dp * density.fontScale), color = muted, fontSize = 13.sp, lineHeight = 20.sp)
-                                Text(value, Modifier.weight(1f), color = c.ink, fontSize = 13.sp, lineHeight = 20.sp)
+                            if (stacked) Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
+                                Text(label, color = muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
+                                Text(value, color = c.ink, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
+                            } else Row(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                                Text(label, Modifier.width(56.dp * density.fontScale), color = muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
+                                Text(value, Modifier.weight(1f), color = c.ink, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
                             }
                         }
                     }
                 }
                 if (content.consequence.isNotBlank()) Text(content.consequence, color = if (content.tone == ConfirmationTone.Warning) tone else muted,
-                    fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 12.dp))
+                    fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, modifier = Modifier.padding(top = QtSpacing.Related))
             }
             Spacer(Modifier.height(24.dp))
-            val primary = if (content.tone == ConfirmationTone.Danger) Color(0xFFC3414D) else Color(0xFF0071E3)
-            if (stacked) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val primary = if (content.tone == ConfirmationTone.Danger) c.danger else c.accent
+            if (stacked) Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
                 ConfirmationButton(content.confirm, primary, Color.White, Modifier.fillMaxWidth(), confirm)
                 ConfirmationButton(content.cancel, soft, c.ink, Modifier.fillMaxWidth().focusRequester(cancelFocus), dismiss)
-            } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            } else Row(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
                 ConfirmationButton(content.cancel, soft, c.ink, Modifier.weight(1f).focusRequester(cancelFocus), dismiss)
                 ConfirmationButton(content.confirm, primary, Color.White, Modifier.weight(1f), confirm)
             }
@@ -145,8 +145,8 @@ internal fun confirmationDevice(state: AssistantState): List<Pair<String, String
 
 @Composable private fun ConfirmationButton(label: String, background: Color, ink: Color, modifier: Modifier, action: () -> Unit) {
     Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(background)
-        .clickable(role = Role.Button, onClick = action).padding(horizontal = 8.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = ink, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+        .clickable(role = Role.Button, onClick = action).padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Related), contentAlignment = Alignment.Center) {
+        Text(label, color = ink, fontSize = QtType.Subhead.fontSize, lineHeight = QtType.Subhead.lineHeight, fontWeight = FontWeight.SemiBold)
     }
 }
 

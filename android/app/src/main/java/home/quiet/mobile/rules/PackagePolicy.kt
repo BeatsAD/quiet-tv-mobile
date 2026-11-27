@@ -1,6 +1,6 @@
 package home.quiet.mobile.rules
 
-enum class AppAction { OPEN, STOP, DISABLE, ENABLE, UNINSTALL, RESTORE_ENABLED, RESTORE_INSTALLED, EXPORT }
+enum class AppAction { OPEN, STOP, CLEAR_CACHE, DISABLE, ENABLE, UNINSTALL, RESTORE_ENABLED, RESTORE_INSTALLED, EXPORT }
 data class PackageEvidence(val deviceKey: String, val user: Int, val packageName: String, val system: Boolean,
     val installed: Boolean, val enabled: Int, val signers: List<String>, val singleApk: Boolean,
     val homes: List<String>, val roles: List<String>, val roleCheckComplete: Boolean, val commands: Set<String>, val api: Int, val versionCode: Long = 0)
@@ -26,6 +26,7 @@ class PackagePolicy(private val systemRules: List<FirmwarePackageRule> = emptyLi
         if (reasons.isNotEmpty()) return AppEligibility(allowed, reasons.distinct(), rule?.revision ?: "user-app-v1")
         if (e.installed) {
             allowed.add(AppAction.STOP)
+            if (!e.system && "clear-cache-only" in e.commands) allowed.add(AppAction.CLEAR_CACHE)
             if (e.enabled in 0..1 && setOf("disable-user","enable","default-state").all { it in e.commands } && (!e.system || AppAction.RESTORE_ENABLED in rule?.actions.orEmpty())) allowed.add(AppAction.DISABLE)
             if (e.enabled in 2..4 && "enable" in e.commands) allowed.add(AppAction.ENABLE)
             if ("uninstall" in e.commands && e.api >= 17) allowed.add(AppAction.UNINSTALL)

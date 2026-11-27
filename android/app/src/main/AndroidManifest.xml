@@ -26,6 +26,15 @@
         </provider>
         <service android:name=".task.TransferService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".remote.RemoteNodeService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <receiver android:name=".StandbyReceiver" android:exported="false" />
+        <service android:name=".RemoteTile" android:exported="true" android:label="电视遥控器"
+            android:icon="@drawable/qt_mobile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service android:name=".StandbyTile" android:exported="true" android:label="电视待机"
+            android:icon="@drawable/qt_power" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="quiettv-assistant" android:host="settings" android:path="/general" /></intent-filter>
             <intent-filter>

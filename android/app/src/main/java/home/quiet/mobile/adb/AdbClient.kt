@@ -158,6 +158,60 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
             throw CaptureUnavailableException()
         return bytes
     }
+    @Synchronized fun screenPower() = ScreenPower.parse(checked("dumpsys power"))
+    @Synchronized fun power(command: PowerCommand, before: ScreenPower, api: Int) {
+        when (command) {
+            PowerCommand.Sleep -> {
+                if (api < 20) require(before == ScreenPower.Awake) { "无法核对亮屏状态" }
+                if (api < 20) checked("input keyevent 26") else try {
+                    checked("input keyevent 223")
+                } catch (error: CommandRejectedException) {
+                    if (!error.diagnostic.equals("Unknown keycode", true) || screenPower() != ScreenPower.Awake) throw error
+                    checked("input keyevent 26")
+                }
+            }
+            PowerCommand.Wake -> {
+                if (api < 20) require(before == ScreenPower.Asleep) { "无法核对待机状态" }
+                checked(if (api < 20) "input keyevent 26" else "input keyevent 224")
+            }
+            PowerCommand.Restart -> checked("reboot")
+            PowerCommand.Shutdown -> checked("reboot -p")
+        }
+    }
+    @Synchronized fun activeMac(host: String): String? {
+        val routes = readShell("ip -o -4 addr show")
+        val iface = routes.lineSequence().map { it.trim().split(Regex("""\s+""")) }
+            .firstOrNull { it.size >= 4 && it[2] == "inet" && it[3].substringBefore('/') == host }
+            ?.get(1)?.substringBefore('@')?.takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,15}")) } ?: return null
+        return readShell("cat /sys/class/net/$iface/address").trim().takeIf(NetworkWake::validMac)
+    }
+    @Synchronized fun displayInfo() = listOf("wm size", "wm density").map { command ->
+        Regex("""(?m)^(?:Physical|Override) (?:size|density): ([0-9x]+)""").findAll(readShell(command)).lastOrNull()?.groupValues?.get(1)
+    }
+    @Synchronized fun openSettings(destination: TvSettings, user: Int, api: Int) {
+        val scope = if (api >= 17) "--user $user " else ""
+        val result = checked("am start -W ${scope}-a android.settings.${destination.action}")
+        if (result.contains("Error", true) || result.contains("Exception")) throw CommandRejectedException(1, "电视未提供此设置入口")
+    }
+    @Synchronized fun sleepTimeout(user: Int) = checked("settings --user $user get system screen_off_timeout").toLongOrNull()
+    @Synchronized fun setSleepTimeout(user: Int, minutes: Int) {
+        require(minutes in listOf(1, 5, 15, 30, 60))
+        checked("settings --user $user put system screen_off_timeout ${minutes * 60000}")
+        check(sleepTimeout(user) == minutes * 60000L) { "休眠时间未读回，请核对电视设置" }
+    }
+    @Synchronized fun systemBackgroundCleanup() {
+        checked("am kill-all")
+    }
+    @Synchronized fun onlyUser(user: Int) = Regex("""UserInfo\{(\d+):""")
+        .findAll(checked("pm list users")).map { it.groupValues[1].toInt() }.toList() == listOf(user)
+    @Synchronized fun supportsCacheOnly() = readShell("pm help").lineSequence().any {
+        it.trimStart().removePrefix("pm ").startsWith("clear ") && it.contains("--cache-only")
+    }
+    @Synchronized fun clearCache(pkg: String, user: Int) {
+        PackageState.packageName(pkg)
+        check(supportsCacheOnly()) { "此电视未提供单应用缓存清理" }
+        check(checked("pm clear --user $user --cache-only $pkg").lineSequence().any { it.trim() == "Success" }) { "电视未确认清理缓存" }
+    }
     @Synchronized fun key(key: RemoteKey) { checked("input keyevent ${key.code}") }
     @Synchronized fun text(value: String) {
         require(value.length in 1..200 && value.all { it.code in 32..126 } && !value.contains("%s")) { "当前输入通道仅支持 1 至 200 个英文、数字与常规符号，中文需电视输入接口" }
@@ -380,7 +434,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         val output = readShell("pm help")
         return setOf("enable", "disable", "disable-user", "disable-until-used", "default-state", "uninstall", "install-existing").filter { name ->
             Regex("(?m)^\\s*(?:pm )?" + Regex.escape(name) + "(?:\\s|$)").containsMatchIn(output)
-        }.toSet()
+        }.toSet() + if (output.lineSequence().any { it.trimStart().removePrefix("pm ").startsWith("clear ") && it.contains("--cache-only") }) setOf("clear-cache-only") else emptySet()
     }
     @Synchronized fun roleProtection(pkg: String, user: Int): Pair<Boolean, List<String>> {
         PackageState.packageName(pkg); require(user >= 0)
@@ -503,7 +557,7 @@ internal fun parseBroadcastReply(output: String): Pair<Int, String> {
     if (end <= start + dataPrefix.length) return code to ""
     return code to output.substring(start + dataPrefix.length, end)
 }
-internal fun diagnosticCode(output:String):String = Regex("INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z0-9_]{1,80}|SecurityException|Permission denied|Unknown command|Unknown option",RegexOption.IGNORE_CASE)
+internal fun diagnosticCode(output:String):String = Regex("INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z0-9_]{1,80}|SecurityException|Permission denied|Unknown command|Unknown option|Unknown keycode",RegexOption.IGNORE_CASE)
     .find(output)?.value.orEmpty()
 class CommandRejectedException(val exitCode: Int,val diagnostic:String="") : IOException("电视拒绝本次操作  退出码 $exitCode"+if(diagnostic.isEmpty())"" else "  $diagnostic")
 class CaptureUnavailableException : IOException("电视当前未提供可用截图，请检查电视显示状态或当前内容")

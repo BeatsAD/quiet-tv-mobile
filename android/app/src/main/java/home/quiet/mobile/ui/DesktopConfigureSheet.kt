@@ -22,7 +22,7 @@ import home.quiet.mobile.adb.sameHome
     val unsupported=defaultHome && homeIssue!=null
     val needsSolutions=state.device!=null && !pending && !blocked && (unsupported || !state.error.isNullOrBlank())
     val aiRunning=state.ai.busy && state.ai.session?.let{it.deviceKey==state.device?.key && it.user==state.device?.user && it.appPackage==null}==true
-    QtSheet("配置 QuietTV","",close,footer={
+    QtSheet("配置 QuietTV","",close,height=fullSheetHeight(),footer={
         QtButton("保存并继续",enabled=state.device!=null && !state.busy && state.setup!=null && !pending && !blocked && !unsupported) {
             val setup=state.setup ?: return@QtButton
             val choice=defaultHome
@@ -38,11 +38,11 @@ import home.quiet.mobile.adb.sameHome
         }
         QtTextButton("稍后配置",onClick=close)
     }) {
-        Text(state.device?.let{"${state.targetName}  当前用户 ${it.user}"} ?: "尚未连接电视",color=c.muted,fontSize=13.sp,lineHeight=20.sp)
+        Text(state.device?.let{"${state.targetName}  当前用户 ${it.user}"} ?: "尚未连接电视",color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
         QtGap(QtSpacing.Related)
         QtGroup { QtRow("设为默认桌面",icon=Glyph.Home,last=true,trailing={QtSwitch(defaultHome,"设为默认桌面",enabled=!state.busy,onChange={defaultHome=it})}) }
         QtGap(QtSpacing.Text)
-        Text("保留原桌面和应用数据。",color=c.muted,fontSize=13.sp,lineHeight=20.sp)
+        Text("保留原桌面和应用数据。",color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
         val guard = state.tvGuard
         if (guard != null && state.device != null && !pending) {
             QtGap(QtSpacing.Content)
@@ -84,7 +84,7 @@ import home.quiet.mobile.adb.sameHome
         else if(blocked) { QtGap(QtSpacing.Related);QtNotice("已有桌面接管记录，请先查看恢复方案。")
             QtTextButton("查看恢复方案",enabled=!state.busy,onClick=onRecovery) }
         else if(unsupported && state.device!=null) { QtGap(QtSpacing.Related);QtNotice(requireNotNull(homeIssue)) }
-        if(state.busy) { QtGap(QtSpacing.Related);Text(state.phase,color=c.muted,fontSize=14.sp,lineHeight=22.sp) }
+        if(state.busy) { QtGap(QtSpacing.Related);Text(state.phase,color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight) }
         state.error?.let{QtGap(QtSpacing.Related);QtNotice(it,true)}
         if(state.device==null) QtTextButton("重新连接电视",enabled=!state.busy){show("home-connect")}
         else if(pending || unsupported || !state.error.isNullOrBlank()) QtTextButton("重新检查",enabled=!state.busy,onClick=model::readInstallation)
