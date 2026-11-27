@@ -29,6 +29,7 @@ import java.util.Date
     }
     QtSheet(page.ifEmpty { "电源" }, state.targetName, close) {
         when (page) {
+            "红外开机" -> InfraredControls(state, model)
             "屏幕休眠时间" -> QtGroup { listOf(1, 5, 15, 30, 60).forEach { minutes ->
                 QtRow("$minutes 分钟", enabled = ready, onClick = { model.setScreenTimeout(minutes); close() })
             } }
@@ -66,6 +67,8 @@ import java.util.Date
                         QtRow("刷新电源状态", value = state.currentPower?.label, enabled = !state.busy, last = true, onClick = { model.readPower() })
                     }
                 } else QtButton("连接电视", onClick = connect)
+                QtGap()
+                QtButton("红外开机", secondary = true) { page = "红外开机" }
                 if (model.canWakeSelected()) {
                     QtGap()
                     QtButton("网络唤醒", secondary = true, enabled = !state.deviceListBusy && !state.busy) { model.wakeSelected() }

@@ -8,7 +8,7 @@ import java.util.ArrayDeque
 
 /** One serial ADB logical stream. Full duplex is required by Sync's transport acknowledgements. */
 internal class AdbStream(private val local: Int, private val remote: Int, private val maxPayload: Int,
-    private val send: (AdbPacket) -> Unit, private val receive: () -> AdbPacket) : Closeable {
+    private val send: (AdbPacket) -> Unit, private val receive: () -> AdbPacket, private val retire: () -> Unit = {}) : Closeable {
     private val queued = ArrayDeque<ByteArray>()
     private var current = byteArrayOf()
     private var offset = 0
@@ -75,6 +75,8 @@ internal class AdbStream(private val local: Int, private val remote: Int, privat
         }
     }
     override fun close() {
-        if (!closed) { closed = true; if (!ended) send(AdbPacket(AdbPacket.CLSE, local, remote)) }
+        if (closed) return
+        closed = true
+        try { if (!ended) send(AdbPacket(AdbPacket.CLSE, local, remote)) } finally { retire() }
     }
 }

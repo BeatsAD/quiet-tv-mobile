@@ -15,6 +15,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     private val transport: ((Endpoint) -> Socket)? = null) : Closeable {
     @Volatile private var socket: Socket? = null
     @Volatile private var closed = false
+    @Volatile private var mirrorStreams: AdbMultiplexer? = null
     private var nextId = 1
     private var maxPayload = 4096
     private var inspectedApi = 17
@@ -61,6 +62,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
 
     private fun openService(service: String): AdbStream {
         require(service.toByteArray().size < 4096 && !service.contains('\u0000'))
+        mirrorStreams?.let { return it.open(service) }
         val id = nextId++
         send(AdbPacket(AdbPacket.OPEN, id, 0, "$service\u0000".toByteArray()))
         var latePackets = 0
@@ -74,7 +76,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
                 require(++latePackets <= 16) { "ADB 过期流响应过多" }; continue
             }
             require(p.arg1 == id) { "ADB 会话标识不匹配" }
-            if (p.command == AdbPacket.CLSE) throw IOException("电视拒绝打开请求通道")
+            if (p.command == AdbPacket.CLSE) throw AdbServiceUnavailable()
             require(p.command == AdbPacket.OKAY && p.arg0 > 0) { "ADB 流打开响应无效" }
             return AdbStream(id, p.arg0, maxPayload, ::send, ::receive)
         }
@@ -152,6 +154,40 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         openService("sync:").use { SyncProtocol(it.input, it.output).send(path, input, length, progress) }
         return path
     }
+    /** Session-specific helper. The upstream cleanup process unlinks its own classpath. */
+    @Synchronized internal fun startMirrorServer(scid: String, helper: ByteArray, user: Int, softwareEncoder: Boolean): AdbStream {
+        require(scid.matches(Regex("[0-7][0-9a-f]{7}")))
+        val digest = MessageDigest.getInstance("SHA-256").digest(helper).joinToString("") { "%02x".format(it) }
+        require(digest == home.quiet.mobile.mirror.MirrorWire.SHA256) { "画面组件校验失败" }
+        val path = "/data/local/tmp/quiet-mobile-mirror-$scid.jar"
+        assertCurrentUser(user)
+        checked("test ! -e $path")
+        try {
+            openService("sync:").use { SyncProtocol(it.input, it.output).send(path, helper.inputStream(), helper.size.toLong()) {} }
+            val readback = ByteArrayOutputStream(helper.size)
+            openService("sync:").use { SyncProtocol(it.input, it.output).receive(path, readback, helper.size.toLong()) {} }
+            require(readback.toByteArray().contentEquals(helper)) { "电视端画面组件校验失败" }
+            checked("chmod 444 $path")
+            assertCurrentUser(user)
+            check(mirrorStreams == null)
+            requireNotNull(socket).soTimeout = 0
+            mirrorStreams = AdbMultiplexer(nextId, maxPayload, ::send, ::receive)
+            val codec = if (!softwareEncoder) "" else if (inspectedApi < 29) "video_encoder=OMX.google.h264.encoder " else "video_encoder=c2.android.avc.encoder "
+            return openService("shell:CLASSPATH=$path exec app_process / com.genymobile.scrcpy.Server " +
+                "${home.quiet.mobile.mirror.MirrorWire.VERSION} scid=$scid tunnel_forward=true send_device_meta=false " +
+                "audio=false video_codec=h264 max_size=1280 max_fps=30 video_bit_rate=3000000 " +
+                codec + "video_codec_options=i-frame-interval=2 power_on=false clipboard_autosync=false log_level=warn")
+        } catch (failure: Exception) {
+            runCatching { checked("rm -f $path") }
+            throw failure
+        }
+    }
+
+    @Synchronized internal fun openMirrorSocket(scid: String): AdbStream {
+        require(scid.matches(Regex("[0-7][0-9a-f]{7}")))
+        return openService("localabstract:scrcpy_$scid")
+    }
+
     @Synchronized fun screenshot(): ByteArray {
         val bytes = serviceBytes("exec:screencap -p", 32 * 1024 * 1024)
         if (bytes.size < 24 || !bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(-119,80,78,71,13,10,26,10)))
@@ -531,7 +567,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         require(uid != null && uid >= 0) { "当前用户的应用 UID 无法明确读取，停止设置服务绑定" }
         return uid
     }
-    override fun close() { closed = true; val previous = socket; socket = null; runCatching { previous?.close() } }
+    override fun close() { closed = true; mirrorStreams?.finish(); val previous = socket; socket = null; runCatching { previous?.close() } }
 }
 
 internal fun parseForegroundUser(output: String): Int {
@@ -559,5 +595,6 @@ internal fun parseBroadcastReply(output: String): Pair<Int, String> {
 }
 internal fun diagnosticCode(output:String):String = Regex("INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z0-9_]{1,80}|SecurityException|Permission denied|Unknown command|Unknown option|Unknown keycode",RegexOption.IGNORE_CASE)
     .find(output)?.value.orEmpty()
+internal class AdbServiceUnavailable : IOException("电视拒绝打开请求通道")
 class CommandRejectedException(val exitCode: Int,val diagnostic:String="") : IOException("电视拒绝本次操作  退出码 $exitCode"+if(diagnostic.isEmpty())"" else "  $diagnostic")
 class CaptureUnavailableException : IOException("电视当前未提供可用截图，请检查电视显示状态或当前内容")

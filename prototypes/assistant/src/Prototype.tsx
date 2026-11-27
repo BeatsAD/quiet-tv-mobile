@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { MirrorPreview, type PreviewClip } from "./MirrorPreview";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityLogIcon, ArchiveIcon, ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon,
   ArrowUpIcon, BackpackIcon, BellIcon, BoxIcon, CheckCircledIcon, CheckIcon,
@@ -314,7 +315,7 @@ export default function Prototype() {
   const [page, setPage] = useState<Page>("home");
   const scrollRegion = useRef<HTMLDivElement>(null);
   const [compactTitle,setCompactTitle] = useState(false);
-  const pendingControl = useRef<"remote-control" | "screenshot" | "input" | "power" | null>(null);
+  const pendingControl = useRef<"remote-control" | "screenshot" | "input" | "power" | "mirror" | "recordings" | null>(null);
   const pageScroll = useRef<Partial<Record<Page, number>>>({});
   useLayoutEffect(() => {
     const node = scrollRegion.current?.querySelector<HTMLElement>(".mobile-scroll");
@@ -400,7 +401,7 @@ export default function Prototype() {
   const [selectedFile, setSelectedFile] = useState("wallpaper");
   const [transfers, setTransfers] = useState<string[]>([]);
   const [records, setRecords] = useState<RecordItem[]>([]);
-  const [sheet, setSheet] = useState<"app-menu" | "power" | "input" | "memo" | "sleep" | "ad-observation" | "performance" | "devices" | "device-name" | "personal-connect" | "send" | "package" | "home-connect" | "home-authorize" | "home-guide" | "home-progress" | "home-result" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
+  const [sheet, setSheet] = useState<"mirror" | "recordings" | "infrared" | "widget" | "app-menu" | "power" | "input" | "memo" | "sleep" | "ad-observation" | "performance" | "devices" | "device-name" | "personal-connect" | "send" | "package" | "home-connect" | "home-authorize" | "home-guide" | "home-progress" | "home-result" | "home-plan" | "home-configure" | "home-verify" | "assistant-install" | "feedback" | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [toast, setToast] = useState("");
   const [remoteSignedIn, setRemoteSignedIn] = useState(false);
@@ -421,6 +422,14 @@ export default function Prototype() {
   const [powerStates, setPowerStates] = useState<Record<string, boolean>>({});
   const [timerStates, setTimerStates] = useState<Record<string, number>>({});
   const deviceId = activeTelevision ?? "";
+  const [viewing, setViewing] = useState(false);
+  const [clips, setClips] = useState<Record<string, PreviewClip[]>>({});
+  const [irBrands, setIrBrands] = useState<Record<string,string>>({});
+  const endViewing = useCallback(() => setViewing(false), []);
+  useEffect(() => { setViewing(false); }, [deviceId, connected, sheet]);
+  const clipUrls = useRef<string[]>([]);
+  useEffect(() => () => { clipUrls.current.forEach(url => URL.revokeObjectURL(url)); }, []);
+
   const awake = powerStates[deviceId] ?? true;
   useEffect(() => { setTextDraft(""); }, [deviceId]);
   const [aiConfigured, setAiConfigured] = useState(false);
@@ -771,7 +780,7 @@ export default function Prototype() {
       const control = pendingControl.current;
       pendingControl.current = null;
       if (control) {
-        if (control === "power" || control === "input") setSheet(control);
+        if (control === "power" || control === "input" || control === "mirror" || control === "recordings") setSheet(control);
         else { setSheet(null); go(control); }
         return;
       }
@@ -986,9 +995,9 @@ export default function Prototype() {
     </>;
   }
 
-  function openControl(control:"remote-control"|"screenshot"|"input"|"power") {
+  function openControl(control:"remote-control"|"screenshot"|"input"|"power"|"mirror"|"recordings") {
     if (!connected) { pendingControl.current=control;go("connect");return; }
-    if (control==="input"||control==="power") setSheet(control);else go(control);
+    if (control==="input"||control==="power"||control==="mirror"||control==="recordings") setSheet(control);else go(control);
   }
   function homeScreen() {
     const completed = connected && setupComplete && !homeInstalling && !homeInterrupted;
@@ -1002,6 +1011,8 @@ export default function Prototype() {
         <button onClick={()=>openControl("remote-control")}><MixerHorizontalIcon/>遥控器</button>
         <button onClick={()=>openControl("screenshot")}><CameraIcon/>截图</button>
         <button onClick={()=>openControl("input")}><FileTextIcon/>输入文字</button>
+        <button onClick={()=>setSheet("mirror")}><DesktopIcon/>实时画面</button>
+        <button onClick={()=>setSheet("recordings")}><CameraIcon/>录屏</button>
       </div>
       <button className="qt-text-button" onClick={()=>setSheet("power")}>电源选项</button>
       {!connected ? <Primary onClick={homeAction}>连接电视</Primary>
@@ -1256,7 +1267,7 @@ export default function Prototype() {
       case "tools": return <div className="qt-page-body"><div className="qt-heading"><h1>我的</h1></div><div className="qt-group">
         {([["文件","files",ArchiveIcon],["设备信息","device",DesktopIcon],["备份与恢复","tv-backup",FileTextIcon],["恢复中心","recovery",ResetIcon],["ADB 与桌面守护","adb",GearIcon],["Tailscale 组网","remote",Link2Icon],["电视更新与诊断","tv-update",ReloadIcon],["操作记录","records",ActivityLogIcon]] as const)
           .map(([label,id,icon])=><Row key={id} icon={icon} title={label} onClick={()=>go(id)} value={id==="records"?records.length+" 条":undefined}/>)}</div>
-        <div className="qt-group qt-preferences">{([["外观","appearance",SunIcon],["AI 助手","ai",StarIcon],["助手版本更新","updates",ReloadIcon],["关于","about",InfoCircledIcon],["帮助反馈","help",FileTextIcon]] as const)
+        <div className="qt-group qt-preferences"><Row title="桌面小组件" icon={GridIcon} onClick={()=>setSheet("widget")}/>{([["外观","appearance",SunIcon],["AI 助手","ai",StarIcon],["助手版本更新","updates",ReloadIcon],["关于","about",InfoCircledIcon],["帮助反馈","help",FileTextIcon]] as const)
           .map(([label,id,icon])=><Row key={id} title={label} icon={icon} onClick={()=>go(id)}/>)}</div></div>;
       case "appearance": return <div className="qt-page-body qt-group">{(["system","light","dark"] as const).map((mode,i)=><Row key={mode} title={["跟随系统","浅色","深色"][i]} value={appearance===mode?"已选":undefined} onClick={()=>setAppearance(mode)}/>)}</div>;
       case "tv-memos": return <div className="qt-page-body"><Primary onClick={()=>requireConnection(()=>{setTextDraft("");setSheet("memo");})}>新建备忘录</Primary><h2 className="qt-section-title">备忘录列表</h2>{(notes[deviceId]||[]).length?(notes[deviceId]||[]).map((text,i)=><Row key={i} title={text}/>):<p>暂无备忘录</p>}</div>;
@@ -1395,10 +1406,30 @@ export default function Prototype() {
     </div>
     {!keyboard.visible && <nav className="qt-nav" aria-label="主导航" style={{ bottom: bottomInset }}>{([{ key: "home", label: "电视", icon: DesktopIcon }, { key: "personal", label: "桌面", icon: MagicWandIcon }, { key: "apps", label: "应用", icon: GridIcon }, { key: "tools", label: "我的", icon: MixerHorizontalIcon }] as const).map(({ key, label, icon: Icon }) => <button disabled={busy} key={key} aria-current={tab === key ? "page" : undefined} onClick={() => root(key)}><Icon /><span>{label}</span></button>)}</nav>}
     {homeInstalling && !sheet && !keyboard.visible && <button className="qt-task-pill" onClick={()=>setSheet("home-progress")}>查看安装进度</button>}
+    <BottomSheet open={sheet==="recordings"||sheet==="mirror"} title={sheet==="recordings"?"录屏":"实时画面"} description={television?.name} snap={0.92} onOpenChange={open=>{if(!open)setSheet(null);}}>
+      {viewing && connected && (sheet==="mirror"||sheet==="recordings") ? <MirrorPreview key={deviceId} onEnd={endViewing}
+        onSave={clip=>{clipUrls.current.push(clip.url);setClips(old=>({...old,[deviceId]:[clip,...(old[deviceId]||[])]}));}}/>
+        : connected ? <Primary onClick={()=>setViewing(true)}>开始查看</Primary>
+        : <Primary onClick={()=>openControl(sheet==="recordings"?"recordings":"mirror")}>连接电视</Primary>}
+      <Notice>查看时可点按或滑动电视画面。录屏仅保存画面，每段最长 3 分钟。离开画面或将助手切到后台会结束查看并保存已录内容。</Notice>
+      {sheet==="recordings" && !(clips[deviceId]?.length) && <p className="qt-caption">这台电视还没有已保存的录屏。</p>}
+      {(clips[deviceId]||[]).map(clip=><a className="qt-text-button" key={clip.url} href={clip.url} download={`QuietTV-${clip.time}.${clip.extension}`}>{new Date(clip.time).toLocaleTimeString()}  导出 {clip.extension.toUpperCase()}</a>)}
+    </BottomSheet>
+    <BottomSheet open={sheet==="infrared"} title="红外开机" description={television?.name} onOpenChange={open=>{if(!open)setSheet(null);}}>
+      <Notice>这台手机没有可用的红外发射器。</Notice>
+      {["索尼","三星","LG"].map(brand=><Row key={brand} title={brand} value={irBrands[deviceId]===brand?"已选择":undefined}
+        onClick={deviceId?()=>setIrBrands(v=>({...v,[deviceId]:brand})):undefined}/>)}
+      <Primary disabled onClick={()=>{}}>发射开机信号</Primary>
+    </BottomSheet>
+    <BottomSheet open={sheet==="widget"} title="桌面小组件" onOpenChange={open=>{if(!open)setSheet(null);}}>
+      <Notice>长按手机桌面，打开小组件并选择「QuietTV 电视控制」。</Notice>
+      <Row title="电源" onClick={()=>setSheet("power")}/><Row title="遥控器" onClick={()=>{setSheet(null);openControl("remote-control");}}/>
+    </BottomSheet>
     <BottomSheet open={sheet==="power"} onOpenChange={open=>{if(!open)setSheet(null);}} title="电源" snap={0.6}>
       {connected?<><Row title={awake?"待机":"唤醒"} onClick={()=>{setPowerStates(p=>({...p,[deviceId]:!awake}));setSheet(null);}}/>
       {(["重启","关机"] as const).map(label=><Row key={label} title={label} onClick={()=>ask({title:label+"电视？",label,detail:label==="关机"?"关机后无法远程开机。":"重启后需要重新连接电视。",action:()=>{setSheet(null);disconnectConnection();}})}/>)}
       <Row title="睡眠定时" value={timerStates[deviceId]?timerStates[deviceId]+" 分钟后":"关闭"} onClick={()=>setSheet("sleep")}/></>:<Primary onClick={()=>openControl("power")}>连接电视</Primary>}
+      <Row title="红外开机" onClick={()=>setSheet("infrared")}/>
     </BottomSheet>
     <BottomSheet open={sheet==="app-menu"} title={currentApp.name} snap={0.5} onOpenChange={open=>{if(!open)setSheet(null);}}>
       <Row title="打开应用" onClick={()=>{setSheet(null);setToast("已发送打开请求");}}/>

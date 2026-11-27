@@ -166,6 +166,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     LaunchedEffect(quickRequest, state.ready) {
         if (!state.ready || quickRequest == null) return@LaunchedEffect
         editorExit.leave(confirmation) {
+            if (sheet in setOf("mirror", "recordings")) sheet = null
             navigate("home")
             if (quickRequest == home.quiet.mobile.QuickControls.POWER) sheet = "power-menu"
             else { navigate("remote-control"); if (state.device == null) navigate("connect") }
@@ -433,7 +434,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                     when (route) {
                         "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { dest ->
                             when {
-                                dest == "power-menu" -> sheet = "power-menu"
+                                dest in setOf("mirror", "recordings", "power-menu") -> sheet = dest
                                 state.device == null && dest == "power" -> sheet = "power-menu"
                                 state.device == null && dest == "input" -> { go("connect"); returnControl = "input" }
                                 state.device == null -> { go(dest); go("connect") }
@@ -516,6 +517,13 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
         }
         if (sheet == "app-actions") AppActionsSheet(state, model, appPackage) { sheet = null }
+        if (sheet == "mirror" || sheet == "recordings") {
+            val destination = sheet!!
+            MirrorSheet(state, model, destination == "recordings", { sheet = null }, {
+                go("connect")
+                returnControl = destination
+            })
+        }
         if (sheet == "power-menu") PowerMenu(state, model, { sheet = null }, { sheet = null; go("connect"); returnControl = "power-menu" })
         if (sheet == "input") key(state.device?.key, state.device?.user) {
             TextEntrySheet(state, model) { sheet = null }
@@ -637,6 +645,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             icon = Glyph.Moon, onClick = { go("appearance") })
         QtRow("AI 助手", icon = Glyph.Ai, onClick = { go("ai") })
         QtRow("助手版本更新", value = BuildConfig.VERSION_NAME, icon = Glyph.Update, onClick = { go("updates") })
+        QtRow("桌面小组件", icon = Glyph.Apps, onClick = { home.quiet.mobile.ControlWidget.request(context) })
         QtRow("快捷控制通知", trailing = { QtSwitch(state.preferences.controlNotification, "快捷控制通知") { enabled ->
             if (enabled && Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)

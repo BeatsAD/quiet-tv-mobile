@@ -190,13 +190,14 @@ class AssistantViewModel internal constructor(application: Application, private 
     private val personalFields = linkedMapOf<String, Long>()
     private var personalSequence = 0L
     private var personalPreviewEpoch = 0L
-    private var uiActive = false
+    @Volatile private var uiActive = false
     private var personalLiveJob: Job? = null
     private var personalDraftJob: Job? = null
     private val personalDraftLock = Mutex()
     private val observationLock = Mutex()
     private val recommendationLock = Mutex()
-    private var client: AdbClient? = null
+    @Volatile private var client: AdbClient? = null
+    private var mirror: home.quiet.mobile.mirror.MirrorSession? = null
     @Volatile private var pairingClient: AdbPairing? = null
     private var pendingIdentityApproval: IdentityApproval? = null
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
@@ -363,7 +364,43 @@ class AssistantViewModel internal constructor(application: Application, private 
         if (!mutable.value.personalSettingsReady || mutable.value.busy) return
         viewModelScope.launch { app.preferences.setLive(value) }
     }
+    internal fun openMirror(surface: android.view.Surface, expected: DeviceSnapshot, softwareEncoder: Boolean): home.quiet.mobile.mirror.MirrorSession? {
+        val primary = client ?: return null
+        val before = mutable.value
+        if (!uiActive || before.device != expected || !expected.uniqueIdentity || expected.api < 21 || before.busy || before.deviceListBusy) return null
+        closeMirror()
+        val remote = if (before.remoteConnected) remoteClient?.binding ?: return null else null
+        val route = remote?.let { RemoteBindingClient(it, SecretStore(app), RemoteNodeService.core(app)) }
+        fun current(): Boolean {
+            val now = mutable.value
+            return uiActive && client === primary && now.device == expected && !now.busy && !now.deviceListBusy &&
+                now.remoteConnected == before.remoteConnected
+        }
+        val session = home.quiet.mobile.mirror.MirrorSession(app, expected, primary.tlsNegotiated,
+            { AdbClient(AdbTls::upgrade, route?.let { bridge -> { _: Endpoint -> bridge.openAdb { check(current()) } } }) },
+            ::current, { primary.assertCurrentUser(expected.user) }, recordingDirectory(expected.key, expected.user),
+            { route?.close() }, softwareEncoder)
+        mirror = session
+        session.start(surface)
+        return session
+    }
+
+    internal fun recordingDirectory(key: String, user: Int): File {
+        val id = ApkInspector.sha256("$user:$key".toByteArray())
+        return File(app.filesDir, "screen-recordings/$id")
+    }
+
+    internal fun releaseMirror(session: home.quiet.mobile.mirror.MirrorSession) {
+        if (mirror === session) mirror = null
+        session.close()
+    }
+
+    private fun closeMirror() {
+        mirror?.close()
+        mirror = null
+    }
     fun setUiActive(value: Boolean) { uiActive = value; if (!value) {
+        closeMirror()
         personalLiveJob?.cancel()
         if (mutable.value.activeTask == "MEASURE_PERFORMANCE") disconnect("测量已中断，请回到前台后重新发起")
     } }
@@ -1408,7 +1445,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         } catch (e: IllegalArgumentException) { connectionRejected(e.message ?: "配对信息无效"); return }
         childClient?.close();childClient=null
-        stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
+        closeMirror(); stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
         mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, availableQuietTvUpdate=null, selectedRelease=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
             connectionMethod = if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote,
             connectionStatus = if (pairEndpoint == null) ConnectionStatus.Connecting else ConnectionStatus.Pairing,
@@ -2484,6 +2521,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     }
     fun cancelPerformance() { if(mutable.value.activeTask=="MEASURE_PERFORMANCE")disconnect("测量已取消，原数据保留") }
     fun disconnect(reason: String = "已断开手机连接", intentional: Boolean = true) {
+        closeMirror()
         childClient?.close();childClient=null; tvBridgeClient=null; bridgeImageCache.evictAll()
         phoneEpoch++
         stopAi()
@@ -2494,7 +2532,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             mobileUpdate = if (it.mobileUpdate.phase == MobileUpdatePhase.DOWNLOADING) it.mobileUpdate.copy(status = MobileUpdatePhase.INTERRUPTED.name, message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             childLink = ChildLink(message="未连接  请重新核对儿童模式服务"),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }
-    override fun onCleared() { childClient?.close();webResearch?.close();aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
+    override fun onCleared() { closeMirror(); childClient?.close();webResearch?.close();aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }
     private fun errorMessage(failure: Exception): String = when (failure) {
         is SocketTimeoutException -> "连接或授权超时，请核对电视地址、调试端口和授权提示"
         is SecurityException -> "局域网访问被系统拒绝，请在手机设置中检查权限"

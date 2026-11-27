@@ -34,7 +34,8 @@ import home.quiet.mobile.results.AdKind
     ConnectionSummary(state.connectionStatus, state.connectionMethod, details = state.currentPower?.label)
     QtGap(QtSpacing.Section)
     val controls = listOf(Triple("电源", Glyph.Power, "power"), Triple("遥控器", Glyph.Mobile, "remote-control"),
-        Triple("截图", Glyph.Camera, "screenshot"), Triple("输入文字", Glyph.ChatBubble, "input"))
+        Triple("截图", Glyph.Camera, "screenshot"), Triple("输入文字", Glyph.ChatBubble, "input"),
+        Triple("实时画面", Glyph.Tv, "mirror"), Triple("录屏", Glyph.Video, "recordings"))
     for (pair in controls.chunked(2)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
             pair.forEach { (label, icon, destination) ->
