@@ -145,7 +145,7 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(QtSpacing.Content), verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-        CurrentTelevision(state, manage)
+        CurrentTelevision(state, manage = manage)
         QtHeading(
             when (page) {
                 "quiz" -> "答题设置"

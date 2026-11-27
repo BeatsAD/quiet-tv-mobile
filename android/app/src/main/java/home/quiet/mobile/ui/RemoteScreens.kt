@@ -43,18 +43,45 @@ import kotlinx.coroutines.withContext
     } }
     when(route) {
         "remote" -> {
-            QtHeading("Tailscale 组网")
-            QtGap()
-            QtGroup { Row(Modifier.fillMaxWidth().padding(horizontal=QtSpacing.Content,vertical=QtSpacing.Content),verticalAlignment=Alignment.CenterVertically) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(home.quiet.mobile.R.drawable.qt_tailscale),null,Modifier.size(34.dp),colorFilter=ColorFilter.tint(LocalPrototypeColors.current.ink)); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text("按需下载，分别授权",color=LocalPrototypeColors.current.ink,fontSize = QtType.Callout.fontSize,lineHeight = QtType.Callout.lineHeight,fontWeight=FontWeight(550)); Text("请先在两端通用设置下载组网组件，首次配置在电视旁完成。",color=LocalPrototypeColors.current.muted,fontSize = QtType.Callout.fontSize,lineHeight = QtType.Callout.lineHeight,modifier=Modifier.padding(top=QtSpacing.Inline)) } } }
-            QtGap(QtSpacing.Section); QtSection("设置远程访问"); QtGap(QtSpacing.Text)
+            val repository = remember(context) { home.quiet.components.ComponentRepository.get(context) }
+            var phoneReady by remember { mutableStateOf(repository.isReady("tailscale")) }
+            DisposableEffect(repository) {
+                val listener = home.quiet.components.ComponentRepository.Listener { phoneReady = repository.isReady("tailscale") }
+                repository.add(listener)
+                onDispose { repository.remove(listener) }
+            }
+            LaunchedEffect(state.device?.key, state.device?.user) {
+                if (state.device != null && !state.busy) model.readTvComponents()
+            }
+            val tvReady = tvComponentSnapshot(state)?.optJSONObject("tailscale")?.optBoolean("ready") == true
+            QtSection("配置步骤")
+            QtGap(QtSpacing.Text)
             QtGroup {
-                QtRow("开启远程访问","登录你的 Tailscale 私有网络",value=node.label,icon=Glyph.Lock,onClick={go("remote-login")})
-                QtRow("扫码绑定电视","在电视 QuietTV 中打开远程访问",value=if(binding!=null) "已绑定" else "待绑定",icon=Glyph.Camera,onClick={go("remote-bind")})
-                QtRow("完成管理授权","在电视上允许此手机进行 ADB 调试",value=if(state.remoteConnected) "已核对" else "待连接核对",icon=Glyph.Tv,enabled=node.running && binding!=null && !state.busy,onClick={connectRemote();go("remote-status")})
-                QtRow("检查远程连接","切换移动网络后核对连接",value=if(state.remoteCheckedAt>0) "已检查" else "待检查",icon=Glyph.Success,last=true,onClick={go("remote-check")})
+                QtRow("1 准备两端组件", value = when {
+                    phoneReady && tvReady -> "已就绪"
+                    !phoneReady -> "手机待下载"
+                    else -> "电视待确认"
+                }, onClick = { go("general-remote") })
+                QtRow("2 登录私有网络", value = if (node.running) "已登录" else node.label,
+                    onClick = { go(if (phoneReady) "remote-login" else "general-remote") })
+                QtRow("3 扫码绑定电视", value = if (binding != null) "已绑定" else "待绑定",
+                    enabled = node.running, onClick = { go("remote-bind") })
+                QtRow("4 移动网络检查", value = if (state.remoteCheckedAt > 0) "已检查" else "待检查", last = true,
+                    enabled = binding != null && node.running, onClick = { go("remote-check") })
             }
             QtGap()
-            QtButton(if(!node.running) "开启远程访问" else if(binding==null) "扫码绑定电视" else "查看远程状态") { go(if(!node.running) "remote-login" else if(binding==null) "remote-bind" else "remote-status") }
+            QtButton(when {
+                !phoneReady || !node.running -> "开启远程访问"
+                binding == null -> "扫码绑定电视"
+                else -> "查看远程状态"
+            }) {
+                go(when {
+                    !phoneReady -> "general-remote"
+                    !node.running -> "remote-login"
+                    binding == null -> "remote-bind"
+                    else -> "remote-status"
+                })
+            }
         }
         "remote-login" -> {
             Box(Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)).background(LocalPrototypeColors.current.surface),contentAlignment=Alignment.Center) {QtIcon(Glyph.Lock,size=38.dp)}

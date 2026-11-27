@@ -5,6 +5,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -15,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable fun AiScreens(route:String,state:AssistantState,model:AssistantViewModel,go:(String)->Unit,onHandoff:(AiHomeHandoff)->Unit) {
     val ai=state.ai;val c=LocalPrototypeColors.current
     val confirmation=LocalConfirmation.current
@@ -71,33 +73,33 @@ import home.quiet.mobile.task.*
         if(ai.hasSearchKey)QtTextButton("移除此手机的搜索凭据",enabled=!ai.busy && !ai.saving,onClick=model::clearSearchKey)
         if(ai.message.isNotBlank()) Text(ai.message,color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight,modifier=Modifier.padding(top=QtSpacing.Related))
     } else {
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(QtSpacing.Related)) {
-            QtIconBox(Glyph.Ai)
-            Column { Text("一起把电视设置好",color=c.ink,fontSize = QtType.Title2.fontSize,lineHeight = QtType.Title2.lineHeight,fontWeight=FontWeight.Bold);ai.config?.model?.let { Text(it,color=c.muted,fontSize = QtType.Title2.fontSize,lineHeight = QtType.Title2.lineHeight,modifier=Modifier.padding(top=QtSpacing.Text)) } }
+        QtGroup {
+            QtRow("当前模型", value = ai.config?.model?.takeIf { ai.hasKey } ?: "未配置", last = true)
         }
-        QtGap()
-        QtNotice("AI 为可选能力，可通过内置任务直接研究安装、接管和应用问题。写入仍需确认。")
-        AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Installation,onHandoff)
-        QtGap()
-        Row(horizontalArrangement=Arrangement.spacedBy(QtSpacing.Related)) {
-            QtIcon(Glyph.Ai);Column { Text(if(ai.answer.isEmpty()) "你想先做什么？" else "这是模型的建议",color=c.ink,fontWeight=FontWeight.SemiBold,fontSize = QtType.Callout.fontSize,lineHeight = QtType.Callout.lineHeight)
-                if(ai.answer.isNotEmpty()) Text(ai.answer,color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight,modifier=Modifier.padding(top=QtSpacing.Text))
-            }
+        if (ai.answer.isNotEmpty()) {
+            QtGap(QtSpacing.Related)
+            QtNotice(ai.answer)
         }
         val homePrompt=if(state.setup?.complete==true) "查看设置结果" else if(state.setup?.configured==true) "继续验证 QuietTV" else if(state.setup!=null) "继续配置 QuietTV" else "帮我安装 QuietTV"
         QtGap()
-        Column(verticalArrangement=Arrangement.spacedBy(QtSpacing.Text)) {
-            listOf(homePrompt,"这个应用可以停用吗？","分析连接失败").forEach { value->
-                Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(9.dp)).background(c.surface).border(1.dp,c.line,RoundedCornerShape(9.dp)).clickable {question=value}.padding(QtSpacing.Related),verticalAlignment=Alignment.CenterVertically) {
-                    Text(value,Modifier.weight(1f),color=c.ink,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight);QtIcon(Glyph.Right,color=c.ink,size=17.dp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+            listOf(homePrompt, "这个应用可以停用吗", "分析连接失败").forEach { value ->
+                Box(Modifier.heightIn(min = 48.dp).clickable { question = value }, contentAlignment = Alignment.Center) {
+                    Text(value, Modifier.clip(RoundedCornerShape(99.dp)).background(c.surface)
+                        .padding(horizontal = QtSpacing.Related, vertical = QtSpacing.Text),
+                        color = c.accent, style = QtType.Footnote)
                 }
             }
         }
         QtGap()
-        QtField("你的问题",question,{question=it.take(2000)},"例如：帮我配置电视桌面")
+        QtField("电视问题", question, { question = it.take(2000) }, "输入你想解决的电视问题…", framed = true)
         if(state.appDetails!=null) { QtGap(QtSpacing.Related); QtRow("附上当前应用状态","仅含所选包、版本与启用状态",last=true) {QtSwitch(includeApp,"附上当前应用状态"){includeApp=it}} }
         QtGap()
-        QtRow("协助安装配置","允许研究现场、查找资料并生成候选方案",last=true) { QtSwitch(allowTools,"协助安装配置",enabled=!ai.busy){allowTools=it} }
+        QtGroup {
+            QtRow("允许读取现场并生成方案", last = true, trailing = {
+                QtSwitch(allowTools, "允许读取现场并生成方案", enabled = !ai.busy) { allowTools = it }
+            })
+        }
         QtGap(QtSpacing.Related)
         QtButton(if(ai.busy) "正在处理" else if(allowTools) "生成并准备方案" else "生成建议",enabled=question.isNotBlank() && !ai.busy && !ai.saving && (!allowTools || !state.busy)) {
             if(ai.config==null || !ai.hasKey) go("ai-settings") else {context=model.aiContext(includeApp);requestKey=state.device?.key;requestRevision=state.operationRevision;requestTools=allowTools;prompt=question}
@@ -120,9 +122,9 @@ import home.quiet.mobile.task.*
             QtTextButton("打开连接诊断",enabled=matches && !state.busy) {go("adb")}
             if(!matches) { QtGap(QtSpacing.Related); QtNotice("设备已变化，请重新读取现场并生成建议。旧建议不能沿用到另一台电视。") }
         }
-        QtGap(QtSpacing.Related)
-        QtGroup {QtRow("模型设置",value=if(ai.config==null || !ai.hasKey) "未配置" else null,icon=Glyph.Settings,last=true,onClick={go("ai-settings")})}
-        QtGap(QtSpacing.Related)
+        if (ai.config != null && ai.hasKey) {
+            AgentTaskPanel(state, model, home.quiet.mobile.ai.BuiltInSkill.Installation, onHandoff)
+        }
 
     }
     if(context!=null) QtSheet("预览本次模型请求","发送到 ${ai.config?.destination.orEmpty()}  模型 ${ai.config?.model.orEmpty()}。由该服务处理，可能产生费用。",{context=null}) {

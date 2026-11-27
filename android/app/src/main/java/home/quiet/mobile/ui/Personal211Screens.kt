@@ -5,6 +5,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,16 +16,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import home.quiet.mobile.personal.TvBridgeFrame
 import home.quiet.mobile.task.*
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +55,7 @@ internal val personalCategories = listOf(
     "second" to "第二屏",
     "saver" to "屏保",
     "quick" to "快捷控制",
-    "more" to "更多",
+    "feedback" to "操作反馈",
 )
 
 private data class PickerRequest(
@@ -64,10 +75,12 @@ internal fun BridgeImage(
 ) {
     val token = model.state.collectAsState().value.tvBridge.session?.token.orEmpty()
     val bitmap by produceState<android.graphics.Bitmap?>(null, path, token) {
-        value = if (path.isBlank() || token.isBlank()) null else {
+        value = null
+        if (path.isNotBlank() && token.isNotBlank()) {
             val bytes = model.bridgeFetchImage(path)
-            if (bytes != null) withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() }
-            else null
+            if (bytes != null) value = withContext(Dispatchers.IO) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
         }
     }
     Box(modifier.background(TvPreviewColors.Surface), contentAlignment = Alignment.Center) {
@@ -102,8 +115,13 @@ internal fun Personal211Hub(
     val previewTab = when (category) {
         "saver" -> "saver"
         "second" -> "second"
+        "quick" -> "quick"
         else -> "home"
     }
+    var quickActionId by rememberSaveable { mutableStateOf("") }
+    var quickPickerMode by rememberSaveable { mutableStateOf("add") }
+    var quickPickerAnchor by rememberSaveable { mutableStateOf("") }
+    var quickPickerRange by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.device?.key, bridge.status) {
         if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
@@ -131,7 +149,7 @@ internal fun Personal211Hub(
     val showPinnedPreview = bridge.connected && frame != null && (
         route == "personal" ||
             route.startsWith("personal-section-") ||
-            route in setOf("personal-greeting", "personal-moviewall", "personal-icons")
+            route in setOf("personal-greeting", "personal-moviewall")
         )
 
     Column(Modifier.fillMaxSize()) {
@@ -142,29 +160,7 @@ internal fun Personal211Hub(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
                 ) {
-                    Row(
-                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = !state.busy && !state.deviceListBusy, role = Role.Button, onClick = manage)
-                            .padding(vertical = QtSpacing.Inline),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
-                    ) {
-                        Box(
-                            Modifier.size(8.dp).clip(CircleShape)
-                                .background(if (state.device != null) c.good else c.muted),
-                        )
-                        Text(
-                            state.targetName,
-                            Modifier.weight(1f, fill = false),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = c.ink,
-                            fontSize = QtType.Headline.fontSize,
-                            lineHeight = QtType.Headline.lineHeight,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        QtIcon(Glyph.Down, color = c.muted, size = 16.dp)
-                    }
+                    CurrentTelevision(state, Modifier.weight(1f), showStatus = !bridge.connected, manage = manage)
                     if (bridge.connected && frame != null) {
                         Row(
                             Modifier.clip(RoundedCornerShape(99.dp)).background(c.soft)
@@ -294,9 +290,22 @@ internal fun Personal211Hub(
                             },
                             onOpenPicker = ::openFieldPicker,
                         )
-                        "quick" -> QuickControlCategorySection(frame, model) { subSheet = it }
-                        "more" -> MoreDesktopSection(frame, model, go, ::openFieldPicker)
-                        "icons" -> MoreDesktopSection(frame, model, go, ::openFieldPicker)
+                        "quick" -> QuickControlCategorySection(
+                            frame = frame,
+                            model = model,
+                            onOpenPicker = { isRange, anchor, mode ->
+                                quickPickerRange = isRange
+                                quickPickerAnchor = anchor
+                                quickPickerMode = mode
+                                subSheet = "quick-picker"
+                            },
+                            onOpenActions = { id ->
+                                quickActionId = id
+                                subSheet = "quick-actions"
+                            },
+                            onOpenReset = { subSheet = "quick-reset" },
+                        )
+                        "feedback", "more", "icons" -> FeedbackCategorySection(frame, model, ::openFieldPicker)
                     }
                 }
 
@@ -307,9 +316,6 @@ internal fun Personal211Hub(
                         uploadKind = "avatar"; uploadTarget = ""; filePicker.launch(arrayOf("image/*"))
                     }
                     "personal-moviewall" -> MovieWall211Subpage(frame, model) { req -> picker = req }
-                    "personal-icons" -> IconLibrary211Subpage(frame, model) { pkg ->
-                        uploadKind = "icon"; uploadTarget = pkg; filePicker.launch(arrayOf("image/*"))
-                    }
                     else -> {
                         QtNotice("已切换到统一桌面设置。")
                         QtButton("返回桌面") { go("personal") }
@@ -344,7 +350,20 @@ internal fun Personal211Hub(
     if (frame != null) when (subSheet) {
         "home-buttons" -> HomeButtonsSheet(frame, model) { subSheet = null }
         "dock-apps" -> DockAppsSheet(frame, model) { subSheet = null }
-        "quick-picker", "quick-range" -> QuickPickerSheet(frame, model, subSheet == "quick-range") { subSheet = null }
+        "quick-picker" -> QuickPickerSheet(frame, model, quickPickerRange, quickPickerAnchor, quickPickerMode) { subSheet = null }
+        "quick-actions" -> QuickActionsSheet(
+            frame = frame,
+            model = model,
+            id = quickActionId,
+            onOpenPicker = { isRange, anchor, mode ->
+                quickPickerRange = isRange
+                quickPickerAnchor = anchor
+                quickPickerMode = mode
+                subSheet = "quick-picker"
+            },
+            close = { subSheet = null },
+        )
+        "quick-reset" -> QuickResetSheet(model) { subSheet = null }
         "daily-details" -> DailyWallpaperSheet(frame, model) { subSheet = null }
         "rename-media" -> QtSheet("重命名素材", "", { subSheet = null }) {
             QtField("素材名称", renameDraft, { renameDraft = it.take(60) }, "输入新名称", framed = true)
@@ -378,6 +397,7 @@ private fun LiveTvPreviewCard(frame: TvBridgeFrame, model: AssistantViewModel, t
     val modeBadge = when (tab) {
         "second" -> "第二屏预览"
         "saver" -> "屏保预览"
+        "quick" -> ""
         else -> "首屏预览"
     }
 
@@ -392,7 +412,9 @@ private fun LiveTvPreviewCard(frame: TvBridgeFrame, model: AssistantViewModel, t
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = ((100 - brightness) / 100f).coerceIn(0f, 0.85f))))
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent, Color.Black.copy(alpha = 0.56f)))))
 
-        if (tab == "saver") {
+        if (tab == "quick") {
+            QuickControlPanelPreview(frame, Modifier.fillMaxSize().padding(8.dp))
+        } else if (tab == "saver") {
             val saverMode = frame.str("screensaver", "saverContent", "follow")
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
                 if (frame.bool("screensaver", "saverClock", true) || saverMode in setOf("clock", "flip")) {
@@ -498,13 +520,155 @@ private fun LiveTvPreviewCard(frame: TvBridgeFrame, model: AssistantViewModel, t
             }
         }
 
-        Box(
-            Modifier.align(Alignment.BottomEnd).padding(QtSpacing.Text)
-                .clip(RoundedCornerShape(99.dp))
-                .background(Color.Black.copy(alpha = 0.42f))
-                .padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Inline),
-        ) {
-            Text(modeBadge, fontSize = QtType.Caption.fontSize, color = Color.White.copy(alpha = 0.9f))
+        if (modeBadge.isNotEmpty()) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(QtSpacing.Text)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Inline),
+            ) {
+                Text(modeBadge, fontSize = QtType.Caption.fontSize, color = Color.White.copy(alpha = 0.9f))
+            }
+        }
+    }
+}
+
+private fun quickGlyphFor(id: String): Glyph = when (id) {
+    "desktopSettings", "systemSettings" -> Glyph.Settings
+    "network" -> Glyph.Wifi
+    "bluetooth" -> Glyph.Bluetooth
+    "keySounds" -> Glyph.Bell
+    "source" -> Glyph.Plug
+    "screensaver" -> Glyph.Moon
+    "wallpaper" -> Glyph.Image
+    "mute", "saverSound", "volume" -> Glyph.Volume
+    "transfer" -> Glyph.Files
+    "memoShortcut" -> Glyph.Record
+    "child" -> Glyph.Child
+    "apps" -> Glyph.Apps
+    "original" -> Glyph.Home
+    "boot" -> Glyph.Play
+    "brightness", "weather" -> Glyph.Sun
+    "dockScale" -> Glyph.Apps
+    "dockMagnification" -> Glyph.Plus
+    else -> Glyph.Tools
+}
+
+private fun quickShortTitle(id: String, full: String): String = when (id) {
+    "desktopSettings" -> "桌面设置"
+    "network" -> "网络"
+    "screensaver" -> "屏保"
+    "wallpaper" -> "壁纸"
+    "mute" -> "壁纸声"
+    "saverSound" -> "屏保声"
+    "transfer" -> "传文件"
+    "systemSettings" -> "原设置"
+    "apps" -> "应用"
+    else -> full
+}
+
+private fun quickSoundState(frame: TvBridgeFrame, id: String): Boolean? = when (id) {
+    "keySounds" -> frame.bool("feedback", "keySounds")
+    "mute" -> frame.bool("wallpaper", "wallSound")
+    "saverSound" -> frame.bool("screensaver", "saverSound")
+    else -> null
+}
+
+private data class QuickRangeMeta(val title: String, val domain: String, val field: String, val value: Int, val min: Int, val max: Int, val step: Int, val unit: String, val available: Boolean = true)
+
+private fun quickRangeMeta(frame: TvBridgeFrame, id: String): QuickRangeMeta = when (id) {
+    "brightness" -> QuickRangeMeta("背景明暗", "appearance", "homeBrightness", frame.int("appearance", "homeBrightness", 100), 20, 100, 5, "%")
+    "volume" -> {
+        val audio = frame.domain("audio")
+        val max = audio.optInt("maximum", 15).coerceAtLeast(1)
+        val vol = audio.optInt("volume", 0)
+        QuickRangeMeta("音量", "audio", "volume", vol, 0, max, 1, "", audio.optBoolean("available", false))
+    }
+    "homeBlur" -> QuickRangeMeta("首页背景模糊度", "appearance", "homeBlur", frame.int("appearance", "homeBlur", 0), 0, 100, 5, "%")
+    "dockScale" -> QuickRangeMeta("Dock 栏大小", "dock", "dockScale", frame.int("dock", "dockScale", 100), 70, 130, 5, "%")
+    "dockMagnification" -> QuickRangeMeta("Dock 聚焦放大幅度", "dock", "dockMagnification", frame.int("dock", "dockMagnification", 120), 100, 160, 5, "%", frame.bool("dock", "dockMagnify"))
+    else -> QuickRangeMeta(id, "appearance", id, 0, 0, 100, 5, "%")
+}
+
+@Composable
+private fun QuickControlPanelPreview(frame: TvBridgeFrame, modifier: Modifier = Modifier) {
+    val current = frame.list("quick", "quickControls")
+    val catalog = frame.quickCatalog().associateBy { it.optString("id") }
+    val buttons = current.filter { it !in quickRanges }.let { list ->
+        if ("desktopSettings" in list) list else listOf("desktopSettings") + list
+    }.take(9)
+    val normalCount = buttons.count { it != "desktopSettings" }
+    val ranges = current.filter { it in quickRanges }.take(2)
+
+    Row(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Brush.linearGradient(listOf(TvPreviewColors.QuickPanelTop, TvPreviewColors.QuickPanelBottom)))
+            .border(0.75.dp, TvPreviewColors.QuickBorder, RoundedCornerShape(12.dp))
+            .padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1.36f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (r in 0 until 3) {
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (col in 0 until 3) {
+                        val id = buttons.getOrNull(r * 3 + col)
+                        if (id == null) {
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)).background(TvPreviewColors.QuickCardEmpty).border(0.5.dp, TvPreviewColors.QuickBorder, RoundedCornerShape(7.dp)))
+                        } else {
+                            val active = quickSoundState(frame, id) == true
+                            val title = quickShortTitle(id, catalog[id]?.optString("title") ?: id)
+                            val fg = if (active) TvPreviewColors.QuickCardActiveInk else Color.White
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp))
+                                    .background(if (active) TvPreviewColors.QuickCardActive else TvPreviewColors.QuickCardIdle)
+                                    .padding(horizontal = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                            ) {
+                                QtIcon(quickGlyphFor(id), color = fg, size = 13.dp)
+                                Text(title, color = fg, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("快捷控制", color = Color.White, fontSize = QtType.Caption.fontSize, fontWeight = FontWeight.Bold)
+                Text("$normalCount/8", color = TvPreviewColors.ScreenMuted, fontSize = QtType.Caption.fontSize)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (ranges.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(0.5.dp, TvPreviewColors.QuickBorder, RoundedCornerShape(8.dp)).padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                        Text("未添加调节项", color = TvPreviewColors.ScreenMuted, fontSize = QtType.Caption.fontSize)
+                    }
+                } else {
+                    ranges.forEach { rid ->
+                        val meta = quickRangeMeta(frame, rid)
+                        val fraction = if (meta.available && meta.max > meta.min) ((meta.value - meta.min).toFloat() / (meta.max - meta.min)).coerceIn(0f, 1f) else 0f
+                        val label = if (!meta.available) (if (rid == "volume") "系统控制" else "未开启")
+                        else if (rid == "volume") "${(fraction * 100).toInt()}%" else "${meta.value}${meta.unit}"
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TvPreviewColors.QuickCardIdle).padding(horizontal = 7.dp, vertical = 5.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(meta.title, color = Color.White, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(label, color = TvPreviewColors.Text, fontSize = QtType.Caption.fontSize)
+                            }
+                            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(TvPreviewColors.QuickBorder)) {
+                                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(Color.White))
+                            }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("手机设置", color = TvPreviewColors.ScreenMuted, fontSize = QtType.Caption.fontSize)
+                Text("实时预览", color = TvPreviewColors.ScreenMuted, fontSize = QtType.Caption.fontSize)
+            }
         }
     }
 }
@@ -807,6 +971,11 @@ private fun ScreensaverCategorySection(
                 onOpenPicker("闲置进入", "idle", "screensaver", false)
             }
         }
+        if (frame.fieldMeta("saverDoubleOk") != null) {
+            BridgeToggle("双击确认键进入", frame.bool("screensaver", "saverDoubleOk"), !syncing) {
+                model.bridgeApply("screensaver", "saverDoubleOk", it)
+            }
+        }
         if (frame.fieldOptions("saverContent").isNotEmpty()) {
             FieldPickerRow(frame, "saverContent", "screensaver", "内容模式", !syncing) {
                 onOpenPicker("内容模式", "saverContent", "screensaver", false)
@@ -870,77 +1039,286 @@ private fun ScreensaverCategorySection(
     }
 }
 
+private val defaultQuickControls = listOf(
+    "desktopSettings", "network", "bluetooth", "keySounds", "source",
+    "wallpaper", "screensaver", "mute", "transfer", "brightness", "volume",
+)
+
 @Composable
-private fun QuickControlCategorySection(frame: TvBridgeFrame, model: AssistantViewModel, onOpenSheet: (String) -> Unit) {
+private fun QuickControlCategorySection(
+    frame: TvBridgeFrame,
+    model: AssistantViewModel,
+    onOpenPicker: (isRange: Boolean, anchor: String, mode: String) -> Unit,
+    onOpenActions: (String) -> Unit,
+    onOpenReset: () -> Unit,
+) {
+    val c = LocalPrototypeColors.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val syncing = model.state.collectAsState().value.tvBridge.syncing
-    val audio = frame.domain("audio")
-    if (audio.optBoolean("available", false)) {
-        QtSection("电视音量"); QtGap(QtSpacing.Text)
-        QtGroup {
-            BridgeRangeRow("媒体音量", audio.optInt("volume", 0), 0, audio.optInt("maximum", 15).coerceAtLeast(1), 1, "", last = true) {
-                model.bridgeApply("audio", "volume", it)
-            }
-        }
-        QtGap(QtSpacing.Section)
-    }
     val current = frame.list("quick", "quickControls")
     val catalog = frame.quickCatalog().associateBy { it.optString("id") }
-    for (range in listOf(false, true)) {
-        val items = current.filter { (it in quickRanges) == range }
-        val used = items.count { it != "desktopSettings" }
-        val limit = if (range) 2 else 8
-        QtSection(if (range) "调节项  $used / $limit" else "快捷按钮  $used / $limit")
-        QtGap(QtSpacing.Text)
-        QtGroup {
-            items.forEachIndexed { index, id ->
-                val isLastItem = index == items.lastIndex && used >= limit
-                QtRow(catalog[id]?.optString("title") ?: id, last = isLastItem, trailing = {
-                    Row {
-                        if (index > 0) androidx.compose.material3.TextButton(enabled = !syncing, onClick = {
-                            val ordered = current.toMutableList()
-                            java.util.Collections.swap(ordered, ordered.indexOf(id), ordered.indexOf(items[index - 1]))
-                            model.bridgeApply("quick", "quickControls", JSONArray(ordered))
-                        }) { Text("上移", style = QtType.Footnote) }
-                        if (id != "desktopSettings") androidx.compose.material3.TextButton(enabled = !syncing, onClick = {
-                            model.bridgeApply("quick", "quickControls", JSONArray(current - id))
-                        }) { Text("移除", style = QtType.Footnote) }
-                    }
-                })
+
+    val serverButtons = remember(current) {
+        current.filter { it !in quickRanges }.let { list ->
+            if ("desktopSettings" in list) list else listOf("desktopSettings") + list
+        }
+    }
+    val serverRanges = remember(current) { current.filter { it in quickRanges } }
+
+    var buttonOrder by remember(serverButtons) { mutableStateOf(serverButtons) }
+    var rangeOrder by remember(serverRanges) { mutableStateOf(serverRanges) }
+
+    var draggingBtnId by remember { mutableStateOf<String?>(null) }
+    var draggingBtnOffset by remember { mutableFloatStateOf(0f) }
+    var draggingRangeId by remember { mutableStateOf<String?>(null) }
+    var draggingRangeOffset by remember { mutableFloatStateOf(0f) }
+
+    val normalCount = buttonOrder.count { it != "desktopSettings" }
+    val remainingBtns = (8 - normalCount).coerceAtLeast(0)
+    val remainingRanges = (2 - rangeOrder.size).coerceAtLeast(0)
+
+    Row(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Inline), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        QtSection("已添加  $normalCount / 8")
+        Text(
+            "恢复默认",
+            color = c.accent,
+            fontSize = QtType.Footnote.fontSize,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = !syncing, role = Role.Button, onClick = onOpenReset)
+                .padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Inline),
+        )
+    }
+    QtGap(QtSpacing.Text)
+    QtGroup {
+        val rowHeightPx = with(density) { 52.dp.toPx() }
+        buttonOrder.forEachIndexed { index, id ->
+            val title = catalog[id]?.optString("title") ?: if (id == "desktopSettings") "桌面设置" else id
+            val sound = quickSoundState(frame, id)
+            val statusLabel = when {
+                id == "desktopSettings" -> "固定"
+                sound == true -> "已开启"
+                sound == false -> "已关闭"
+                else -> null
             }
-            if (used < limit) {
-                QtRow(if (range) "添加调节项" else "添加快捷按钮", last = true, enabled = !syncing,
-                    onClick = { onOpenSheet(if (range) "quick-range" else "quick-picker") })
+            val isDragging = draggingBtnId == id
+            val isLast = index == buttonOrder.lastIndex && remainingBtns == 0
+            Column(
+                Modifier.zIndex(if (isDragging) 2f else 0f)
+                    .graphicsLayer { translationY = if (isDragging) draggingBtnOffset else 0f }
+                    .background(c.surface)
+                    .then(if (isDragging) Modifier.border(1.5.dp, c.accent, RoundedCornerShape(10.dp)) else Modifier),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = QtSpacing.Content, end = QtSpacing.Text),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related),
+                ) {
+                    QtIcon(quickGlyphFor(id), color = c.accent, size = 19.dp)
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                        Text(title, color = c.ink, fontSize = QtType.Callout.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (statusLabel != null) {
+                            Text(statusLabel, color = if (sound == true) c.good else c.muted, fontSize = QtType.Caption.fontSize, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    Box(
+                        Modifier.size(40.dp).pointerInput(id, buttonOrder.size) {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    draggingBtnId = id
+                                    draggingBtnOffset = 0f
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    draggingBtnOffset += dragAmount
+                                    val curIdx = buttonOrder.indexOf(id)
+                                    if (curIdx >= 0) {
+                                        if (draggingBtnOffset > rowHeightPx * 0.55f && curIdx < buttonOrder.lastIndex) {
+                                            buttonOrder = buttonOrder.toMutableList().apply { java.util.Collections.swap(this, curIdx, curIdx + 1) }
+                                            draggingBtnOffset -= rowHeightPx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (draggingBtnOffset < -rowHeightPx * 0.55f && curIdx > 0) {
+                                            buttonOrder = buttonOrder.toMutableList().apply { java.util.Collections.swap(this, curIdx, curIdx - 1) }
+                                            draggingBtnOffset += rowHeightPx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    draggingBtnId = null
+                                    draggingBtnOffset = 0f
+                                    if (buttonOrder != serverButtons) {
+                                        model.bridgeApply("quick", "quickControls", JSONArray(buttonOrder + rangeOrder))
+                                    }
+                                },
+                                onDragCancel = {
+                                    draggingBtnId = null
+                                    draggingBtnOffset = 0f
+                                    buttonOrder = serverButtons
+                                },
+                            )
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QtIcon(Glyph.Menu, color = c.tertiary, size = 17.dp)
+                    }
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).background(c.soft)
+                            .clickable(enabled = !syncing, role = Role.Button) { onOpenActions(id) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QtIcon(Glyph.Dots, color = c.muted, size = 16.dp)
+                    }
+                }
+                if (!isLast) Box(Modifier.fillMaxWidth().padding(start = 46.dp).height(0.5.dp).background(c.line))
             }
         }
-        if (!range) QtGap(QtSpacing.Section)
+        if (remainingBtns > 0) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Related, vertical = QtSpacing.Text), verticalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                repeat(remainingBtns) {
+                    val dashColor = c.line
+                    Box(
+                        Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
+                            .drawBehind {
+                                drawRoundRect(
+                                    color = dashColor,
+                                    cornerRadius = CornerRadius(10.dp.toPx()),
+                                    style = Stroke(width = 1.25.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))),
+                                )
+                            }
+                            .clickable(enabled = !syncing, role = Role.Button) { onOpenPicker(false, "", "add") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QtIcon(Glyph.Plus, color = c.muted, size = 18.dp)
+                    }
+                }
+            }
+        }
+    }
+
+    QtGap(QtSpacing.Section)
+    QtSection("快捷调节  ${minOf(rangeOrder.size, 2)} / 2")
+    QtGap(QtSpacing.Text)
+    QtGroup {
+        val rangeRowHeightPx = with(density) { 104.dp.toPx() }
+        rangeOrder.forEachIndexed { index, id ->
+            val meta = quickRangeMeta(frame, id)
+            var localVal by remember(id, meta.value) { mutableIntStateOf(meta.value) }
+            LaunchedEffect(localVal) {
+                if (meta.available && localVal != meta.value) {
+                    delay(180)
+                    model.bridgeApply(meta.domain, meta.field, localVal)
+                }
+            }
+            val isDragging = draggingRangeId == id
+            val isLast = index == rangeOrder.lastIndex && remainingRanges == 0
+            val displayLabel = when {
+                !meta.available -> if (id == "volume") "系统控制" else "需开启聚焦放大"
+                id == "volume" -> "$localVal / ${meta.max}"
+                else -> "$localVal${meta.unit}"
+            }
+            Column(
+                Modifier.zIndex(if (isDragging) 2f else 0f)
+                    .graphicsLayer { translationY = if (isDragging) draggingRangeOffset else 0f }
+                    .background(c.surface)
+                    .then(if (isDragging) Modifier.border(1.5.dp, c.accent, RoundedCornerShape(10.dp)) else Modifier),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(start = QtSpacing.Content, end = QtSpacing.Text, top = QtSpacing.Text, bottom = QtSpacing.Related)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
+                        QtIcon(quickGlyphFor(id), color = c.accent, size = 19.dp)
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                            Text(meta.title, color = c.ink, fontSize = QtType.Callout.fontSize, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(displayLabel, color = if (meta.available) c.accent else c.muted, fontSize = QtType.Footnote.fontSize, fontWeight = FontWeight.SemiBold)
+                        }
+                        Box(
+                            Modifier.size(40.dp).pointerInput(id, rangeOrder.size) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        draggingRangeId = id
+                                        draggingRangeOffset = 0f
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        draggingRangeOffset += dragAmount
+                                        val curIdx = rangeOrder.indexOf(id)
+                                        if (curIdx >= 0) {
+                                            if (draggingRangeOffset > rangeRowHeightPx * 0.5f && curIdx < rangeOrder.lastIndex) {
+                                                rangeOrder = rangeOrder.toMutableList().apply { java.util.Collections.swap(this, curIdx, curIdx + 1) }
+                                                draggingRangeOffset -= rangeRowHeightPx
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            } else if (draggingRangeOffset < -rangeRowHeightPx * 0.5f && curIdx > 0) {
+                                                rangeOrder = rangeOrder.toMutableList().apply { java.util.Collections.swap(this, curIdx, curIdx - 1) }
+                                                draggingRangeOffset += rangeRowHeightPx
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        draggingRangeId = null
+                                        draggingRangeOffset = 0f
+                                        if (rangeOrder != serverRanges) {
+                                            model.bridgeApply("quick", "quickControls", JSONArray(buttonOrder + rangeOrder))
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        draggingRangeId = null
+                                        draggingRangeOffset = 0f
+                                        rangeOrder = serverRanges
+                                    },
+                                )
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            QtIcon(Glyph.Menu, color = c.tertiary, size = 17.dp)
+                        }
+                        Box(
+                            Modifier.size(32.dp).clip(CircleShape).background(c.soft)
+                                .clickable(enabled = !syncing, role = Role.Button) { onOpenActions(id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            QtIcon(Glyph.Dots, color = c.muted, size = 16.dp)
+                        }
+                    }
+                    if (meta.available) {
+                        QtGap(QtSpacing.Inline)
+                        Row(Modifier.fillMaxWidth().padding(end = QtSpacing.Text), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                            QtIcon(quickGlyphFor(id), color = c.muted, size = 15.dp)
+                            Box(Modifier.weight(1f)) {
+                                QtRangeSlider(meta.title, localVal, meta.min, meta.max, meta.step) { localVal = it }
+                            }
+                            QtIcon(quickGlyphFor(id), color = c.ink, size = 17.dp)
+                        }
+                    }
+                }
+                if (!isLast) Box(Modifier.fillMaxWidth().padding(start = 46.dp).height(0.5.dp).background(c.line))
+            }
+        }
+        if (remainingRanges > 0) {
+            QtRow(
+                "添加调节项",
+                value = "还有 $remainingRanges 个空位",
+                icon = Glyph.Plus,
+                last = true,
+                enabled = !syncing,
+                onClick = { onOpenPicker(true, "", "add") },
+            )
+        }
     }
 }
 
 @Composable
-private fun MoreDesktopSection(
+private fun FeedbackCategorySection(
     frame: TvBridgeFrame,
     model: AssistantViewModel,
-    go: (String) -> Unit,
     onOpenPicker: (String, String, String, Boolean) -> Unit,
 ) {
     val syncing = model.state.collectAsState().value.tvBridge.syncing
     val keySounds = frame.bool("feedback", "keySounds")
-    val weatherInfo = frame.domain("weatherInfo")
-    val weatherVal = weatherInfo.optString("weatherText").ifBlank { weatherInfo.optString("locatedCity") }.takeIf(String::isNotBlank)
-    val memoCount = frame.domain("memos").optJSONArray("notes")?.length() ?: 0
-
-    QtSection("电视模块"); QtGap(QtSpacing.Text)
-    CompositionLocalProvider(LocalSettingsRoot provides true) {
-        QtGroup {
-            QtRow("儿童模式", value = if (frame.bool("child", "childEnabled")) "已开启" else "关闭", icon = Glyph.Lock, color = QtTint.Orange, onClick = { go("personal-child") })
-            QtRow("天气", value = weatherVal, icon = Glyph.Sun, color = QtTint.Blue, onClick = { go("tv-weather") })
-            QtRow("信号源与开机", icon = Glyph.Tv, color = QtTint.Purple, onClick = { go("tv-inputs") })
-            QtRow("备忘录", value = if (memoCount > 0) "$memoCount 条" else null, icon = Glyph.Record, color = QtTint.Green, last = true, onClick = { go("tv-memos") })
-        }
-    }
-
-    QtGap(QtSpacing.Section); QtSection("操作反馈"); QtGap(QtSpacing.Text)
     val hasTheme = keySounds && frame.fieldOptions("keySoundTheme").isNotEmpty()
+    QtSection("操作反馈"); QtGap(QtSpacing.Text)
     QtGroup {
         BridgeToggle("遥控器按键音", keySounds, !syncing, last = !hasTheme) { model.bridgeApply("feedback", "keySounds", it) }
         if (hasTheme) {
@@ -1019,51 +1397,6 @@ private fun MovieWall211Subpage(
         }
         Box(Modifier.weight(1f)) {
             QtButton("刷新进度", secondary = true, enabled = !syncing) { model.refreshTvBridge(full = true) }
-        }
-    }
-}
-
-@Composable
-private fun IconLibrary211Subpage(frame: TvBridgeFrame, model: AssistantViewModel, onPickCustomIcon: (String) -> Unit) {
-    val syncing = model.state.collectAsState().value.tvBridge.syncing
-    val iconLib = frame.metadata.optJSONObject("iconLibrary")
-    val targets = iconLib?.optJSONArray("targets")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
-    var overwriteExisting by rememberSaveable { mutableStateOf(false) }
-
-    QtGroup {
-        BridgeToggle("覆盖已有自定义图标", overwriteExisting, !syncing, last = true) { overwriteExisting = it }
-    }
-    QtGap(QtSpacing.Related)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-        Box(Modifier.weight(1f)) {
-            QtButton("一键批量匹配", enabled = !syncing) {
-                model.bridgeApply("icons", "batch", JSONObject().put("overwrite", overwriteExisting), fullRefresh = true)
-            }
-        }
-        Box(Modifier.weight(1f)) {
-            QtButton("刷新图标库", secondary = true, enabled = !syncing) {
-                model.bridgeApply("icons", "refresh", JSONObject(), fullRefresh = true)
-            }
-        }
-    }
-    QtGap(QtSpacing.Section); QtSection("应用列表（${targets.size}）"); QtGap(QtSpacing.Text)
-    if (targets.isEmpty()) {
-        QtEmpty("暂无可更换图标的应用", illustration = EmptyIllustration.Apps)
-    } else {
-        QtGroup {
-            targets.forEachIndexed { idx, app ->
-                val pkg = app.optString("id")
-                val name = app.optString("name", pkg)
-                val custom = app.optBoolean("custom", false)
-                QtRow(name, value = if (custom) "自定义" else null, last = idx == targets.lastIndex, trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
-                        Text("上传", fontSize = QtType.Footnote.fontSize, color = LocalPrototypeColors.current.accent, modifier = Modifier.clickable(enabled = !syncing) { onPickCustomIcon(pkg) })
-                        if (custom) Text("恢复", fontSize = QtType.Footnote.fontSize, color = LocalPrototypeColors.current.muted, modifier = Modifier.clickable(enabled = !syncing) {
-                            model.bridgeApply("icons", "restore", JSONObject().put("package", pkg), fullRefresh = true)
-                        })
-                    }
-                })
-            }
         }
     }
 }
@@ -1151,19 +1484,111 @@ private fun DockAppsSheet(frame: TvBridgeFrame, model: AssistantViewModel, close
 }
 
 @Composable
-private fun QuickPickerSheet(frame: TvBridgeFrame, model: AssistantViewModel, range: Boolean, close: () -> Unit) {
+private fun QuickActionsSheet(
+    frame: TvBridgeFrame,
+    model: AssistantViewModel,
+    id: String,
+    onOpenPicker: (isRange: Boolean, anchor: String, mode: String) -> Unit,
+    close: () -> Unit,
+) {
+    val syncing = model.state.collectAsState().value.tvBridge.syncing
+    val current = frame.list("quick", "quickControls")
+    val isRange = id in quickRanges
+    val group = current.filter { (it in quickRanges) == isRange }.let { list ->
+        if (!isRange && "desktopSettings" !in list) listOf("desktopSettings") + list else list
+    }
+    val idx = group.indexOf(id)
+    val title = frame.quickCatalog().firstOrNull { it.optString("id") == id }?.optString("title")
+        ?: if (id == "desktopSettings") "桌面设置" else id
+    val canInsert = if (isRange) group.size < 2 else group.count { it != "desktopSettings" } < 8
+    val fixed = id == "desktopSettings"
+
+    QtSheet(title, "", close) {
+        QtGroup {
+            if (idx > 0) {
+                QtRow("上移", icon = Glyph.Up, enabled = !syncing, onClick = {
+                    val ordered = group.toMutableList().apply { java.util.Collections.swap(this, idx, idx - 1) }
+                    val other = current.filter { (it in quickRanges) != isRange }
+                    model.bridgeApply("quick", "quickControls", JSONArray(if (isRange) other + ordered else ordered + other))
+                    close()
+                })
+            }
+            if (idx in 0 until group.lastIndex) {
+                QtRow("下移", icon = Glyph.Down, enabled = !syncing, onClick = {
+                    val ordered = group.toMutableList().apply { java.util.Collections.swap(this, idx, idx + 1) }
+                    val other = current.filter { (it in quickRanges) != isRange }
+                    model.bridgeApply("quick", "quickControls", JSONArray(if (isRange) other + ordered else ordered + other))
+                    close()
+                })
+            }
+            if (canInsert) {
+                QtRow(if (isRange) "在此后添加调节项" else "在此后添加按钮", icon = Glyph.Plus, enabled = !syncing, last = fixed, onClick = {
+                    onOpenPicker(isRange, id, "insert")
+                })
+            }
+            if (!fixed) {
+                QtRow(if (isRange) "替换调节项" else "替换快捷按钮", icon = Glyph.Refresh, enabled = !syncing, onClick = {
+                    onOpenPicker(isRange, id, "replace")
+                })
+                QtRow("移除", icon = Glyph.Trash, danger = true, enabled = !syncing, last = true, onClick = {
+                    model.bridgeApply("quick", "quickControls", JSONArray(current - id))
+                    close()
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickPickerSheet(
+    frame: TvBridgeFrame,
+    model: AssistantViewModel,
+    range: Boolean,
+    anchor: String = "",
+    mode: String = "add",
+    close: () -> Unit,
+) {
     val syncing = model.state.collectAsState().value.tvBridge.syncing
     val current = frame.list("quick", "quickControls")
     val available = frame.quickCatalog().filter { val id = it.optString("id"); id !in current && id != "desktopSettings" && (id in quickRanges) == range }
-    QtSheet(if (range) "添加调节项" else "添加快捷按钮", "", close) {
+    val title = when {
+        mode == "replace" && range -> "替换调节项"
+        mode == "replace" -> "替换快捷按钮"
+        range -> "添加调节项"
+        else -> "添加快捷按钮"
+    }
+    QtSheet(title, "", close) {
         if (available.isEmpty()) QtNotice("已全部添加。")
         else QtGroup {
             available.forEachIndexed { idx, item ->
                 val id = item.optString("id")
-                QtRow(item.optString("title", id), icon = Glyph.Plus, last = idx == available.lastIndex, enabled = !syncing, onClick = {
-                    model.bridgeApply("quick", "quickControls", JSONArray(current + id))
+                QtRow(item.optString("title", id), icon = quickGlyphFor(id), last = idx == available.lastIndex, enabled = !syncing, onClick = {
+                    val next = current.toMutableList()
+                    val pos = if (anchor.isNotEmpty()) next.indexOf(anchor) else -1
+                    when {
+                        mode == "replace" && pos >= 0 -> next[pos] = id
+                        mode == "insert" && pos >= 0 -> next.add(pos + 1, id)
+                        else -> next.add(id)
+                    }
+                    model.bridgeApply("quick", "quickControls", JSONArray(next))
                     close()
                 })
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickResetSheet(model: AssistantViewModel, close: () -> Unit) {
+    val syncing = model.state.collectAsState().value.tvBridge.syncing
+    QtSheet("恢复默认快捷控制", "将快捷按钮与快捷调节重置为电视默认顺序与组合。", close) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
+            Box(Modifier.weight(1f)) { QtButton("取消", secondary = true, onClick = close) }
+            Box(Modifier.weight(1f)) {
+                QtButton("恢复默认", enabled = !syncing) {
+                    model.bridgeApply("quick", "quickControls", JSONArray(defaultQuickControls), fullRefresh = true)
+                    close()
+                }
             }
         }
     }

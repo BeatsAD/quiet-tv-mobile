@@ -1,9 +1,22 @@
 package home.quiet.mobile.ui
 
 import android.app.TimePickerDialog
+import android.hardware.ConsumerIrManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import home.quiet.mobile.adb.*
 import home.quiet.mobile.task.AssistantState
 import home.quiet.mobile.task.AssistantViewModel
@@ -27,53 +40,106 @@ import java.util.Date
             }
         } else { close(); model.sendPower(command) }
     }
-    QtSheet(page.ifEmpty { "电源" }, state.targetName, close) {
+    val canEdit = ready && schedule?.optBoolean("timerAvailable") == true && !state.tvBridge.syncing
+    val due = schedule?.optLong("sleepAt") ?: 0L
+    val daily = schedule?.optInt("dailySleepMinute", -1) ?: -1
+    val timerUnavailable = when {
+        device == null -> "未连接"
+        schedule?.has("timerAvailable") != true -> "待核对"
+        !schedule.optBoolean("timerAvailable") -> "待电视授权"
+        else -> null
+    }
+    val hasInfrared = remember(context) { context.getSystemService(ConsumerIrManager::class.java)?.hasIrEmitter() == true }
+    fun setTimer(field: String, value: Int) {
+        if (model.state.value.matchesConfirmation(state) && !model.state.value.tvBridge.syncing) {
+            model.bridgeApply("power", field, value) { page = "" }
+        }
+    }
+    QtSheet(page.ifEmpty { "电源" }, state.targetName, { if (page.isEmpty()) close() else page = "" }) {
         when (page) {
             "红外开机" -> InfraredControls(state, model)
-            "屏幕休眠时间" -> QtGroup { listOf(1, 5, 15, 30, 60).forEach { minutes ->
-                QtRow("$minutes 分钟", enabled = ready, onClick = { model.setScreenTimeout(minutes); close() })
-            } }
-            "睡眠定时" -> {
-                val canEdit = ready && schedule?.has("timerAvailable") == true && !state.tvBridge.syncing
-                val available = canEdit && schedule?.optBoolean("timerAvailable") == true
-                val due = schedule?.optLong("sleepAt") ?: 0L
-                val daily = schedule?.optInt("dailySleepMinute", -1) ?: -1
-                if (!available) QtNotice(if (schedule?.has("timerAvailable") == true) "请在电视上授权 QuietTV 本机 ADB。" else "需要支持睡眠定时的电视端 QuietTV。")
-                QtGroup {
-                    QtRow("单次待机", value = if (due > 0) DateFormat.getDateTimeInstance().format(Date(due)) else "关闭")
-                    for (minutes in listOf(15, 30, 60)) QtRow("$minutes 分钟后", enabled = available,
-                        onClick = { model.bridgeApply("power", "sleepMinutes", minutes) })
-                    QtRow("取消单次定时", enabled = canEdit && due > 0, onClick = { model.bridgeApply("power", "sleepMinutes", 0) })
-                    QtRow("每日待机（电视时间）", value = if (daily >= 0) "%02d:%02d".format(daily / 60, daily % 60) else "关闭",
-                        enabled = available, onClick = {
-                            TimePickerDialog(context, { _, h, m ->
-                                if (model.state.value.device === device) model.bridgeApply("power", "dailySleepMinute", h * 60 + m)
-                            }, if (daily < 0) 22 else daily / 60, if (daily < 0) 0 else daily % 60, true).show()
-                        })
-                    QtRow("取消每日定时", enabled = canEdit && daily >= 0, last = true,
-                        onClick = { model.bridgeApply("power", "dailySleepMinute", -1) })
+            "屏幕休眠" -> QtGroup {
+                val options = listOf(1, 5, 15, 30, 60)
+                options.forEachIndexed { index, minutes ->
+                    QtRow("$minutes 分钟", enabled = ready, last = index == options.lastIndex,
+                        onClick = { model.setScreenTimeout(minutes); close() })
                 }
-                schedule?.optString("lastSleepResult")?.takeIf(String::isNotBlank)?.let { QtNotice(it) }
+            }
+            "单次待机" -> QtGroup {
+                listOf(15, 30, 60).forEach { minutes ->
+                    QtRow("$minutes 分钟后", enabled = canEdit, onClick = { setTimer("sleepMinutes", minutes) })
+                }
+                QtRow("取消单次待机", enabled = canEdit && due > 0, last = true, onClick = { setTimer("sleepMinutes", 0) })
+            }
+            "每日待机" -> QtGroup {
+                QtRow("选择电视时间", enabled = canEdit, onClick = {
+                    TimePickerDialog(context, { _, hour, minute -> setTimer("dailySleepMinute", hour * 60 + minute) },
+                        if (daily < 0) 22 else daily / 60, if (daily < 0) 0 else daily % 60, true).show()
+                })
+                QtRow("取消每日待机", enabled = canEdit && daily >= 0, last = true,
+                    onClick = { setTimer("dailySleepMinute", -1) })
             }
             else -> {
-                if (device != null) {
-                    QtGroup {
-                        PowerCommand.entries.forEach { command ->
-                            QtRow(command.label, danger = command == PowerCommand.Shutdown, enabled = ready,
-                                onClick = { action(command) })
+                val c = LocalPrototypeColors.current
+                val cards = listOf(
+                    Triple(PowerCommand.Sleep, Glyph.Moon, c.accent),
+                    Triple(PowerCommand.Wake, Glyph.Sun, c.good),
+                    Triple(PowerCommand.Restart, Glyph.Refresh, c.warning),
+                    Triple(PowerCommand.Shutdown, Glyph.Power, c.danger),
+                )
+                cards.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
+                        pair.forEach { (cmd, glyph, tint) ->
+                            Row(
+                                Modifier.weight(1f).height(68.dp).alpha(if (ready) 1f else 0.42f)
+                                    .clip(RoundedCornerShape(14.dp)).background(c.surface)
+                                    .clickable(enabled = ready, role = Role.Button) { action(cmd) }
+                                    .padding(horizontal = QtSpacing.Content),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related),
+                            ) {
+                                Box(
+                                    Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    QtIcon(glyph, color = tint, size = 19.dp)
+                                }
+                                Text(
+                                    cmd.label,
+                                    color = if (cmd == PowerCommand.Shutdown) c.danger else c.ink,
+                                    fontSize = QtType.Callout.fontSize,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
-                        QtRow("睡眠定时", enabled = ready, onClick = { page = "睡眠定时" })
-                        QtRow("屏幕休眠时间", enabled = ready && device.api >= 17, onClick = { page = "屏幕休眠时间" })
-                        QtRow("刷新电源状态", value = state.currentPower?.label, enabled = !state.busy, last = true, onClick = { model.readPower() })
                     }
-                } else QtButton("连接电视", onClick = connect)
-                QtGap()
-                QtButton("红外开机", secondary = true) { page = "红外开机" }
-                if (model.canWakeSelected()) {
-                    QtGap()
-                    QtButton("网络唤醒", secondary = true, enabled = !state.deviceListBusy && !state.busy) { model.wakeSelected() }
-                    QtNotice("电视需已开启网络唤醒，并与手机处于同一局域网。")
+                    QtGap(QtSpacing.Text)
                 }
+                QtGap(QtSpacing.Related)
+                QtSection("睡眠定时")
+                QtGap(QtSpacing.Text)
+                QtGroup {
+                    QtRow("单次待机", value = timerUnavailable ?: if (due > 0) DateFormat.getDateTimeInstance().format(Date(due)) else "未开启",
+                        enabled = canEdit, onClick = { page = "单次待机" })
+                    QtRow("每日待机", value = timerUnavailable ?: if (daily >= 0) "%02d:%02d 每日".format(daily / 60, daily % 60) else "未开启",
+                        enabled = canEdit, onClick = { page = "每日待机" })
+                    QtRow("屏幕休眠", enabled = ready && (device?.api ?: 0) >= 17, last = true, onClick = { page = "屏幕休眠" })
+                }
+                schedule?.optString("lastSleepResult")?.takeIf(String::isNotBlank)?.let { QtNotice(it) }
+                QtGap(QtSpacing.Related)
+                QtSection("远程唤醒")
+                QtGap(QtSpacing.Text)
+                val canWake = model.canWakeSelected()
+                QtGroup {
+                    QtRow("网络唤醒 (WOL)", value = if (canWake) "局域网" else "未配置",
+                        enabled = canWake && !state.deviceListBusy && !state.busy, onClick = { model.wakeSelected() })
+                    QtRow("红外开机", value = if (hasInfrared) null else "无红外发射器", last = true,
+                        onClick = { page = "红外开机" })
+                }
+                if (device == null) {
+                    QtGap(QtSpacing.Related)
+                    QtButton("连接电视", onClick = connect)
+                } else QtTextButton("刷新电源状态", icon = Glyph.Refresh, enabled = !state.busy) { model.readPower() }
             }
         }
         state.error?.let { QtNotice(it, true) }

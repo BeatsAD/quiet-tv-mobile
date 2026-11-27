@@ -60,19 +60,29 @@ enum class Glyph(val drawable: Int) {
     Backpack(R.drawable.qt_backpack), Camera(R.drawable.qt_camera), Trash(R.drawable.qt_trash),
     Code(R.drawable.qt_code), Mobile(R.drawable.qt_mobile), ActivityLog(R.drawable.qt_activity_log),
     Moon(R.drawable.qt_moon), Update(R.drawable.qt_update), ChatBubble(R.drawable.qt_chat_bubble), Tailscale(R.drawable.qt_tailscale),
+    Eraser(R.drawable.qt_eraser), Ban(R.drawable.qt_ban), Dots(R.drawable.qt_dots), Wand(R.drawable.qt_wand),
+    Child(R.drawable.qt_child), Plug(R.drawable.qt_plug), Shield(R.drawable.qt_shield), Search(R.drawable.qt_search),
+    Bluetooth(R.drawable.qt_bluetooth), Wifi(R.drawable.qt_wifi), Volume(R.drawable.qt_volume), Pencil(R.drawable.qt_pencil),
+    Keyboard(R.drawable.qt_keyboard), Cast(R.drawable.qt_cast), VideoCamera(R.drawable.qt_video_camera),
+    ChevronDown(R.drawable.qt_chevron_down), Grip(R.drawable.qt_grip),
 }
 @Composable fun QtIcon(icon: Glyph, modifier: Modifier = Modifier, color: Color = LocalPrototypeColors.current.accent, size: Dp = 22.dp) {
     Icon(painterResource(icon.drawable), null, modifier.size(size), tint = color)
 }
-@Composable fun QtIconBox(icon: Glyph, color: Color? = null, size: Dp = 29.dp, iconSize: Dp = if (size > 40.dp) 32.dp else 20.dp) {
+@Composable fun QtIconBox(icon: Glyph, color: Color? = null, size: Dp = 29.dp, iconSize: Dp = if (size > 40.dp) 32.dp else 18.dp) {
     val tone = color ?: when (icon) {
-        Glyph.Settings, Glyph.Tools -> QtTint.Gray
-        Glyph.Ai, Glyph.Share -> QtTint.Purple
-        Glyph.Restore, Glyph.Home, Glyph.Success -> QtTint.Green
-        Glyph.Files -> QtTint.Orange
+        Glyph.Settings, Glyph.Tools, Glyph.Info, Glyph.ChatBubble -> QtTint.Gray
+        Glyph.Update -> QtTint.DarkGray
+        Glyph.Ai, Glyph.Share, Glyph.Plug, Glyph.Wand -> QtTint.Purple
+        Glyph.Moon -> QtTint.Indigo
+        Glyph.Code -> QtTint.Cyan
+        Glyph.Tailscale -> QtTint.Charcoal
+        Glyph.Bell -> QtTint.Red
+        Glyph.Restore, Glyph.Home, Glyph.Success, Glyph.Shield -> QtTint.Green
+        Glyph.Files, Glyph.Child, Glyph.ActivityLog -> QtTint.Orange
         else -> QtTint.Blue
     }
-    Box(Modifier.size(size).clip(RoundedCornerShape(if (size > 40.dp) 17.dp else 7.dp)).background(tone), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(if (size > 40.dp) 15.dp else 7.5.dp)).background(tone), contentAlignment = Alignment.Center) {
         QtIcon(icon, color = Color.White, size = iconSize)
     }
 }
@@ -108,10 +118,10 @@ enum class Glyph(val drawable: Int) {
             val start = Offset(radius, size.height / 2); val end = Offset(size.width - radius, start.y)
             val fraction = ((value - minimum).toFloat() / (maximum - minimum)).coerceIn(0f, 1f)
             val thumb = Offset(start.x + (end.x - start.x) * fraction, start.y)
-            drawLine(c.line, start, end, strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
-            drawLine(c.soft, start, end, strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-            drawLine(c.accent, start, thumb, strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
-            drawCircle(c.accent, radius, thumb)
+            drawLine(c.soft, start, end, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(c.accent, start, thumb, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(c.line, radius + 0.5.dp.toPx(), thumb)
+            drawCircle(Color.White, radius, thumb)
         }
     }
 }
@@ -133,7 +143,7 @@ internal val LocalPageScroll = compositionLocalOf<ScrollState?> { null }
 }
 
 @Composable fun QtGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(LocalPrototypeColors.current.surface), content = content)
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(LocalPrototypeColors.current.surface), content = content)
 }
 @Composable fun QtRow(title: String, detail: String? = null, value: String? = null, icon: Glyph? = null,
     color: Color? = null, last: Boolean = false, minHeight: Dp = 52.dp, danger: Boolean = false,
@@ -191,9 +201,10 @@ internal val LocalPageScroll = compositionLocalOf<ScrollState?> { null }
         Text(text, fontSize = QtType.Headline.fontSize, fontWeight = FontWeight.SemiBold, lineHeight = QtType.Headline.lineHeight, color = ink)
     }
 }
-@Composable fun QtTextButton(text: String, enabled: Boolean = true, danger: Boolean = false, icon: Glyph? = null, onClick: () -> Unit) {
+@Composable fun QtTextButton(text: String, enabled: Boolean = true, danger: Boolean = false, icon: Glyph? = null,
+    modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
     val c = LocalPrototypeColors.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).alpha(if (enabled) 1f else .42f)
+    Row(modifier.heightIn(min = 48.dp).alpha(if (enabled) 1f else .42f)
         .clickable(enabled = enabled, role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
         .padding(QtSpacing.Text), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
         icon?.let { QtIcon(it, color = if (danger) c.danger else c.accent, size = 18.dp) }

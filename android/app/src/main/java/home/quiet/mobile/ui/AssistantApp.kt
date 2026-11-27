@@ -152,7 +152,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             else editorExit.leave(confirmation) { navigate(next) }
         }
     }
-    LaunchedEffect(settingsRequest) { if(settingsRequest>0)editorExit.leave(confirmation){history.clear();history.add("tools");selected="tools";route="general-remote"} }
+    LaunchedEffect(settingsRequest) { if(settingsRequest>0)editorExit.leave(confirmation){history.clear();history.add("tools");selected="tools";route="remote"} }
     fun back() { editorExit.leave(confirmation) {
         focus.clearFocus(); model.stopSearch(); route = history.removeLastOrNull() ?: selected
         if (route in rootRoutes) selected = route
@@ -262,6 +262,22 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
     }
     LaunchedEffect(connecting, auto) { if (connecting && auto) networkAction("search") }
+    LaunchedEffect(route, state.device?.key, state.busy, state.tvBridge.status) {
+        if (route == "apps" && state.device != null && !state.busy && state.tvBridge.status == "IDLE") {
+            model.connectTvBridge(silent = true)
+        }
+    }
+    LaunchedEffect(route, state.tvBridge.session) {
+        if (route == "apps" && state.tvBridge.session != null) {
+            while (true) {
+                kotlinx.coroutines.delay(4000)
+                val current = model.state.value
+                if (current.tvBridge.connected && !current.tvBridge.syncing && !current.busy) {
+                    model.refreshTvBridge(silent = true)
+                }
+            }
+        }
+    }
     LaunchedEffect(state.connectionStatus) {
         if (state.connectionStatus.inProgress) {
             if (sheet == "home-connect") sheet = "home-authorize"
@@ -413,12 +429,15 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 else go(next)
             } }) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
-                if (route !in rootRoutes) Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = QtSpacing.Text)) {
+                if (route !in rootRoutes && route != "files") Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = QtSpacing.Text)) {
                     run {
                         Row(Modifier.align(Alignment.CenterStart).height(48.dp).clickable(role = Role.Button) { back() }.padding(horizontal = QtSpacing.Inline), verticalAlignment = Alignment.CenterVertically) {
                             QtIcon(Glyph.Back); Text("返回", color = c.accent, fontSize = QtType.Body.fontSize, lineHeight = QtType.Body.lineHeight)
                         }
                         Text(pageTitle(route), color = c.ink, fontSize = QtType.Headline.fontSize, lineHeight = QtType.Headline.lineHeight, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.Center))
+                        if (route == "ai") Box(Modifier.align(Alignment.CenterEnd)) {
+                            QtTextButton("模型设置", modifier = Modifier) { go("ai-settings") }
+                        }
                     }
                 }
                 val compact by remember(bodyScroll) { derivedStateOf { bodyScroll.value > 150 } }
@@ -426,11 +445,17 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                     Modifier.align(Alignment.CenterHorizontally).padding(vertical = QtSpacing.Related), style = QtType.Headline, color = c.ink)
                 CompositionLocalProvider(LocalSettingsRoot provides (route == "personal" || route == "tools"),
                     LocalNavigationTitle provides if (route in rootRoutes) null else pageTitle(route), LocalPageScroll provides bodyScroll) {
-                if (route.startsWith("personal")) key(state.selectedDevice?.identityKey ?: state.device?.key) {
+                if (route in setOf("personal-icons", "app-icon-picker")) {
+                    IconLibraryScreen(state, model, appPackage.takeIf { route == "app-icon-picker" }, { go("connect") })
+                } else if (route == "files") {
+                    FilesScreen(state, model, { go("file-transfers") }, { go("connect") },
+                        open = { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") },
+                        back = ::back, manage = { sheet = "devices" })
+                } else if (route.startsWith("personal")) key(state.selectedDevice?.identityKey ?: state.device?.key) {
                     PersonalScreen(route, state, model, ::go, ::back, { editorExit.leave(confirmation) { sheet = "devices" } })
                 }
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = QtSpacing.Content).padding(top = QtSpacing.Related, bottom = QtSpacing.Block)) {
-                    if (route in setOf("apps", "app-recommendations", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
+                    if (route == "app-recommendations") { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
                         "home" -> InstallHome(
                             state = state,
@@ -445,6 +470,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                                     state.device == null && dest in setOf("input", "mirror") -> { go("connect"); returnControl = dest }
                                     state.device == null -> { go("connect") }
                                     dest == "power" -> if (state.currentPower?.actionable == true) model.togglePower() else sheet = "power-menu"
+                                    dest == "screenshot" -> { go(dest); model.screenshot() }
                                     dest in setOf("input", "mirror") -> sheet = dest
                                     else -> go(dest)
                                 }
@@ -458,26 +484,48 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         )
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
-                        "apps" -> AppListScreen(state, { if (appOutcomeFilter != null) model.readAppOutcomes() else model.readApps() },
+                        "apps" -> AppListScreen(state, {
+                            if (appOutcomeFilter != null) model.readAppOutcomes() else {
+                                model.readApps()
+                                if (state.tvBridge.connected) model.bridgeApply("apps", "refresh", true, fullRefresh = true)
+                            }
+                        },
                             { appPackage = it; if (!state.busy && state.device != null) model.readApp(it); go("app-detail") },
                             { if (state.device == null) go("connect") else sheet = "package" }, { go("connect") }, {go("app-recommendations")},
                             appFilter, { appFilter = it; appOutcomeName = null; if (it != "已处理" && !state.appsRead && state.device != null) model.readApps() }, appOutcomeFilter,
                             { appOutcomeName = null; appFilter = "已处理" }, if (outcomesFromHome) ({ back() }) else null, { go("personal-icons") },
-                            { appPackage = it; model.readApp(it); sheet = "app-actions" })
+                            { appPackage = it; model.readApp(it); sheet = "app-actions" },
+                            manage = { sheet = "devices" },
+                            reorder = { order, revision ->
+                                val live = model.state.value
+                                if (live.device == state.device && live.tvBridge.frame?.domainRevision("dock") == revision) {
+                                    model.bridgeApply("dock", "gridOrder", org.json.JSONArray(order), fullRefresh = true)
+                                }
+                            },
+                            fetchCover = { path, fallback ->
+                                BridgeImage(path, model, Modifier.size(42.dp, 30.dp).clip(RoundedCornerShape(7.dp))) {
+                                    ListedAppIcon(fallback)
+                                }
+                            })
                         "app-recommendations" -> AppRecommendationsScreen(state,model,{appPackage=it;if(!state.busy)model.readApp(it);go("app-detail")},{go("connect")})
-                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") }, ::openPerformance)
-                        "files" -> FilesScreen(state, model, { go("file-transfers") }, { go("connect") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
+                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") }, ::openPerformance, { go("app-icon-picker") })
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
                         "tools" -> ToolsScreen(state, model, ::go)
+                        "assistant-support" -> QtGroup {
+                            QtRow("助手版本更新", value = home.quiet.mobile.BuildConfig.VERSION_NAME, onClick = { go("updates") })
+                            QtRow("关于", onClick = { go("about") })
+                            QtRow("帮助反馈", last = true, onClick = { go("help") })
+                        }
                         "appearance" -> {
                             QtGroup {
                                 QtRow("跟随系统", value = if (state.preferences.followSystem) "已选" else null,
                                     onClick = { model.setFollowSystem(true) })
                                 QtRow("浅色", value = if (!state.preferences.followSystem && !dark) "已选" else null,
                                     onClick = { model.setDark(false) })
-                                QtRow("深色", value = if (!state.preferences.followSystem && dark) "已选" else null,
-                                    last = true, onClick = { model.setDark(true) })
+                                QtRow("深色外观", last = true, trailing = {
+                                    QtSwitch(!state.preferences.followSystem && dark, "深色外观", onChange = model::setDark)
+                                })
                             }
                         }
                         "tv-weather" -> TvWeatherSettingsScreen(state, model, ::go)
@@ -505,7 +553,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "general-components", "general-remote" -> ComponentScreens(route,state,model,::go)
                         "remote", "remote-login", "remote-bind", "remote-tv-auth", "remote-status", "remote-check" -> RemoteScreens(route, state, model, ::go)
                         "ai", "ai-settings" -> AiScreens(route,state,model,::go,::agentHandoff)
-                        "remote-control" -> RemoteControlScreen(state, model) { go("connect") }
+                        "remote-control" -> RemoteControlScreen(state, model, { go("connect") }) { go("screenshot"); model.screenshot() }
                         "screenshot" -> ScreenshotScreen(state, model) { go("connect") }
                     }
                     state.error?.takeIf { sheet == null && route == errorPage && route !in setOf("connect", "authorize", "appearance", "about") }?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
@@ -636,38 +684,78 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
 }
 
 @Composable private fun ToolsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
+    val c = LocalPrototypeColors.current
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> model.setControlNotification(granted) }
-    QtHeading("我的")
-    QtGap()
-    QtGroup {
-        QtRow("文件", icon = Glyph.Files, onClick = { go("files") })
-        QtRow("设备信息", icon = Glyph.Tv, onClick = { go("device") })
-        QtRow("备份与恢复", icon = Glyph.Record, onClick = { go("tv-backup") })
-        QtRow("恢复中心", icon = Glyph.Restore, onClick = { go("recovery") })
-        QtRow("ADB 与桌面守护", icon = Glyph.Code, onClick = { go("adb") })
-        QtRow("Tailscale 组网", icon = Glyph.Tailscale, onClick = { go("general-remote") })
-        QtRow("电视更新与诊断", icon = Glyph.Update, onClick = { go("tv-update") })
-        QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.ActivityLog, last = true, onClick = { go("records") })
+    val d = state.device
+    val frame = state.tvBridge.frame
+    val weatherInfo = frame?.domain("weatherInfo")
+    val weatherVal = weatherInfo?.optString("weatherText").orEmpty().ifBlank { weatherInfo?.optString("locatedCity").orEmpty() }.takeIf(String::isNotBlank)
+    val memoCount = frame?.domain("memos")?.optJSONArray("notes")?.length() ?: 0
+    val bootVal = frame?.domain("boot")?.optString("bootLabel").orEmpty().takeIf(String::isNotBlank)
+    val backupCount = frame?.domain("backup")?.optJSONArray("backups")?.length() ?: 0
+
+    // 顶部电视摘要卡（直达设备信息，列表内不再重复放设备信息行）
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.surface)
+            .clickable(role = Role.Button) { go("device") }
+            .padding(QtSpacing.Content),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related),
+    ) {
+        QtIconBox(Glyph.Tv, color = QtTint.Blue, size = 44.dp, iconSize = 22.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
+            Text(state.targetName, color = c.ink, fontSize = QtType.Headline.fontSize, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            val infoLine = listOfNotNull(
+                if (d != null) "已连接" else state.connectionStatus.label,
+                d?.let { "Android ${it.release}" },
+                state.deviceInfo?.storage?.let { "剩余 ${if (it.free >= 1073741824L) String.format(Locale.CHINA, "%.1f GB", it.free / 1073741824.0) else formatSize(it.free)}" },
+            ).joinToString("  ")
+            Text(infoLine, color = if (d != null) c.good else c.muted, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        QtIcon(Glyph.Chevron, color = c.muted, size = 16.dp)
     }
-    QtGap(QtSpacing.Section)
+
+    QtGap(QtSpacing.Section); QtSection("电视模块"); QtGap(QtSpacing.Text)
+    QtGroup {
+        QtRow("儿童模式", value = if (frame?.bool("child", "childEnabled") == true) "已开启" else null, icon = Glyph.Child, color = QtTint.Orange, onClick = { go("personal-child") })
+        QtRow("天气与定位", value = weatherVal, icon = Glyph.Sun, color = QtTint.Blue, onClick = { go("tv-weather") })
+        QtRow("备忘录", value = if (memoCount > 0) "$memoCount 条" else null, icon = Glyph.Record, color = QtTint.Green, onClick = { go("tv-memos") })
+        QtRow("启动与信号源", value = bootVal, icon = Glyph.Plug, color = QtTint.Purple, last = true, onClick = { go("tv-inputs") })
+    }
+
+    QtGap(QtSpacing.Section); QtSection("电视管理"); QtGap(QtSpacing.Text)
+    QtGroup {
+        QtRow("文件", icon = Glyph.Files, color = QtTint.Orange, onClick = { go("files") })
+        QtRow("备份与恢复", value = if (backupCount > 0) "$backupCount 份" else null, icon = Glyph.Record, color = QtTint.Green, onClick = { go("tv-backup") })
+        QtRow("恢复中心", icon = Glyph.Restore, color = QtTint.Purple, onClick = { go("recovery") })
+        QtRow("电视更新与诊断", icon = Glyph.Download, color = QtTint.DarkGray, last = true, onClick = { go("tv-update") })
+    }
+
+    QtGap(QtSpacing.Section); QtSection("连接与记录"); QtGap(QtSpacing.Text)
+    QtGroup {
+        QtRow("ADB 与守护", value = if (d != null) (state.connectionMethod?.label ?: "已连接") else null, icon = Glyph.Code, color = QtTint.Cyan, onClick = { go("adb") })
+        QtRow("Tailscale 组网", icon = Glyph.Tailscale, color = QtTint.Charcoal, onClick = { go("remote") })
+        QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.ActivityLog, color = QtTint.Orange, last = true, onClick = { go("records") })
+    }
+
+    QtGap(QtSpacing.Section); QtSection("助手设置"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("外观", value = if (state.preferences.followSystem) "跟随系统" else if (state.preferences.dark) "深色" else "浅色",
-            icon = Glyph.Moon, onClick = { go("appearance") })
-        QtRow("AI 助手", icon = Glyph.Ai, onClick = { go("ai") })
-        QtRow("助手版本更新", value = BuildConfig.VERSION_NAME, icon = Glyph.Update, onClick = { go("updates") })
-        QtRow("桌面小组件", icon = Glyph.Apps, onClick = { home.quiet.mobile.ControlWidget.request(context) })
-        QtRow("快捷控制通知", trailing = { QtSwitch(state.preferences.controlNotification, "快捷控制通知") { enabled ->
+            icon = Glyph.Moon, color = QtTint.Indigo, onClick = { go("appearance") })
+        QtRow("快捷控制通知", icon = Glyph.Bell, color = QtTint.Red, trailing = { QtSwitch(state.preferences.controlNotification, "快捷控制通知") { enabled ->
             if (enabled && Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             else model.setControlNotification(enabled)
         } })
-        QtRow("关于", icon = Glyph.Info, onClick = { go("about") })
-        QtRow("帮助反馈", icon = Glyph.ChatBubble, last = true, onClick = { go("help") })
+        QtRow("桌面小组件", icon = Glyph.Apps, color = QtTint.Blue, onClick = { home.quiet.mobile.ControlWidget.request(context) })
+        QtRow("AI 助手", icon = Glyph.Ai, color = QtTint.Purple, onClick = { go("ai") })
+        QtRow("助手更新与反馈", value = BuildConfig.VERSION_NAME, icon = Glyph.Update, color = QtTint.Gray,
+            last = true, onClick = { go("assistant-support") })
     }
 }
-internal fun pageTitle(route: String) = personalCategories.firstOrNull { route == "personal-section-${it.first}" }?.second ?: mapOf("files" to "文件", "appearance" to "外观", "general-components" to "动态天气资源", "general-remote" to "Tailscale 组网", "connect" to "连接电视", "authorize" to "连接进度", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
-    "personal-child" to "儿童模式", "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "问候语与头像", "personal-moviewall" to "影视墙设置", "personal-icons" to "应用图标库", "tv-weather" to "天气设置", "tv-backup" to "桌面备份与恢复", "tv-inputs" to "信号源与启动", "tv-memos" to "电视备忘录", "tv-update" to "电视软件更新与诊断", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
+internal fun pageTitle(route: String) = personalCategories.firstOrNull { route == "personal-section-${it.first}" }?.second ?: mapOf("files" to "文件", "assistant-support" to "助手更新与反馈", "appearance" to "外观", "general-components" to "动态天气资源", "general-remote" to "组网组件", "connect" to "连接电视", "authorize" to "连接进度", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
+    "personal-child" to "儿童模式", "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "问候语与头像", "personal-moviewall" to "影视墙设置", "personal-icons" to "一键换图标", "app-icon-picker" to "更换图标", "tv-weather" to "天气设置", "tv-backup" to "桌面备份与恢复", "tv-inputs" to "启动与信号源", "tv-memos" to "电视备忘录", "tv-update" to "电视软件更新与诊断", "adb" to "ADB 与守护", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
     "app-recommendations" to "停用建议", "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
 internal fun recordObject(record: TaskEntry): String? {

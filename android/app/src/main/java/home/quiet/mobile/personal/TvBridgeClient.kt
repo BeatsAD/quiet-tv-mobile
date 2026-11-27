@@ -85,6 +85,7 @@ data class TvBridgeFrame(
     fun wallpapers(): List<JSONObject> = arrayObjects(metadata.optJSONArray("wallpapers"))
     fun homeApps(): List<JSONObject> = arrayObjects(metadata.optJSONArray("homeApps"))
     fun managedApps(): List<JSONObject> = arrayObjects(metadata.optJSONArray("apps"))
+    fun iconTargets(): List<JSONObject> = arrayObjects(metadata.optJSONObject("iconLibrary")?.optJSONArray("targets"))
     fun childApps(): List<JSONObject> = arrayObjects(metadata.optJSONArray("childApps"))
     fun quickCatalog(): List<JSONObject> = arrayObjects(metadata.optJSONArray("quickCatalog"))
     fun homeButtonCatalog(): List<JSONObject> = arrayObjects(metadata.optJSONArray("homeButtonCatalog"))

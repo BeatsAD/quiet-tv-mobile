@@ -20,18 +20,26 @@ import home.quiet.mobile.task.ConnectionStatus
 import home.quiet.mobile.task.ConnectionTone
 import home.quiet.mobile.task.AssistantState
 
-@Composable fun CurrentTelevision(state: AssistantState, manage: () -> Unit) {
+@Composable fun CurrentTelevision(
+    state: AssistantState,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    fallbackName: String = "选择电视",
+    showStatus: Boolean = true,
+    manage: () -> Unit,
+) {
     val c = LocalPrototypeColors.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .clickable(enabled = !state.busy && !state.deviceListBusy, role = Role.Button, onClick = manage)
+    Row(modifier.heightIn(min = 48.dp)
+        .clickable(enabled = !state.busy && !state.deviceListBusy && !state.tvBridge.syncing, role = Role.Button, onClick = manage)
         .semantics(mergeDescendants = true) { contentDescription = "当前电视，${state.targetName}，${state.connectionStatus.label}，选择电视" },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
-        QtIcon(Glyph.Tv, color = c.muted, size = 18.dp)
-        Text(if (state.selectedDevice == null && state.device == null) "选择电视" else state.targetName,
-            modifier = Modifier.weight(1f), color = c.ink, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(state.connectionStatus.label, color = connectionColor(state.connectionStatus), fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight)
-        QtIcon(Glyph.Chevron, color = c.muted, size = 16.dp)
+        val statusColor = connectionColor(state.connectionStatus)
+        QtIcon(Glyph.Tv, color = statusColor, size = 18.dp)
+        Text(if (state.selectedDevice == null && state.device == null) fallbackName else state.targetName,
+            modifier = Modifier.weight(1f, fill = false), color = c.ink, style = QtType.Subhead,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (showStatus) Text(state.connectionStatus.label, color = statusColor, style = QtType.Caption, maxLines = 1)
+        QtIcon(Glyph.ChevronDown, color = c.muted, size = 14.dp)
     }
 }
 

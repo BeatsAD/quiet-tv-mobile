@@ -28,6 +28,10 @@ object QtTint {
     val Green = Color(0xFF34C759)
     val Orange = Color(0xFFFF9500)
     val Purple = Color(0xFFAF52DE)
+    val Indigo = Color(0xFF5856D6)
+    val Cyan = Color(0xFF32ADE6)
+    val Charcoal = Color(0xFF1C1C1E)
+    val DarkGray = Color(0xFF636366)
     val Gray = Color(0xFF8E8E93)
     val Red = Color(0xFFFF3B30)
 }
@@ -64,4 +68,11 @@ internal object TvPreviewColors {
     val ScreenMuted = Color(0xFFBDC6D5)
     val ScreenAccent = Color(0xFF64B4FF)
     val Track = Color(0xFF2C384A)
+    val QuickPanelTop = Color(0xEB1C334E)
+    val QuickPanelBottom = Color(0xF209182E)
+    val QuickCardActive = Color(0xFFE2EDF8)
+    val QuickCardActiveInk = Color(0xFF081229)
+    val QuickCardIdle = Color(0x26FFFFFF)
+    val QuickCardEmpty = Color(0x0DFFFFFF)
+    val QuickBorder = Color(0x29FFFFFF)
 }

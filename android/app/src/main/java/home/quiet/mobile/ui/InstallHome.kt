@@ -87,29 +87,8 @@ import home.quiet.mobile.task.*
         else -> "配置已保存，请分别确认 HOME、启动与待机表现。"
     }
 
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !state.busy && !state.deviceListBusy,
-            role = Role.Button, onClick = menu),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (state.selectedDevice == null && !connected) "你的电视" else state.targetName,
-            Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = c.ink,
-            fontSize = QtType.LargeTitle.fontSize,
-            lineHeight = QtType.LargeTitle.lineHeight,
-            fontWeight = FontWeight.Bold,
-        )
-        QtIcon(Glyph.Down, color = c.muted, size = 20.dp)
-    }
-    val statusDetails = listOfNotNull(
-        state.currentPower?.label,
-        if (connected && state.installRead) if (installed) "QuietTV 已安装" else "QuietTV 未安装" else null,
-    ).joinToString("  ").ifBlank { null }
-    ConnectionSummary(state.connectionStatus, state.connectionMethod, details = statusDetails)
-    QtGap(QtSpacing.Content)
+    CurrentTelevision(state, Modifier.fillMaxWidth(), fallbackName = "你的电视", manage = menu)
+    QtGap(QtSpacing.Text)
 
     if (!complete) {
         TvInstallPreviewCard(
@@ -121,21 +100,10 @@ import home.quiet.mobile.task.*
             onClick = action,
         )
         QtGap(QtSpacing.Content)
-        Text(
-            title,
-            color = c.ink,
-            fontSize = QtType.Title2.fontSize,
-            lineHeight = QtType.Title2.lineHeight,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            detail,
-            color = c.muted,
-            fontSize = QtType.Footnote.fontSize,
-            lineHeight = QtType.Footnote.lineHeight,
-            modifier = Modifier.padding(top = QtSpacing.Inline),
-        )
-        QtGap()
+        if (!connected || pending) {
+            Text(detail, color = c.muted, style = QtType.Footnote)
+            QtGap(QtSpacing.Related)
+        }
         QtButton(button, enabled = state.ready && (!state.busy || installing || state.connectionStatus.inProgress), onClick = action)
         if (installing) {
             QtGap(QtSpacing.Text)
@@ -185,51 +153,51 @@ import home.quiet.mobile.task.*
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun ControlGrid(state: AssistantState, control: (String) -> Unit) {
     val c = LocalPrototypeColors.current
+    val powerActive = state.currentPower?.label?.contains("亮") == true || state.device != null
     val controls = listOf(
         Triple("电源", Glyph.Power, "power"),
         Triple("遥控器", Glyph.Mobile, "remote-control"),
-        Triple("截图", Glyph.Camera, "screenshot"),
-        Triple("输入文字", Glyph.ChatBubble, "input"),
-        Triple("实时画面", Glyph.Tv, "mirror"),
-        Triple("录屏", Glyph.Video, "recordings"),
+        Triple("截屏", Glyph.Camera, "screenshot"),
+        Triple("输入文字", Glyph.Keyboard, "input"),
+        Triple("实时画面", Glyph.Cast, "mirror"),
+        Triple("录屏", Glyph.VideoCamera, "recordings"),
     )
-    for (pair in controls.chunked(2)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-            pair.forEach { (label, icon, destination) ->
+    for (rowItems in controls.chunked(3)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+            rowItems.forEach { (label, icon, destination) ->
+                val tint = if (destination == "power") (if (powerActive) c.good else c.muted) else c.accent
                 Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(c.surface)
+                    Modifier.weight(1f).height(92.dp).clip(RoundedCornerShape(14.dp)).background(c.surface)
                         .combinedClickable(
                             role = Role.Button,
                             enabled = !state.busy,
-                            onClick = { control(destination) },
+                            onClick = { control(if (destination == "power") "power-menu" else destination) },
                             onLongClickLabel = if (destination == "power") "电源选项" else null,
                             onLongClick = if (destination == "power") ({ control("power-menu") }) else null,
                         )
-                        .padding(QtSpacing.Content),
-                    verticalArrangement = Arrangement.spacedBy(QtSpacing.Related),
+                        .padding(horizontal = QtSpacing.Text),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(QtSpacing.Text, Alignment.CenterVertically),
                 ) {
-                    Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                        QtIcon(icon, size = 24.dp)
-                        if (destination == "power") {
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                "选项",
-                                color = c.accent,
-                                fontSize = QtType.Caption.fontSize,
-                                lineHeight = QtType.Caption.lineHeight,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(enabled = !state.busy, role = Role.Button) { control("power-menu") }
-                                    .semantics { contentDescription = "电源选项" }
-                                    .padding(horizontal = QtSpacing.Text),
-                            )
-                        }
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QtIcon(icon, color = tint, size = 20.dp)
                     }
-                    Text(label, color = c.ink, fontSize = QtType.Headline.fontSize, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        label,
+                        color = c.ink,
+                        fontSize = QtType.Footnote.fontSize,
+                        lineHeight = QtType.Footnote.lineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
-        QtGap(QtSpacing.Related)
+        QtGap(QtSpacing.Text)
     }
 }
 
