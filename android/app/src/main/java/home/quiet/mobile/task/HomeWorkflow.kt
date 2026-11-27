@@ -20,15 +20,19 @@ fun matchesHomeReceipt(receipt: String, home: String?) = home != null && receipt
     sameHome(receipt.removePrefix("HOME="), home)
 
 /** One decision shared by the home button and model handoffs. No model-supplied routes. */
-fun AssistantState.homeStep(): HomeStep = when {
-    device == null -> HomeStep.Connect
-    hasPendingDesktopWrite() -> HomeStep.Reconcile
-    !installRead -> HomeStep.Inspect
-    setup?.complete == true -> HomeStep.Complete
-    installation?.belongsTo(device) == true -> HomeStep.Result
-    setup == null -> HomeStep.Install
-    !setup.configured || !setup.routeMatched -> HomeStep.Configure
-    else -> HomeStep.Verify
+fun AssistantState.homeStep(): HomeStep {
+    val target = device ?: return HomeStep.Connect
+    if (hasPendingDesktopWrite()) return HomeStep.Reconcile
+    if (!installRead) return HomeStep.Inspect
+    val currentSetup = setup?.takeIf { it.deviceKey == target.key }
+    val receipt = installation?.takeIf { it.belongsTo(target) }
+    return when {
+        receipt != null && (receipt.enabled !in 0..1 || currentSetup?.desiredHome == null) -> HomeStep.Result
+        currentSetup == null -> HomeStep.Install
+        currentSetup.complete -> HomeStep.Complete
+        !currentSetup.configured || !currentSetup.routeMatched -> HomeStep.Configure
+        else -> HomeStep.Verify
+    }
 }
 
 fun pendingDesktopWrite(task: TaskEntry, key: String, user: Int): Boolean =

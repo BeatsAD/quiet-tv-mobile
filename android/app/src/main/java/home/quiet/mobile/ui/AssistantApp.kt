@@ -77,7 +77,12 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var adSavePending by rememberSaveable { mutableStateOf(false) }
     val adTarget=adKey?.let { AdContext(it,adFingerprint,adUser,adRevision,adChange) }
     val adKind=AdKind.entries.firstOrNull { it.name==adKindName }
-    fun closeAd() { sheet=null;adKindName=null;adKey=null;adSavePending=false }
+    fun closeAd() {
+        sheet = if (adTarget != null && state.adContext == adTarget) "home-ad-observations" else null
+        adKindName = null
+        adKey = null
+        adSavePending = false
+    }
     fun openAd(kind:AdKind) {
         if(state.busy || state.deviceListBusy)return
         val target=state.adContext ?: return
@@ -177,9 +182,10 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         val target = state.device?.takeIf { state.preferences.controlNotification && it.uniqueIdentity }
         home.quiet.mobile.QuickControls.notification(context, target?.key, target?.user, state.targetName)
     }
-    fun openOutcomes(filter: AppOutcomeFilter) {
+    fun openOutcomes(filter: AppOutcomeFilter?) {
         if (state.busy || state.deviceListBusy) return
-        focus.clearFocus(); model.stopSearch(); appFilter = "已处理"; appOutcomeName = filter.name; outcomesFromHome = true
+        sheet = null
+        focus.clearFocus(); model.stopSearch(); appFilter = "已处理"; appOutcomeName = filter?.name; outcomesFromHome = true
         history.clear(); history.add("home"); selected = "apps"; route = "apps"
         scope.launch { appsScroll.scrollTo(0) }
     }
@@ -306,9 +312,9 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
     }
     var offeredInstall by rememberSaveable(state.device?.key, state.device?.user) { mutableStateOf(false) }
-    LaunchedEffect(route, sheet, state.device?.key, state.installRead, state.busy) {
-        if (route == "home" && sheet == null && state.device != null && state.installRead &&
-            state.setup == null && !state.busy && !offeredInstall && !state.hasPendingDesktopWrite()) {
+    val nextHomeStep = state.homeStep()
+    LaunchedEffect(route, sheet, state.device?.key, nextHomeStep, state.busy) {
+        if (route == "home" && sheet == null && nextHomeStep == HomeStep.Install && !state.busy && !offeredInstall) {
             offeredInstall = true
             sheet = "home-plan"
             model.prepareHomeInstallation()
@@ -322,6 +328,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             if (route == "app-detail") navigate("apps")
             if(sheet=="performance")sheet=null
             if(sheet=="ad-observation")closeAd()
+            if (sheet in setOf("home-ad-observations", "home-outcomes")) sheet = null
             performanceReturn=null
         }
         appOutcomeTarget = target
@@ -475,17 +482,16 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                                     else -> go(dest)
                                 }
                             },
-                            refreshOutcomes = model::readAppOutcomes,
-                            openOutcomes = ::openOutcomes,
-                            performance = ::openPerformance,
-                            observeAd = ::openAd,
+                            installationResult = { sheet = "home-result" },
+                            configure = { sheet = "home-configure" },
+                            openOutcomes = { sheet = "home-outcomes" },
+                            observeAds = { sheet = "home-ad-observations" },
                             upgradeQuietTv = { sheet = "home-plan"; model.prepareRecommended() },
-                            openPersonal = { go("personal") },
                         )
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
                         "apps" -> AppListScreen(state, {
-                            if (appOutcomeFilter != null) model.readAppOutcomes() else {
+                            if (appOutcomeFilter != null || outcomesFromHome && appFilter == "已处理") model.readAppOutcomes() else {
                                 model.readApps()
                                 if (state.tvBridge.connected) model.bridgeApply("apps", "refresh", true, fullRefresh = true)
                             }
@@ -599,6 +605,21 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             }
         }
         InstallSheets(sheet, state, model, { apkSelectionData=model.apkSelection(if(sheet=="home-plan") InstallPurpose.QUIET_TV else InstallPurpose.GENERAL).json(); apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") }, ::openPerformance, { go("personal") })
+        if (sheet == "home-ad-observations" && state.homeStep() == HomeStep.Complete) {
+            QtSheet("广告观察", state.targetName, { sheet = null }) {
+                HomeAdObservations(state.adContext, state.adObservations, state.busy || state.deviceListBusy, ::openAd)
+            }
+        }
+        if (sheet == "home-outcomes" && state.homeStep() == HomeStep.Complete) {
+            QtSheet("已处理应用回溯", state.targetName, { sheet = null }, height = fullSheetHeight()) {
+                val enabled = !state.busy && !state.deviceListBusy
+                state.appOutcomes?.let { summary ->
+                    HomeAppOutcomes(summary, state.device != null, !enabled, model::readAppOutcomes, ::openOutcomes)
+                }
+                QtTextButton("查看全部已处理", enabled = enabled) { openOutcomes(null) }
+                HomePerformance(state, ::openPerformance)
+            }
+        }
         if(sheet=="performance")performanceDrafts.SaveableStateProvider("performance:${state.outcomeDeviceKey}:${state.outcomeUser}") {
             PerformanceSheet(state,model,{sheet=performanceReturn;performanceReturn=null},{initializeConnection("performance");sheet="home-connect"})
         }

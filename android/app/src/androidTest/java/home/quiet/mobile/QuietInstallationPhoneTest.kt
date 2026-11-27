@@ -42,7 +42,7 @@ class QuietInstallationPhoneTest {
                 ui.runOnUiThread{flow.value=installed(before).copy(preferences=before.preferences.copy(dark=dark))};open()
                 ui.onNodeWithText("打开 QuietTV").assertIsDisplayed().assertIsEnabled()
                 ui.onNodeWithText("完成").assertIsDisplayed()
-                ui.onNodeWithText("设置默认桌面").performScrollTo().assertIsDisplayed()
+                ui.onNode(hasText("继续配置") and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
                 ui.onNodeWithText("设置已完成").assertDoesNotExist()
                 ui.onNodeWithText("优化成果").assertDoesNotExist()
                 capture(if(dark)"result-dark.png" else "result-light.png")
@@ -57,10 +57,32 @@ class QuietInstallationPhoneTest {
             ui.runOnUiThread{flow.value=installed(before)};open()
             ui.activityRule.scenario.recreate();ui.waitForIdle()
             ui.onNodeWithText("打开 QuietTV").assertExists()
-            ui.onNodeWithText("设置默认桌面").performScrollTo().performClick()
+            ui.onNode(hasText("继续配置") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
             ui.onNodeWithText("保存并继续").assertExists()
             assertFalse(flow.value.setup!!.configured)
         } finally {ui.runOnUiThread{flow.value=before}}
+    }
+    @Test fun homeShowsReadPowerAndRoutesToTheNextInstalledStep() {
+        val flow = flow()
+        val before = flow.value
+        val state = installed(before)
+        try {
+            ui.runOnUiThread { flow.value = state.copy(screenPower = ScreenPower.Awake) }
+            ui.onNodeWithText("亮屏").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("继续配置").performScrollTo().assertIsEnabled().performClick()
+            ui.onNodeWithText("配置 QuietTV").assertIsDisplayed()
+            ui.onNodeWithText("稍后配置").performClick()
+            val setup = requireNotNull(state.setup)
+            ui.runOnUiThread {
+                flow.value = state.copy(screenPower = ScreenPower.Asleep,
+                    setup = setup.copy(configured = true, observedHome = setup.desiredHome))
+            }
+            ui.onNodeWithText("待机").performScrollTo().assertIsDisplayed()
+            capture("home-installed-next.png")
+            ui.onNodeWithText("继续验证").performScrollTo().assertIsEnabled().performClick()
+            ui.onNodeWithText("验证使用效果").assertIsDisplayed()
+            assertEquals(before.records, flow.value.records)
+        } finally { ui.runOnUiThread { flow.value = before } }
     }
     @Test fun sameVersionReinstallNeedsQuietPurposeAndShowsDifferentConfirmation() {
         val flow=flow();val before=flow.value

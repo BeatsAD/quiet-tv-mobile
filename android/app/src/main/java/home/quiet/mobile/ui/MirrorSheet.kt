@@ -36,6 +36,7 @@ import java.util.Date
     val target = state.controlTarget()
     val device = state.device
     var viewing by remember(device, library) { mutableStateOf(false) }
+    var recordOnStart by remember(device, library) { mutableStateOf(false) }
     var surface by remember { mutableStateOf<Surface?>(null) }
     var session by remember { mutableStateOf<MirrorSession?>(null) }
     var softwareEncoder by remember(device) { mutableStateOf(false) }
@@ -45,6 +46,7 @@ import java.util.Date
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                recordOnStart = false
                 viewing = false
                 session?.let(model::releaseMirror)
             }
@@ -56,14 +58,26 @@ import java.util.Date
     DisposableEffect(viewing, surface, device) {
         val active = if (viewing && surface != null && device != null) model.openMirror(surface!!, device, softwareEncoder) else null
         session = active
-        if (viewing && surface != null && active == null) startupError = "请回到前台，重新核对电视连接。"
+        if (viewing && surface != null && active == null) {
+            startupError = "请回到前台，重新核对电视连接。"
+            recordOnStart = false
+            viewing = false
+        }
         onDispose { active?.let(model::releaseMirror) }
     }
     LaunchedEffect(live?.active) {
         if (live?.active == false) {
             offerRetry = live.encoderRetry
             startupError = live.message
+            recordOnStart = false
             viewing = false
+        }
+    }
+    LaunchedEffect(session, live?.active, live?.size, live?.message, recordOnStart) {
+        val active = session
+        if (recordOnStart && active != null && live?.active == true && live.size != null && live.message.isEmpty()) {
+            recordOnStart = false
+            active.startRecording()
         }
     }
     val recording = live?.recordingSince
@@ -161,20 +175,32 @@ import java.util.Date
                 var seconds by remember(recording) { mutableIntStateOf(0) }
                 LaunchedEffect(recording) { while (true) { seconds = ((SystemClock.elapsedRealtime() - recording) / 1000).toInt(); delay(500) } }
                 QtButton("停止并保存  %d:%02d".format(seconds / 60, seconds % 60)) { session?.endRecording() }
-            } else QtButton("开始录屏", enabled = live?.active == true && currentSize != null) { session?.startRecording() }
-            QtButton("结束查看", secondary = true) { viewing = false }
+            } else {
+                QtButton(if (recordOnStart) "正在准备录屏…" else "开始录屏",
+                    enabled = !recordOnStart && live?.active == true && currentSize != null) { session?.startRecording() }
+            }
+            QtButton("结束查看", secondary = true) {
+                recordOnStart = false
+                viewing = false
+            }
         } else {
             if (startupError.isNotBlank()) QtNotice(startupError)
             when {
                 device == null -> QtButton("连接电视", onClick = connect)
                 !device.uniqueIdentity -> QtNotice("请先核对电视身份。")
                 device.api < 21 -> QtNotice("实时画面和录屏需要 Android 5 或更高版本的电视。")
-                else -> QtButton("开始查看", enabled = !state.busy && !state.deviceListBusy) { softwareEncoder = false; startupError = ""; viewing = true }
+                else -> QtButton(if (library) "开始录屏" else "开始查看", enabled = !state.busy && !state.deviceListBusy) {
+                    softwareEncoder = false
+                    startupError = ""
+                    recordOnStart = library
+                    viewing = true
+                }
             }
             if (offerRetry && device?.uniqueIdentity == true) QtButton("使用软件编码器重试", secondary = true, enabled = !state.busy && !state.deviceListBusy) {
                 softwareEncoder = true
                 offerRetry = false
                 startupError = ""
+                recordOnStart = library
                 viewing = true
             }
         }

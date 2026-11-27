@@ -13,16 +13,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import home.quiet.mobile.R
+import home.quiet.mobile.adb.ScreenPower
 import home.quiet.mobile.results.AdKind
-import home.quiet.mobile.results.AppOutcomeFilter
+import home.quiet.mobile.results.AdResult
 import home.quiet.mobile.task.*
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -33,59 +35,48 @@ import home.quiet.mobile.task.*
     guide: () -> Unit,
     stop: () -> Unit,
     control: (String) -> Unit,
-    refreshOutcomes: () -> Unit,
-    openOutcomes: (AppOutcomeFilter) -> Unit,
-    performance: () -> Unit,
-    observeAd: (AdKind) -> Unit,
+    installationResult: () -> Unit,
+    configure: () -> Unit,
+    openOutcomes: () -> Unit,
+    observeAds: () -> Unit,
     upgradeQuietTv: () -> Unit,
-    openPersonal: () -> Unit,
 ) {
     val c = LocalPrototypeColors.current
-    val setup = state.setup
     val receipt = state.installation?.takeIf { r -> state.device?.let(r::belongsTo) == true }
     val connected = state.device != null
     val installing = state.busy && state.activeTask in installTasks
-    val installed = connected && state.installRead && setup != null
-    val complete = connected && !installing && state.installRead && setup?.deviceKey == state.device?.key &&
-        setup?.complete == true && !state.hasPendingDesktopWrite()
-    val pending = state.hasPendingDesktopWrite() || !connected && state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)
+    val installed = connected && state.installRead && (state.setup?.deviceKey == state.device?.key || receipt != null)
+    val step = state.homeStep()
+    val complete = !installing && step == HomeStep.Complete
+    val pending = step == HomeStep.Reconcile ||
+        !connected && state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)
     val title = when {
         installing -> state.phase.substringBefore("  ")
         pending -> if (connected) "先核对操作结果" else "连接中断，先核对结果"
-        !connected -> "开始使用 QuietTV"
-        complete -> "设置已完成"
-        !state.installRead -> "核对安装状态"
-        receipt != null -> "QuietTV 已安装"
-        setup == null -> "安装 QuietTV"
-        !setup.configured -> "继续配置 QuietTV"
-        setup.desiredHome == null || setup.observedHome != setup.desiredHome -> "设为默认桌面"
-        else -> "验证使用效果"
+        step == HomeStep.Connect -> "开始使用 QuietTV"
+        step == HomeStep.Inspect -> "核对安装状态"
+        step == HomeStep.Install -> "安装 QuietTV"
+        else -> "QuietTV 已安装"
     }
     val button = when {
         installing -> "查看安装进度"
         state.connectionStatus.inProgress -> state.connectionStatus.label
-        connected && pending -> "核对安装与桌面结果"
-        !connected -> if (pending) "重新连接并核对" else if (state.connectionStatus == ConnectionStatus.Failed) "重新连接" else "连接电视"
-        !state.installRead -> "核对安装状态"
-        complete -> "查看验证结果"
-        receipt != null -> "查看安装结果"
-        setup == null -> "安装 QuietTV"
-        !setup.configured -> "继续配置"
-        setup.desiredHome == null || setup.observedHome != setup.desiredHome -> "设为默认桌面"
-        else -> "验证使用效果"
+        else -> when (step) {
+            HomeStep.Connect -> when {
+                pending -> "重新连接并核对"
+                state.connectionStatus == ConnectionStatus.Failed -> "重新连接"
+                else -> "连接电视"
+            }
+            HomeStep.Reconcile -> "核对安装与桌面结果"
+            HomeStep.Inspect -> "核对安装状态"
+            HomeStep.Install -> "安装 QuietTV"
+            HomeStep.Result -> "查看安装结果"
+            HomeStep.Configure -> "继续配置"
+            HomeStep.Verify -> "继续验证"
+            HomeStep.Complete -> "查看验证结果"
+        }
     }
-    val detail = when {
-        installing -> "请保持手机与电视连接"
-        pending -> "先读取实际结果，核对前不会重复安装或变更桌面"
-        !connected -> "手机与电视接入同一局域网，并在电视上开启 ADB 调试。"
-        complete -> "QuietTV 已设为默认桌面"
-        !state.installRead -> "读取当前用户的安装与默认桌面后继续。"
-        receipt != null -> if (receipt.enabled !in 0..1) "当前用户已停用 QuietTV，安装记录保留。" else "安装身份已核对，可直接打开 QuietTV。"
-        setup == null -> "已识别电视，按适配方案安装与配置 QuietTV。"
-        !setup.configured -> "QuietTV 已安装，继续完成桌面与权限配置。"
-        setup.desiredHome == null || setup.observedHome != setup.desiredHome -> "QuietTV 已安装，设为默认桌面后继续验证。"
-        else -> "配置已保存，请分别确认 HOME、启动与待机表现。"
-    }
+    val enabled = !state.busy && !state.deviceListBusy
 
     CurrentTelevision(state, Modifier.fillMaxWidth(), fallbackName = "你的电视", manage = menu)
     QtGap(QtSpacing.Text)
@@ -101,10 +92,17 @@ import home.quiet.mobile.task.*
         )
         QtGap(QtSpacing.Content)
         if (!connected || pending) {
-            Text(detail, color = c.muted, style = QtType.Footnote)
+            Text(
+                if (pending) "先读取实际结果，核对前不会重复安装或变更桌面"
+                else "手机与电视接入同一局域网，并在电视上开启 ADB 调试。",
+                color = c.muted, style = QtType.Footnote,
+            )
             QtGap(QtSpacing.Related)
         }
         QtButton(button, enabled = state.ready && (!state.busy || installing || state.connectionStatus.inProgress), onClick = action)
+        if (receipt != null && !installing && (step == HomeStep.Configure || step == HomeStep.Verify)) {
+            QtTextButton("查看安装结果", enabled = enabled, onClick = installationResult)
+        }
         if (installing) {
             QtGap(QtSpacing.Text)
             QtTextButton("停止后续步骤", onClick = stop)
@@ -123,37 +121,77 @@ import home.quiet.mobile.task.*
             }
         }
         QtGap(QtSpacing.Section)
-        QtSection("电视控制")
-        QtGap(QtSpacing.Text)
-        ControlGrid(state, control)
-    } else {
-        ControlGrid(state, control)
-        state.availableQuietTvUpdate?.let { update ->
-            QtGap(QtSpacing.Related)
-            QtGroup {
-                QtRow("升级 QuietTV", value = update.versionName, icon = Glyph.Update, last = true,
-                    enabled = !state.busy, onClick = upgradeQuietTv)
-            }
-        }
-        QtGap(QtSpacing.Related)
-        QtGroup {
-            QtRow("QuietTV 桌面配置", value = "已完成", icon = Glyph.Success, onClick = action)
-            QtRow("个性化设置桌面", icon = Glyph.Tv, last = true, onClick = openPersonal)
-        }
     }
 
-    state.appOutcomes?.takeIf { complete }?.let { summary ->
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        QtSection("电视控制")
+        state.currentPower?.let { power ->
+            Text(power.label, style = QtType.Footnote, color = when (power) {
+                ScreenPower.Awake -> c.good
+                ScreenPower.Asleep -> c.muted
+                ScreenPower.Unknown -> c.warning
+            }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+    }
+    QtGap(QtSpacing.Text)
+    ControlGrid(state, control)
+
+    if (complete) {
         QtGap(QtSpacing.Section)
-        HomeAppOutcomes(summary, connected, state.busy || state.deviceListBusy, refreshOutcomes, openOutcomes)
-        HomePerformance(state, performance)
-        HomeAdObservations(state.adContext, state.adObservations, state.busy || state.deviceListBusy, observeAd)
+        QtSection("QuietTV 与守护")
+        QtGap(QtSpacing.Text)
+        CompletedHomeRows(state, enabled, upgradeQuietTv, configure, observeAds, openOutcomes)
+        QtTextButton("查看验证结果", enabled = enabled, onClick = action)
+    }
+}
+
+@Composable private fun CompletedHomeRows(
+    state: AssistantState, enabled: Boolean, upgrade: () -> Unit, configure: () -> Unit,
+    observeAds: () -> Unit, openOutcomes: () -> Unit,
+) {
+    val guard = state.tvGuard?.takeIf { it.packageName == state.setup?.packageName }
+    val guardLabel = when {
+        guard == null -> "待核对"
+        !guard.supported -> "不支持"
+        guard.paused -> "已暂停"
+        guard.active -> "已启用"
+        else -> "未启用"
+    }
+    val context = state.adContext
+    val observations = context?.let { target -> state.adObservations?.takeIf { it.matches(target) } }
+    val adLabel = when {
+        context == null -> "待核对"
+        observations == null -> "待确认"
+        observations.bothClear(context) -> "均未出现"
+        AdKind.entries.any { observations.item(it).let { item -> item.current(context) && item.result == AdResult.SEEN } } -> "出现过"
+        AdKind.entries.any { observations.item(it).let { item -> item.at > 0 && !item.current(context) } } -> "上次观察"
+        else -> "待确认"
+    }
+    val outcomes = state.appOutcomes
+    val count = outcomes?.let { it.removedItems.size + it.disabledItems.size } ?: 0
+    val outcomeLabel = when {
+        count > 0 -> "$count 项"
+        outcomes == null || outcomes.incomplete || outcomes.pendingCount > 0 -> "待核对"
+        else -> "0 项"
+    }
+    QtGroup {
+        state.availableQuietTvUpdate?.let { update ->
+            QtRow("升级 QuietTV", value = "${update.versionName} 可用", icon = Glyph.Download, enabled = enabled,
+                leading = { QtIconBox(Glyph.Download, QtTint.Blue) }, onClick = upgrade)
+        }
+        QtRow("桌面配置与守护", value = guardLabel, icon = Glyph.Shield, enabled = enabled,
+            leading = { QtIconBox(Glyph.Shield, QtTint.Green) }, onClick = configure)
+        QtRow("广告观察", value = adLabel, icon = Glyph.ActivityLog, enabled = enabled,
+            leading = { QtIconBox(Glyph.ActivityLog, QtTint.Orange) }, onClick = observeAds)
+        QtRow("已处理应用回溯", value = outcomeLabel, icon = Glyph.Restore, enabled = enabled, last = true,
+            leading = { QtIconBox(Glyph.Restore, QtTint.Purple) }, onClick = openOutcomes)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun ControlGrid(state: AssistantState, control: (String) -> Unit) {
     val c = LocalPrototypeColors.current
-    val powerActive = state.currentPower?.label?.contains("亮") == true || state.device != null
+    val powerActive = state.currentPower == ScreenPower.Awake
     val controls = listOf(
         Triple("电源", Glyph.Power, "power"),
         Triple("遥控器", Glyph.Mobile, "remote-control"),
@@ -227,7 +265,7 @@ import home.quiet.mobile.task.*
         Box(Modifier.requiredSize(pictureWidth, pictureHeight)) {
             Image(
                 painterResource(if (dark || complete) R.drawable.tv_coast_dark else R.drawable.tv_coast_light),
-                "电视实时画面",
+                null,
                 Modifier.fillMaxSize(),
             )
             if (bitmap != null) {
@@ -267,7 +305,8 @@ import home.quiet.mobile.task.*
                         val subtitle = when {
                             !connected -> state.connectionStatus.hint
                             installing -> state.phase.substringBefore("  ")
-                            setup?.configured == true -> "验证通过 ${setup.passedChecks}/4 项"
+                            receipt != null && receipt.enabled !in 0..1 -> "当前用户已停用 QuietTV"
+                            setup?.configured == true && setup.routeMatched -> "验证通过 ${setup.passedChecks}/4 项"
                             receipt != null -> if (receipt.canOpen) "安装已核对  可直接打开" else "安装已核对"
                             installed -> "下一步配置桌面与权限"
                             else -> state.device?.let { "${it.model}  Android ${it.release}" }.orEmpty()
@@ -302,7 +341,7 @@ import home.quiet.mobile.task.*
                             val activeStep = when {
                                 installing && !installed -> 0
                                 !installed -> 0
-                                setup?.configured != true || setup.desiredHome == null || setup.observedHome != setup.desiredHome -> 1
+                                setup?.configured != true || !setup.routeMatched -> 1
                                 else -> 2
                             }
                             Row(
@@ -310,7 +349,7 @@ import home.quiet.mobile.task.*
                                 horizontalArrangement = Arrangement.spacedBy(QtSpacing.Content),
                             ) {
                                 listOf("安装", "配置", "验证").forEachIndexed { index, step ->
-                                    val done = (index == 0 && installed) || (index == 1 && setup?.configured == true && setup.observedHome == setup.desiredHome && setup.desiredHome != null) || (index == 2 && complete)
+                                    val done = (index == 0 && installed) || (index == 1 && setup?.configured == true && setup.routeMatched) || (index == 2 && complete)
                                     Text(
                                         step,
                                         fontSize = QtType.Caption.fontSize,

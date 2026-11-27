@@ -118,14 +118,25 @@ import home.quiet.mobile.task.*
             launchText?.let{QtNotice(it)}
             state.error?.let{QtNotice(it,true)}
             QtGap()
-            QtButton(if(state.busy) "正在处理" else "打开 QuietTV",enabled=receipt.canOpen && !state.busy && !state.hasPendingDesktopWrite(),onClick=model::openQuietTv)
+            val step = state.homeStep()
+            if (step == HomeStep.Configure || step == HomeStep.Verify) {
+                QtButton(if (step == HomeStep.Configure) "继续配置" else "继续验证", enabled = !state.busy) {
+                    show(if (step == HomeStep.Configure) "home-configure" else "home-verify")
+                }
+                QtGap(QtSpacing.Related)
+            }
+            QtButton(if(state.busy) "正在处理" else "打开 QuietTV",
+                secondary = step == HomeStep.Configure || step == HomeStep.Verify,
+                enabled=receipt.canOpen && !state.busy && !state.hasPendingDesktopWrite(),onClick=model::openQuietTv)
             QtGap(QtSpacing.Related)
             QtButton("去桌面设置外观",secondary=true,enabled=!state.busy){ close(); openPersonal() }
             QtGap(QtSpacing.Related)
             QtButton("完成",secondary=true,enabled=!state.busy,onClick=close)
             QtTextButton("检查 QuietTV 更新",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-plan");model.prepareRecommended() }
-            QtTextButton("设置默认桌面与守护",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-configure") }
-            if(state.setup?.configured==true) QtTextButton("查看使用验证",enabled=!state.busy) { show("home-verify") }
+            if (step != HomeStep.Configure) {
+                QtTextButton("设置默认桌面与守护",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-configure") }
+            }
+            if (step == HomeStep.Complete) QtTextButton("查看使用验证",enabled=!state.busy) { show("home-verify") }
         } else {
             QtNotice("先重新核对此电视的安装状态。")
             QtButton("核对安装状态",enabled=!state.busy && state.device!=null,onClick=model::readInstallation)
