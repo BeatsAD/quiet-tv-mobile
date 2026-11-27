@@ -1,5 +1,6 @@
 package home.quiet.mobile.ui
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.OpenableColumns
@@ -190,13 +191,56 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         scope.launch { appsScroll.scrollTo(0) }
     }
     var apkSelectionData by rememberSaveable { mutableStateOf<String?>(null) }
-    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val selection=apkSelectionData?.let { runCatching{ApkSelection.parse(it)}.getOrNull() }; apkSelectionData=null
+    var pickingForAppList by rememberSaveable { mutableStateOf(false) }
+    var phoneInstallSubmitted by rememberSaveable { mutableStateOf(false) }
+    val apkDocument = remember { ActivityResultContracts.OpenDocument() }
+    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uri = apkDocument.parseResult(result.resultCode, result.data)
+        val selection = apkSelectionData?.let { runCatching { ApkSelection.parse(it) }.getOrNull() }
+        val fromAppList = pickingForAppList
+        apkSelectionData = null
+        pickingForAppList = false
         if (uri != null && selection != null) scope.launch {
             val name = withContext(Dispatchers.IO) { runCatching {
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
             }.getOrNull() } ?: "手机安装包.apk"
-            model.chooseApk(uri, name, selection)
+            if (fromAppList) {
+                if (route == "apps" && (sheet == null || sheet == "app-install")) {
+                    if (model.preparePhoneAppInstall(uri, name, selection)) sheet = "app-install"
+                    else notice = "电视连接或任务已变化，请重新选择 APK。"
+                }
+            } else model.chooseApk(uri, name, selection)
+        }
+    }
+    fun openApkPicker(purpose: InstallPurpose, forAppList: Boolean = false) {
+        if (apkSelectionData != null || model.state.value.busy || model.state.value.deviceListBusy) return
+        apkSelectionData = model.apkSelection(purpose).json()
+        pickingForAppList = forAppList
+        try {
+            val intent = apkDocument.createIntent(context, arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
+            if (forAppList) intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            apkPicker.launch(intent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            apkSelectionData = null
+            pickingForAppList = false
+            notice = "手机没有可用的系统文件选择器。"
+        }
+    }
+    fun closePhoneAppInstall() {
+        sheet = null
+        model.dismissPhoneAppInstall()
+    }
+    LaunchedEffect(sheet, state.phoneAppInstallPlan) {
+        if (sheet != "app-install" && state.phoneAppInstallPlan != null) model.dismissPhoneAppInstall()
+    }
+    LaunchedEffect(phoneInstallSubmitted, state.busy) {
+        if (phoneInstallSubmitted && !state.busy) {
+            phoneInstallSubmitted = false
+            if (state.error == null && state.device != null && state.feedback != null && state.phoneAppInstallPlan == null) {
+                if (sheet == "app-install") closePhoneAppInstall()
+                notice = "应用已安装到电视"
+                if (route == "apps") model.readApps()
+            }
         }
     }
     fun openQuietTvConfiguration() {
@@ -510,7 +554,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                             }
                         },
                             { appPackage = it; if (!state.busy && state.device != null) model.readApp(it); go("app-detail") },
-                            { if (state.device == null) go("connect") else sheet = "package" }, { go("connect") }, {go("app-recommendations")},
+                            { if (state.device == null) go("connect") else openApkPicker(InstallPurpose.GENERAL, forAppList = true) }, { go("connect") }, {go("app-recommendations")},
                             appFilter, { appFilter = it; appOutcomeName = null; if (it != "已处理" && !state.appsRead && state.device != null) model.readApps() }, appOutcomeFilter,
                             { appOutcomeName = null; appFilter = "已处理" }, if (outcomesFromHome) ({ back() }) else null, { go("personal-icons") },
                             { appPackage = it; model.readApp(it); sheet = "app-actions" },
@@ -618,9 +662,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             }
         }
         InstallSheets(sheet, state, model, {
-            val purpose = if (sheet in setOf("home-plan", "home-update")) InstallPurpose.QUIET_TV else InstallPurpose.GENERAL
-            apkSelectionData = model.apkSelection(purpose).json()
-            apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
+            openApkPicker(if (sheet in setOf("home-plan", "home-update")) InstallPurpose.QUIET_TV else InstallPurpose.GENERAL)
         }, { sheet = null }, { next ->
             if (next == "home-connect" && sheet in setOf("home-configure", "home-configuring")) openQuietTvConfiguration()
             else sheet = next
@@ -640,6 +682,12 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 HomePerformance(state, ::openPerformance)
             }
         }
+        if (sheet == "app-install") PhoneAppInstallSheet(
+            state, ::closePhoneAppInstall,
+            pick = { openApkPicker(InstallPurpose.GENERAL, forAppList = true) },
+            install = { plan -> phoneInstallSubmitted = model.installPhoneApp(plan) },
+            reconcile = model::readInstallation,
+        )
         if(sheet=="performance")performanceDrafts.SaveableStateProvider("performance:${state.outcomeDeviceKey}:${state.outcomeUser}") {
             PerformanceSheet(state,model,{sheet=performanceReturn;performanceReturn=null},{initializeConnection("performance");sheet="home-connect"})
         }
