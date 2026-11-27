@@ -51,11 +51,26 @@ class PowerControlsUiTest {
         ui.onNodeWithText("取消每日定时").assertIsEnabled()
     }
 
+    @Test fun textEntryShowsWhereToTypeAndChangesTheGuidanceForClipboard() {
+        render(true)
+        val focus = "先在电视上选中输入框，看到光标后再发送。"
+        ui.onNodeWithText(focus).assertIsDisplayed()
+        ui.onNodeWithText("发送文字").assertIsNotEnabled()
+        val input = ui.onNodeWithContentDescription("文字")
+        input.performTextInput("test123")
+        ui.onNodeWithText(focus).assertIsDisplayed()
+        ui.onNodeWithText("发送文字").assertIsEnabled()
+        input.performTextReplacement("客厅")
+        ui.onNodeWithText(focus).assertDoesNotExist()
+        ui.onNodeWithText("发送后，在电视输入框里选择「粘贴」。").assertIsDisplayed()
+        ui.onNodeWithText("发送到电视剪贴板").assertIsEnabled()
+    }
+
     @Test fun olderTelevisionRetainsChineseDraftAndExplainsClipboardRequirement() {
         render(true, clipboard = false)
         ui.onNodeWithContentDescription("文字").performTextInput("客厅")
         ui.onNodeWithText("发送到电视剪贴板").assertIsNotEnabled()
-        ui.onNodeWithText("中文输入需要支持剪贴板的电视端 QuietTV。").assertExists()
+        ui.onNodeWithText("这类文字需要电视端 QuietTV 支持剪贴板。").assertExists()
         ui.onNodeWithContentDescription("文字").assertTextContains("客厅")
     }
 }

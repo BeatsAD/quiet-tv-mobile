@@ -239,7 +239,7 @@ internal fun Personal211Hub(
                 }
             }
         }
-        if (showPinnedPreview) {
+        if (showPinnedPreview && route != "personal") {
             Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.line))
         }
 
@@ -413,7 +413,7 @@ internal fun Personal211Hub(
         "quick-reset" -> QuickResetSheet(model) { subSheet = null }
         "daily-details" -> DailyWallpaperSheet(frame, model) { subSheet = null }
         "rename-media" -> QtSheet("重命名", "", { subSheet = null }) {
-            QtField("素材名称", renameDraft, { renameDraft = it.take(48) }, "输入新名称", framed = true)
+            QtField("素材名称", renameDraft, { renameDraft = it.take(48) }, "输入新名称")
             QtGap()
             QtButton("保存名称", enabled = renameDraft.isNotBlank() && !bridge.syncing) {
                 model.bridgeApply("catalog", "renameMedia", JSONObject().put("id", renameTargetId)
@@ -1036,7 +1036,10 @@ private fun Greeting211Subpage(frame: TvBridgeFrame, model: AssistantViewModel, 
             last = true, enabled = !syncing, onClick = { editGreeting = true })
     }
     if (editGreeting) QtSheet("问候语", "", { editGreeting = false }) {
-        QtField("问候语内容", text, { text = it.take(80) }, frame.str("greeting", "automaticGreeting", "留空按时段自动问候"), framed = true)
+        QtField(
+            "问候语内容", text, { text = it.take(80) }, "输入自定义问候语",
+            supportingText = "留空时按时段自动问候",
+        )
         QtGap()
         QtButton("保存", enabled = !syncing) {
             model.bridgeApply("greeting", "greeting", text.trim()) { editGreeting = false }

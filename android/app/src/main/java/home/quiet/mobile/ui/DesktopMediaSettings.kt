@@ -152,8 +152,13 @@ internal fun RotationIntervalSheet(frame: TvBridgeFrame, model: AssistantViewMod
         }
         if (custom) {
             QtGap(QtSpacing.Related)
-            QtField("自定义轮换间隔（$unit）", input, { draft = it.filter { char -> char in '0'..'9' }.take(maximum.toString().length) },
-                numeric = true, framed = true)
+            QtField(
+                "自定义轮换间隔（$unit）", input,
+                { draft = it.filter { char -> char in '0'..'9' }.take(maximum.toString().length) },
+                numeric = true, enabled = enabled, supportingText = frame.fieldDisabledReason(field),
+                error = if (input.isNotEmpty() && (value == null || value !in minimum..maximum))
+                    "请输入 $minimum～$maximum $unit" else null,
+            )
             QtGap(QtSpacing.Related)
             QtButton("应用间隔", enabled = enabled && value != null && value in minimum..maximum) {
                 value?.let { apply(it * multiplier) }

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>安卓手机投屏</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #101113; color: #f5f5f5; font: 14px system-ui, sans-serif; }
+  main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 100dvh; height: 100dvh; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #303236; }
+  #status { white-space: pre-wrap; overflow-wrap: anywhere; }
+  button { padding: 6px 12px; font: inherit; color: inherit; background: #2c3037; border: 1px solid #434852; border-radius: 6px; cursor: pointer; flex-shrink: 0; }
+  section { display: grid; place-items: center; padding: 12px; min-width: 0; }
+  canvas { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; image-rendering: auto; }
+  canvas[hidden] { display: none; }
+</style>
+<main>
+  <header>
+    <span id="status" role="status">正在连接 USB 手机</span>
+    <button id="retry" type="button" hidden>重试</button>
+  </header>
+  <section aria-label="手机实时画面">
+    <canvas id="screen" aria-label="手机屏幕" hidden></canvas>
+  </section>
+</main>
+<script>
+const screen = document.querySelector('#screen');
+const status = document.querySelector('#status');
+const retry = document.querySelector('#retry');
+const context = screen.getContext('2d', { alpha: false });
+const H264 = 0x68323634;
+const CONFIG = 1n << 63n;
+const KEY = 1n << 62n;
+const TIMESTAMP = KEY - 1n;
+
+function streamReader(body) {
+  const reader = body.getReader();
+  let pending = new Uint8Array();
+  return async function readExact(length) {
+    const result = new Uint8Array(length);
+    let offset = 0;
+    while (offset < length) {
+      if (!pending.length) {
+        const {value, done} = await reader.read();
+        if (done) throw new Error('手机画面已断开');
+        pending = value;
+      }
+      const size = Math.min(length - offset, pending.length);
+      result.set(pending.subarray(0, size), offset);
+      offset += size;
+      pending = pending.subarray(size);
+    }
+    return result;
+  };
+}
+
+function avcCodec(data) {
+  // The Annex B SPS starts with the NAL header and the three AVC codec bytes.
+  for (let i = 0; i + 6 < data.length; i++) {
+    if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1 && (data[i + 3] & 31) === 7) {
+      return 'avc1.' + Array.from(data.subarray(i + 4, i + 7), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+  }
+  throw new Error('手机编码器未提供 H.264 配置');
+}
+
+async function showScreen() {
+  const session = new AbortController();
+  const closePage = () => session.abort();
+  window.addEventListener('pagehide', closePage, {once: true});
+  const firstFrame = setTimeout(() => session.abort(new Error('等待手机画面超时，请确认 USB 连接和亮屏状态')), 15000);
+  let decoder;
+  let frameCount = 0;
+  status.textContent = '正在连接 USB 手机';
+  retry.hidden = true;
+  screen.hidden = true;
+  try {
+    if (typeof VideoDecoder === 'undefined') throw new Error('当前浏览器不支持 WebCodecs');
+    const response = await fetch('/video', {
+      cache: 'no-store',
+      headers: {'X-QuietTV-Mirror': '1'},
+      signal: session.signal,
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const read = streamReader(response.body);
+    const header = new DataView((await read(12)).buffer);
+    if (header.getUint32(0) !== H264) throw new Error('手机未提供 H.264 画面');
+    decoder = new VideoDecoder({
+      output(frame) {
+        try {
+          if (screen.width !== frame.displayWidth || screen.height !== frame.displayHeight) {
+            screen.width = frame.displayWidth;
+            screen.height = frame.displayHeight;
+          }
+          context.drawImage(frame, 0, 0);
+          screen.dataset.frames = String(++frameCount);
+          if (screen.hidden) {
+            clearTimeout(firstFrame);
+            screen.hidden = false;
+          }
+          const message = `实时画面  ${screen.width} × ${screen.height}  只看画面`;
+          if (status.textContent !== message) status.textContent = message;
+        } finally {
+          frame.close();
+        }
+      },
+      error: () => session.abort(new Error('浏览器无法解码手机画面')),
+    });
+    let config;
+    let waitingForKey = true;
+    while (!session.signal.aborted) {
+      const packet = new DataView((await read(12)).buffer);
+      const flags = packet.getBigUint64(0);
+      const length = packet.getUint32(8);
+      if (!length || length > 4 * 1024 * 1024) throw new Error('画面数据格式错误');
+      let data = await read(length);
+      if (flags & CONFIG) {
+        config = data;
+        decoder.configure({codec: avcCodec(config), optimizeForLatency: true});
+        waitingForKey = true;
+        continue;
+      }
+      const isKey = Boolean(flags & KEY);
+      if (!config || (waitingForKey && !isKey)) continue;
+      if (isKey) {
+        const frame = new Uint8Array(config.length + data.length);
+        frame.set(config);
+        frame.set(data, config.length);
+        data = frame;
+        waitingForKey = false;
+      }
+      decoder.decode(new EncodedVideoChunk({
+        type: isKey ? 'key' : 'delta',
+        timestamp: Number(flags & TIMESTAMP),
+        data,
+      }));
+    }
+  } catch (error) {
+    status.textContent = session.signal.reason?.message || error.message;
+  } finally {
+    clearTimeout(firstFrame);
+    session.abort();
+    window.removeEventListener('pagehide', closePage);
+    if (decoder && decoder.state !== 'closed') decoder.close();
+    screen.hidden = true;
+    retry.hidden = false;
+  }
+}
+
+retry.addEventListener('click', showScreen);
+showScreen();
+</script>
+</html>

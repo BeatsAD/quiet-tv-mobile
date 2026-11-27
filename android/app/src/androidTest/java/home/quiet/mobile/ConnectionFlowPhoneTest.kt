@@ -96,6 +96,27 @@ class ConnectionFlowPhoneTest {
         } finally { ui.runOnUiThread { flow.value = original } }
     }
 
+    @Test fun invalidPortStaysInItsFieldAndClearsAfterCorrection() {
+        val flow = state()
+        val original = flow.value
+        try {
+            ui.runOnUiThread { flow.value = original.copy(selectedDevice = target()) }
+            tab("应用")
+            ui.onNodeWithContentDescription("搜索应用").assertIsNotEnabled()
+            ui.onNodeWithText("连接电视后可搜索").assertIsDisplayed()
+            open()
+            val port = ui.onNodeWithContentDescription("连接端口")
+            val message = "请输入 1～65535 的端口"
+            port.performTextReplacement("65536")
+            port.assertTextContains("65536")
+                .assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Error, message))
+            ui.onNodeWithText(message).assertExists()
+            port.performTextReplacement("5555")
+            ui.onNodeWithText(message).assertDoesNotExist()
+            assertNull(flow.value.device)
+        } finally { ui.runOnUiThread { flow.value = original } }
+    }
+
     @Test fun recreationAndFailedAuthorizationRetainOriginAndInputs() {
         val flow = state(); val original = flow.value
         try {

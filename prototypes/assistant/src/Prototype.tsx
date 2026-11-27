@@ -1,5 +1,5 @@
 import { MirrorPreview, type PreviewClip } from "./MirrorPreview";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   ActivityLogIcon, ArchiveIcon, ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon,
   ArrowUpIcon, BackpackIcon, BellIcon, BoxIcon, CheckCircledIcon, CheckIcon,
@@ -13,6 +13,20 @@ import {
 } from "@radix-ui/react-icons";
 import { ConfirmationDialog, type Confirmation as Confirm } from "./ConfirmationDialog";
 import { BottomSheet, Carousel, KeyboardInput, KeyboardTextarea, MobileScroll, useKeyboard, useKeyboardInsets } from "./mobile";
+
+function FieldInput(props: ComponentProps<typeof KeyboardInput>) {
+  const input = <KeyboardInput {...props} className={`qt-text-input ${props.className ?? ""}`} />;
+  return props.disabled ? <span className="qt-input-with-lock">{input}<LockClosedIcon aria-hidden="true" /></span> : input;
+}
+
+function FieldTextarea(props: ComponentProps<typeof KeyboardTextarea>) {
+  const input = <KeyboardTextarea {...props} className={`qt-text-input ${props.className ?? ""}`} />;
+  return props.disabled ? <span className="qt-input-with-lock">{input}<LockClosedIcon aria-hidden="true" /></span> : input;
+}
+
+function validPort(port: string) {
+  return /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+}
 
 type AdbBrandGuide = { id: string; brand: string; scope: string; steps: [string, string][]; note: string; sources: { name: string; url: string }[] };
 // Curated GitHub documentation, reviewed 2026-11-03. See docs/ADB_GUIDE_SOURCES.zh-CN.md.
@@ -351,6 +365,7 @@ export default function Prototype() {
   const [connectionFailure, setConnectionFailure] = useState("");
   const [ip, setIp] = useState("192.168.124.10");
   const [port, setPort] = useState("5555");
+  const [connectionSubmitted, setConnectionSubmitted] = useState(false);
   const [pairPort, setPairPort] = useState("37123");
   const [pairCode, setPairCode] = useState("");
   const [connectionMode, setConnectionMode] = useState("自动搜索");
@@ -839,19 +854,22 @@ export default function Prototype() {
   function openConnectionDiagnostics() {
     setDiagnosticsOpen(true); go("adb");
   }
+  const octets = ip.trim().split(".");
+  const validIp = octets.length === 4 && octets.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+  const validPairCode = /^\d{6}$/.test(pairCode);
   function submitConnection() {
     keyboard.hide();
-    const octets = ip.trim().split(".");
-    if (octets.length !== 4 || octets.some(part => !/^\d{1,3}$/.test(part) || Number(part) > 255)) { rejectConnection("请输入有效的电视 IPv4 地址"); return; }
-    if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) { rejectConnection("连接端口应为 1 至 65535"); return; }
-    if (pairingRequired && (!/^\d{6}$/.test(pairCode) || !/^\d+$/.test(pairPort) || Number(pairPort) < 1 || Number(pairPort) > 65535)) { rejectConnection("请输入有效的配对端口和六位配对码"); return; }
+    if (!validIp || !validPort(port) || (pairingRequired && (!validPairCode || !validPort(pairPort)))) {
+      setConnectionSubmitted(true);
+      return;
+    }
+    setConnectionSubmitted(false);
     requestReconnect("局域网", () => { connectionRevision.current++; setConnection("lan"); setConnected(false); setConnectionFailure(""); setConnectionStatus(pairingRequired ? "pairing" : "connecting"); go("authorize"); });
   }
   function connectDiscoveredTv(target: SavedTelevision) {
     keyboard.hide(); switchTelevision(target); setError(""); setIp(target.host); setPort(target.port); setPairingRequired(false);
     requestReconnect("局域网", () => { connectionRevision.current++; setConnection("lan"); setConnected(false); setConnectionFailure(""); setConnectionStatus("connecting"); go("authorize"); });
   }
-  function rejectConnection(message: string) { setError(message); if (!connected) { setConnectionStatus("failed"); setConnectionFailure(message); } }
   function disconnectConnection(next: ConnectionStatus = "disconnected") { if (measuring) { setMeasuring(null); setPerformance(previous => ({ ...previous, interrupted: true })); } setPersonalAuthorized(false); connectionRevision.current++; setConnected(false); setConnectionStatus(next); setConnectionFailure(""); }
   function openApp(id: string) { setSelectedApp(id); go("app-detail"); }
   function previewFeedback() {
@@ -899,26 +917,50 @@ export default function Prototype() {
     pendingControl.current = null;
     const source = remoteReturn.current; remoteReturn.current = null;
     if (source) { setPage(source.page); setTab(source.tab); setHistory(source.history); }
-    keyboard.hide(); setPairCode(""); setError("");
+    keyboard.hide(); setPairCode(""); setError(""); setConnectionSubmitted(false);
     if (!connectionInProgress(status)) setConnectionStatus(previous => previous === "searching" ? "disconnected" : previous);
     setSheet(null);
   }
 
   function connectionContent() {
+    const hostError = connectionSubmitted && !validIp;
+    const portError = (!!port || connectionSubmitted) && !validPort(port);
+    const pairPortError = (!!pairPort || connectionSubmitted) && !validPort(pairPort);
+    const pairCodeError = connectionSubmitted && !validPairCode;
     return <div className="qt-connection-compact">
       <p className="qt-target-caption">目标电视  {television?.name ?? "新电视"}</p>
       {(status === "interrupted" || status === "pending") && <Notice warning>{connectionView.hint}</Notice>}
-      <div className="qt-segment" aria-label="查找设备方式">{["自动搜索", "IP 连接"].map(value => <button key={value} aria-pressed={connectionMode === value} onClick={() => { keyboard.hide(); setConnectionMode(value); setPairingRequired(false); setError(""); if (!connected) setConnectionStatus("disconnected"); }}>{value}</button>)}</div>
+      <div className="qt-segment" aria-label="查找设备方式">{["自动搜索", "IP 连接"].map(value => <button key={value} aria-pressed={connectionMode === value} onClick={() => { keyboard.hide(); setConnectionMode(value); setPairingRequired(false); setError(""); setConnectionSubmitted(false); if (!connected) setConnectionStatus("disconnected"); }}>{value}</button>)}</div>
       {connectionMode === "自动搜索" ? <>
         {discovering ? <SearchRadar /> : <>
           <div className="qt-group">{initialTelevisions.map(target => <Row key={target.id} icon={DesktopIcon} title={target.name} detail={`${target.host}:${target.port}`} onClick={() => connectDiscoveredTv(target)} />)}</div>
           <Primary onClick={() => { setDiscovering(true); setSearchAttempt(value => value + 1); }}>重新搜索</Primary>
         </>}
       </> : <>
-        <label className="qt-field">电视 IP 地址<KeyboardInput aria-label="电视 IP 地址" inputMode="decimal" value={ip} onChange={event => setIp(event.target.value)} onBlur={() => keyboard.hide()} /></label>
-        <label className="qt-field">连接端口<KeyboardInput aria-label="连接端口" inputMode="numeric" value={port} onChange={event => setPort(event.target.value)} onBlur={() => keyboard.hide()} /></label>
+        <label className="qt-field">电视 IP 地址
+          <FieldInput aria-label="电视 IP 地址" aria-invalid={hostError || undefined} aria-describedby={hostError ? "tv-ip-error" : undefined}
+            placeholder="输入电视显示的 IP" inputMode="decimal" value={ip} onChange={event => setIp(event.target.value)} onBlur={() => keyboard.hide()} />
+          {hostError && <span className="qt-field-hint" id="tv-ip-error" role="alert">请输入电视显示的 IPv4 地址</span>}
+        </label>
+        <label className="qt-field">连接端口
+          <FieldInput aria-label="连接端口" aria-invalid={portError || undefined} aria-describedby={portError ? "tv-port-error" : undefined}
+            inputMode="numeric" value={port} onChange={event => setPort(event.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => keyboard.hide()} />
+          {portError && <span className="qt-field-hint" id="tv-port-error" role="alert">请输入 1～65535 的端口</span>}
+        </label>
         <button className="qt-text-button" aria-expanded={pairingRequired} onClick={() => { keyboard.hide(); setPairingRequired(!pairingRequired); setError(""); }}>{pairingRequired ? "收起无线调试配对" : "电视要求输入配对码？"}</button>
-        {pairingRequired && <><label className="qt-field">配对端口<KeyboardInput aria-label="配对端口" inputMode="numeric" value={pairPort} onChange={event => setPairPort(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">六位配对码<KeyboardInput aria-label="六位配对码" inputMode="numeric" maxLength={6} value={pairCode} onChange={event => setPairCode(event.target.value.replace(/\D/g, ""))} onBlur={() => keyboard.hide()} /></label><p className="qt-caption">配对端口与连接端口分别填写，以电视显示为准。</p></>}
+        {pairingRequired && <>
+          <label className="qt-field">配对端口
+            <FieldInput aria-label="配对端口" aria-invalid={pairPortError || undefined} aria-describedby={pairPortError ? "tv-pair-port-error" : undefined}
+              inputMode="numeric" value={pairPort} onChange={event => setPairPort(event.target.value.replace(/\D/g, "").slice(0, 5))} onBlur={() => keyboard.hide()} />
+            {pairPortError && <span className="qt-field-hint" id="tv-pair-port-error" role="alert">请输入 1～65535 的端口</span>}
+          </label>
+          <label className="qt-field">六位配对码
+            <FieldInput aria-label="六位配对码" aria-invalid={pairCodeError || undefined} aria-describedby={pairCodeError ? "tv-pair-code-error" : undefined}
+              placeholder="输入电视上显示的配对码" inputMode="numeric" maxLength={6} value={pairCode} onChange={event => setPairCode(event.target.value.replace(/\D/g, ""))} onBlur={() => keyboard.hide()} />
+            {pairCodeError && <span className="qt-field-hint" id="tv-pair-code-error" role="alert">请输入电视显示的六位配对码</span>}
+          </label>
+          <p className="qt-caption">配对端口与连接端口分别填写，以电视显示为准。</p>
+        </>}
         <Primary onClick={submitConnection}>{pairingRequired ? "配对并连接" : "连接电视"}</Primary>
       </>}
       {error && <p className="qt-error" role="alert">{error}</p>}
@@ -1103,7 +1145,7 @@ export default function Prototype() {
       case "personal-child": return <div className="qt-page-body qt-child-page">
         <Primary secondary={childData.linked} onClick={()=>requireConnection(()=>{setChildData({...childData,linked:true});setToast("儿童模式连接已核对");})}>{childData.linked?"重新核对儿童模式连接":"连接儿童模式"}</Primary>
         {childData.linked&&<><div className="qt-group"><Row title="儿童模式" detail="统一控制以下规则">{childToggle("儿童模式",childData.enabled,()=>setChildData({...childData,enabled:!childData.enabled}))}</Row></div>
-        {!childData.verified&&<><KeyboardInput type="password" inputMode="numeric" value={childPin} maxLength={6} placeholder="家长密码（6 位数字）" aria-label="家长密码" onChange={e=>setChildPin(e.target.value)}/><Primary disabled={!/^\d{6}$/.test(childPin)} onClick={()=>{setChildData({...childData,verified:true});setChildPin("");}}>家长验证</Primary></>}
+        {!childData.verified&&<><FieldInput type="password" inputMode="numeric" value={childPin} maxLength={6} placeholder="家长密码（6 位数字）" aria-label="家长密码" onChange={e=>setChildPin(e.target.value)}/><Primary disabled={!/^\d{6}$/.test(childPin)} onClick={()=>{setChildData({...childData,verified:true});setChildPin("");}}>家长验证</Primary></>}
         <div className="qt-group"><Row title="正在观看" value="哔哩哔哩 TV"/><Row title="答题状态" value={childData.quizStatus}/></div><Primary disabled={!childData.enabled||!childData.verified} onClick={()=>setChildData({...childData,quizStatus:"电视正在答题"})}>立即答题</Primary>
         <h2 className="qt-section-title">应用使用规则</h2><div className="qt-group"><Row title="哔哩哔哩 TV"/><Row title="隐藏应用">{childToggle("隐藏应用",childData.hidden,()=>setChildData({...childData,hidden:!childData.hidden}))}</Row><Row title="锁定应用">{childToggle("锁定应用",childData.locked,()=>setChildData({...childData,locked:!childData.locked}))}</Row><Row title="使用时长" value={["不限制","单次限时","循环限时"][childData.mode]} onClick={()=>{setChildTime({mode:childData.mode,minutes:String(childData.minutes),days:childData.days});go("personal-child-time");}}/><Row title="定时答题">{childToggle("定时答题",childData.automatic,()=>setChildData({...childData,automatic:!childData.automatic}))}</Row></div>
         <h2 className="qt-section-title">统一设置</h2><div className="qt-group"><Row title="答题设置" value={`每 ${childData.interval} 分钟`} onClick={()=>{setChildDraft({interval:childData.interval,grade:childData.grade,subjects:childData.subjects,theme:childData.theme,topic:"全部知识点"});go("personal-child-quiz");}}/><Row title="休息屏保" value={["森林","云朵","星空"][childData.rest]} onClick={()=>go("personal-child-rest")}/><Row title="家长密码" value="已设置" onClick={()=>setChildData({...childData,verified:false})}/><Row title="计时服务" value="运行中"/></div></>}
@@ -1122,11 +1164,11 @@ export default function Prototype() {
         {!childData.questions.length&&<Notice>添加题目后，勾选需要使用的题目。</Notice>}<Primary disabled={!childSelected.length} onClick={()=>{setChildData({...childData,selected:childSelected});back();}}>使用所选题目</Primary>
       </div>;
       case "personal-child-editor": return <div className="qt-page-body qt-child-page">
-        <div className="qt-group qt-child-form"><h2>题目</h2><KeyboardTextarea aria-label="题目" value={childEditor.prompt} maxLength={160} placeholder="输入题目" onChange={e=>setChildEditor({...childEditor,prompt:e.target.value})}/></div>
-        <div className="qt-group qt-child-form"><h2>单选项</h2><p>选中一项作为正确答案。</p>{childEditor.choices.map((option,i)=><label className="qt-child-option" key={i}><input type="radio" name="child-answer" aria-label={`${"ABCD"[i]} 为正确答案`} checked={childEditor.answer===i} onChange={()=>setChildEditor({...childEditor,answer:i})}/><span>{"ABCD"[i]}</span><KeyboardInput aria-label={`选项${"ABCD"[i]}`} maxLength={64} value={option} onChange={e=>setChildEditor({...childEditor,choices:childEditor.choices.map((v,n)=>n===i?e.target.value:v)})}/></label>)}</div>
+        <div className="qt-group qt-child-form"><h2>题目</h2><FieldTextarea aria-label="题目" value={childEditor.prompt} maxLength={160} placeholder="输入题目" onChange={e=>setChildEditor({...childEditor,prompt:e.target.value})}/></div>
+        <div className="qt-group qt-child-form"><h2>单选项</h2><p>选中一项作为正确答案。</p>{childEditor.choices.map((option,i)=><label className="qt-child-option" key={i}><input type="radio" name="child-answer" aria-label={`${"ABCD"[i]} 为正确答案`} checked={childEditor.answer===i} onChange={()=>setChildEditor({...childEditor,answer:i})}/><span>{"ABCD"[i]}</span><FieldInput aria-label={`选项${"ABCD"[i]}`} maxLength={64} value={option} onChange={e=>setChildEditor({...childEditor,choices:childEditor.choices.map((v,n)=>n===i?e.target.value:v)})}/></label>)}</div>
         <Primary disabled={!childEditor.prompt.trim()||childEditor.choices.some(v=>!v.trim())||new Set(childEditor.choices.map(v=>v.trim())).size!==4} onClick={()=>{const q={...childEditor,id:childEditor.id||`custom-${Date.now()}`};setChildData({...childData,questions:childEditor.id?childData.questions.map(v=>v.id===q.id?q:v):[...childData.questions,q]});setToast("题目已保存");back();}}>保存题目</Primary>
       </div>;
-      case "personal-child-time": return <div className="qt-page-body qt-child-page"><div className="qt-group qt-child-form"><h2>限时方式</h2><div className="qt-child-grid">{["不限制","单次限时","循环限时"].map((title,mode)=><button className={childTime.mode===mode?"active":""} key={title} onClick={()=>setChildTime({...childTime,mode})}>{title}</button>)}</div><label>使用分钟<KeyboardInput inputMode="numeric" aria-label="使用分钟" value={childTime.minutes} onChange={e=>setChildTime({...childTime,minutes:e.target.value.replace(/\D/g,"").slice(0,4)})}/></label></div>{childTime.mode===2&&<div className="qt-group qt-child-form"><h2>循环日期</h2><div className="qt-child-grid">{[["每天",127],["工作日",31],["周末",96]].map(([label,days])=><button key={label} className={childTime.days===days?"active":""} onClick={()=>setChildTime({...childTime,days:Number(days)})}>{label}</button>)}</div><div className="qt-child-grid">{["周一","周二","周三","周四","周五","周六","周日"].map((label,i)=><button key={label} className={childTime.days&(1<<i)?"active":""} onClick={()=>setChildTime({...childTime,days:childTime.days^(1<<i)})}>{label}</button>)}</div><p>所选日期每天重新计算可用时长。</p></div>}<Primary disabled={!childData.verified||!childTime.days||Number(childTime.minutes)<1||Number(childTime.minutes)>1440} onClick={()=>{setChildData({...childData,...childTime,minutes:Number(childTime.minutes)});back();}}>保存</Primary></div>;
+      case "personal-child-time": return <div className="qt-page-body qt-child-page"><div className="qt-group qt-child-form"><h2>限时方式</h2><div className="qt-child-grid">{["不限制","单次限时","循环限时"].map((title,mode)=><button className={childTime.mode===mode?"active":""} key={title} onClick={()=>setChildTime({...childTime,mode})}>{title}</button>)}</div><label>使用分钟<FieldInput inputMode="numeric" aria-label="使用分钟" value={childTime.minutes} onChange={e=>setChildTime({...childTime,minutes:e.target.value.replace(/\D/g,"").slice(0,4)})}/></label></div>{childTime.mode===2&&<div className="qt-group qt-child-form"><h2>循环日期</h2><div className="qt-child-grid">{[["每天",127],["工作日",31],["周末",96]].map(([label,days])=><button key={label} className={childTime.days===days?"active":""} onClick={()=>setChildTime({...childTime,days:Number(days)})}>{label}</button>)}</div><div className="qt-child-grid">{["周一","周二","周三","周四","周五","周六","周日"].map((label,i)=><button key={label} className={childTime.days&(1<<i)?"active":""} onClick={()=>setChildTime({...childTime,days:childTime.days^(1<<i)})}>{label}</button>)}</div><p>所选日期每天重新计算可用时长。</p></div>}<Primary disabled={!childData.verified||!childTime.days||Number(childTime.minutes)<1||Number(childTime.minutes)>1440} onClick={()=>{setChildData({...childData,...childTime,minutes:Number(childTime.minutes)});back();}}>保存</Primary></div>;
       case "personal-child-rest": return <div className="qt-page-body qt-child-page">{["forest","cloud","space"].map((slug,i)=><button className={`qt-child-rest ${childData.rest===i?"active":""}`} key={slug} disabled={!childData.verified} onClick={()=>{setChildData({...childData,rest:i});back();}}><img src={`/assets/child/${slug}.webp`} alt={["森林","云朵","星空"][i]}/><strong>{["森林","云朵","星空"][i]}{childData.rest===i?"  ✓":""}</strong></button>)}</div>;
       case "personal-wallpaper": return <div className="qt-page-body qt-personal-page">
         {personalPreview()}{personalLibrary(false)}{personalApplyBar()}
@@ -1149,7 +1191,7 @@ export default function Prototype() {
       </div>;
       case "personal-greeting": return <div className="qt-page-body qt-personal-page">
         {personalPreview()}<div className="qt-group"><Row title="显示问候语"><button className="qt-switch" role="switch" aria-label="显示问候语" aria-checked={greetingDraft.greeting} onClick={() => setGreetingDraft(previous => ({ ...previous, greeting: !previous.greeting }))}><span /></button></Row></div>
-        <label className="qt-field">首页显示的文字<KeyboardInput aria-label="首页问候语内容" value={greetingDraft.greetingText} placeholder="输入想在首页显示的文字" onChange={event => setGreetingDraft(previous => ({ ...previous, greetingText: event.target.value }))} onBlur={() => keyboard.hide()} /></label>
+        <label className="qt-field">首页显示的文字<FieldInput aria-label="首页问候语内容" aria-describedby="greeting-hint" value={greetingDraft.greetingText} placeholder="输入自定义问候语" onChange={event => setGreetingDraft(previous => ({ ...previous, greetingText: event.target.value }))} onBlur={() => keyboard.hide()} /><span className="qt-field-hint" id="greeting-hint">留空时按时段自动问候</span></label>
         <div className="qt-group"><Row title="显示头像"><button className="qt-switch" role="switch" aria-label="显示头像" aria-checked={greetingDraft.avatar} disabled={!greetingDraft.avatarImage} onClick={() => setGreetingDraft(previous => ({ ...previous, avatar: !previous.avatar }))}><span /></button></Row></div>
         <input ref={avatarFile} className="qt-file-input" type="file" accept="image/*" aria-label="选择首页头像" onChange={event => { const file = event.target.files?.[0]; if (!file) return; const url = URL.createObjectURL(file); personalObjectUrls.current.push(url); setGreetingDraft(previous => ({ ...previous, avatarImage: url, avatar: true })); event.target.value = ""; }} />
         <Primary secondary onClick={() => avatarFile.current?.click()}><ImageIcon />{greetingDraft.avatarImage ? "更换头像" : "添加头像"}</Primary>
@@ -1229,7 +1271,8 @@ export default function Prototype() {
           <button className="qt-round-action" aria-label={outcomeFilter ? "核对处理名单" : "读取应用列表"} disabled={!connected || busy} onClick={() => setToast(outcomeFilter ? "当前用户的处理结果已核对" : "应用列表已更新")}><ReloadIcon /></button>
           <button className="qt-round-action" aria-label="安装应用" onClick={() => requireConnection(() => setSheet("package"))}><PlusIcon /></button>
         </div></div>
-        {connected && <KeyboardInput aria-label="搜索应用" value={appQuery} placeholder="输入应用名称或包名" onChange={e=>setAppQuery(e.target.value)} onBlur={()=>keyboard.hide()}/>}
+        {!outcomeFilter && <FieldInput aria-label="搜索应用" disabled={!connected} value={appQuery}
+          placeholder={connected ? "搜索应用或包名" : "连接电视后可搜索"} onChange={e=>setAppQuery(e.target.value)} onBlur={()=>keyboard.hide()}/>}
         <ChoiceMenu label="筛选" value={filter} options={["全部","用户应用","预装应用","已停用","已处理"]} change={v=>{setFilter(v);setOutcomeFilter(null);}}/>
         <ChoiceMenu label="排序" value={appOrder} options={["名称","大小","包名"]} change={setAppOrder}/>
         {outcomeFilter && <div className="qt-outcome-filter"><p>{outcomeFilter === "removed" ? "已移除预装" : "已停用"}  {visibleApps.length} 个{!connected && "  上次核对"}</p><button className="qt-text-button" onClick={() => setOutcomeFilter(null)}>查看全部已处理</button></div>}
@@ -1340,8 +1383,8 @@ export default function Prototype() {
         {remoteConnected ? <Primary disabled={remoteCheck === "checking"} onClick={() => { if (remoteCheck === "done") { go("remote-status"); return; } setRemoteCheck("checking"); }}>{remoteCheck === "done" ? "返回远程状态" : remoteCheck === "checking" ? "正在检查" : "已切换移动网络，开始检查"}</Primary> : <Primary disabled={!remoteReady} onClick={startRemoteConnection}>先连接电视</Primary>}
         <Primary secondary onClick={() => { setRemoteCheck("idle"); back(); }}>{remoteCheck === "checking" ? "取消检查" : "稍后检查"}</Primary>
       </div>;
-      case "ai": return <div className="qt-page-body"><div className="qt-ai-heading"><IconBox icon={StarIcon} /><div><h1>一起把电视设置好</h1><p>客厅索尼电视  {aiConfigured ? model : "AI 助手"}</p></div></div><Notice>可协助核对并准备安装。安装、桌面变更和恢复仍需你确认。</Notice><div className="qt-ai-answer"><StarIcon /><div><strong>{aiPlan ? "这是我的建议" : "你想先做什么？"}</strong><p>{aiPlan ? aiQuestion.includes("停用") ? "先查看应用来源与适配资格。已保护或未知的系统组件保持只读；允许停用时保存原启用状态。" : aiQuestion.includes("失败") ? "先检查目标地址与网络互通，再确认电视是否允许调试授权，最后核对设备身份。若内置通道已就绪但 ADB 不可达，继续核对设备绑定、本机接口和手机授权。" : homeInterrupted ? "安装任务已中断。先重新核对结果，再继续未完成的步骤。" : !connected ? "先连接电视并核对身份，再查看这台电视的安装与配置进度。" : configured && !desktop ? "QuietTV 已安装，接下来设为默认桌面，再逐项验证使用效果。" : setupComplete ? "QuietTV 设置已完成，已设为默认桌面，四项使用验证均已通过。可以查看已记录的结果。" : configured ? "配置已经保存，无需重复安装。接下来逐项确认 HOME、重启、待机和重连。" : installed ? "QuietTV 已安装，可直接打开；默认桌面设置可稍后进行。" : "先核对电视身份与安装包，再安装和配置，最后逐项验证使用效果。" : "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。"}</p></div></div><div className="qt-ai-prompts">{[configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证 QuietTV" : installed ? "查看安装结果" : "帮我安装 QuietTV", "这个应用可以停用吗？", "分析连接失败"].map(value => <button key={value} onClick={() => { setAiQuestion(value); setAiPlan(true); }}>{value}<ArrowRightIcon /></button>)}</div><label className="qt-field">你的问题<KeyboardInput aria-label="向 AI 提问" value={aiQuestion} placeholder="例如：帮我配置电视桌面" onChange={event => setAiQuestion(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="协助安装配置" detail="允许读取安装状态并准备官方包"><button type="button" className="qt-switch" role="switch" aria-checked={aiTools} aria-label="协助安装配置" onClick={() => setAiTools(!aiTools)}><span /></button></Row><Primary disabled={!aiQuestion.trim()} onClick={() => { keyboard.hide(); setAiPlan(true); }}>{aiTools ? "生成并准备方案" : "生成建议"}</Primary>{aiPlan && <Primary secondary onClick={() => aiQuestion.includes("停用") ? root("apps") : aiQuestion.includes("失败") ? openConnectionDiagnostics() : openHomeTask()}>{aiQuestion.includes("停用") ? "查看应用" : aiQuestion.includes("失败") ? "打开连接诊断" : homeInterrupted ? "核对安装任务" : !connected ? "返回首页连接电视" : configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证" : installed ? "查看安装结果" : "查看安装计划"}</Primary>}{skillPanel("安装配置")}<Row icon={GearIcon} title="模型设置" onClick={() => go("ai-settings")} /></div>;
-      case "ai-settings": return <div className="qt-page-body"><div className="qt-heading"><h1>你的模型，你来选择</h1><p>基础功能无需 AI，可按需添加模型服务。</p></div><label className="qt-field">服务地址<KeyboardInput aria-label="模型 API 服务地址" value={apiUrl} placeholder="请输入 HTTPS 服务地址" onChange={event => setApiUrl(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">模型名称<KeyboardInput aria-label="模型名称" placeholder="请输入模型名称" value={model} onChange={event => setModel(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="API Key" detail="用于连接模型服务的访问凭据" value="未设置" /><Notice>填写服务地址和模型名称。调用模型前还需完成密钥配置。</Notice>{error && <p className="qt-error" role="alert">{error}</p>}<Primary onClick={() => { keyboard.hide(); if (!/^https:\/\/.+/.test(apiUrl) || !model.trim()) { setError("请填写 HTTPS 服务地址和模型名称"); return; } setError(""); setAiConfigured(true); setSavedAi({apiUrl,model}); setToast("模型设置已保存"); }}>保存配置</Primary><label className="qt-field">Brave Search API Key（选填）<KeyboardInput type="password" aria-label="Brave Search API Key" value={searchKey} placeholder={searchConfigured ? "已保存，填写可更换" : "联网检索需单独配置"} onChange={event => setSearchKey(event.target.value)} onBlur={() => keyboard.hide()} /></label><Notice>搜索凭据仅发送给 Brave Search，模型与搜索均不影响基础安装。</Notice><Primary secondary disabled={!searchKey.trim()} onClick={() => { setSearchConfigured(true); setSearchKey(""); setToast("联网检索凭据已保存"); }}>保存搜索凭据</Primary>{searchConfigured && <button className="qt-text-button" onClick={() => { setSearchConfigured(false); setToast("此手机的联网检索凭据已移除"); }}>移除此手机的搜索凭据</button>}</div>;
+      case "ai": return <div className="qt-page-body"><div className="qt-ai-heading"><IconBox icon={StarIcon} /><div><h1>一起把电视设置好</h1><p>客厅索尼电视  {aiConfigured ? model : "AI 助手"}</p></div></div><Notice>可协助核对并准备安装。安装、桌面变更和恢复仍需你确认。</Notice><div className="qt-ai-answer"><StarIcon /><div><strong>{aiPlan ? "这是我的建议" : "你想先做什么？"}</strong><p>{aiPlan ? aiQuestion.includes("停用") ? "先查看应用来源与适配资格。已保护或未知的系统组件保持只读；允许停用时保存原启用状态。" : aiQuestion.includes("失败") ? "先检查目标地址与网络互通，再确认电视是否允许调试授权，最后核对设备身份。若内置通道已就绪但 ADB 不可达，继续核对设备绑定、本机接口和手机授权。" : homeInterrupted ? "安装任务已中断。先重新核对结果，再继续未完成的步骤。" : !connected ? "先连接电视并核对身份，再查看这台电视的安装与配置进度。" : configured && !desktop ? "QuietTV 已安装，接下来设为默认桌面，再逐项验证使用效果。" : setupComplete ? "QuietTV 设置已完成，已设为默认桌面，四项使用验证均已通过。可以查看已记录的结果。" : configured ? "配置已经保存，无需重复安装。接下来逐项确认 HOME、重启、待机和重连。" : installed ? "QuietTV 已安装，可直接打开；默认桌面设置可稍后进行。" : "先核对电视身份与安装包，再安装和配置，最后逐项验证使用效果。" : "我可以解释安装方案、应用处理的影响，或帮助区分网络与授权问题。"}</p></div></div><div className="qt-ai-prompts">{[configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证 QuietTV" : installed ? "查看安装结果" : "帮我安装 QuietTV", "这个应用可以停用吗？", "分析连接失败"].map(value => <button key={value} onClick={() => { setAiQuestion(value); setAiPlan(true); }}>{value}<ArrowRightIcon /></button>)}</div><label className="qt-field">你的问题<FieldInput aria-label="向 AI 提问" value={aiQuestion} placeholder="例如：帮我配置电视桌面" onChange={event => setAiQuestion(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="协助安装配置" detail="允许读取安装状态并准备官方包"><button type="button" className="qt-switch" role="switch" aria-checked={aiTools} aria-label="协助安装配置" onClick={() => setAiTools(!aiTools)}><span /></button></Row><Primary disabled={!aiQuestion.trim()} onClick={() => { keyboard.hide(); setAiPlan(true); }}>{aiTools ? "生成并准备方案" : "生成建议"}</Primary>{aiPlan && <Primary secondary onClick={() => aiQuestion.includes("停用") ? root("apps") : aiQuestion.includes("失败") ? openConnectionDiagnostics() : openHomeTask()}>{aiQuestion.includes("停用") ? "查看应用" : aiQuestion.includes("失败") ? "打开连接诊断" : homeInterrupted ? "核对安装任务" : !connected ? "返回首页连接电视" : configured && !desktop ? "设为默认桌面" : setupComplete ? "查看设置结果" : configured ? "继续验证" : installed ? "查看安装结果" : "查看安装计划"}</Primary>}{skillPanel("安装配置")}<Row icon={GearIcon} title="模型设置" onClick={() => go("ai-settings")} /></div>;
+      case "ai-settings": return <div className="qt-page-body"><div className="qt-heading"><h1>你的模型，你来选择</h1><p>基础功能无需 AI，可按需添加模型服务。</p></div><label className="qt-field">服务地址<FieldInput aria-label="模型 API 服务地址" value={apiUrl} placeholder="请输入 HTTPS 服务地址" onChange={event => setApiUrl(event.target.value)} onBlur={() => keyboard.hide()} /></label><label className="qt-field">模型名称<FieldInput aria-label="模型名称" placeholder="请输入模型名称" value={model} onChange={event => setModel(event.target.value)} onBlur={() => keyboard.hide()} /></label><Row title="API Key" detail="用于连接模型服务的访问凭据" value="未设置" /><Notice>填写服务地址和模型名称。调用模型前还需完成密钥配置。</Notice>{error && <p className="qt-error" role="alert">{error}</p>}<Primary onClick={() => { keyboard.hide(); if (!/^https:\/\/.+/.test(apiUrl) || !model.trim()) { setError("请填写 HTTPS 服务地址和模型名称"); return; } setError(""); setAiConfigured(true); setSavedAi({apiUrl,model}); setToast("模型设置已保存"); }}>保存配置</Primary><label className="qt-field">Brave Search API Key（选填）<FieldInput type="password" aria-label="Brave Search API Key" value={searchKey} placeholder={searchConfigured ? "已保存，填写可更换" : "联网检索需单独配置"} onChange={event => setSearchKey(event.target.value)} onBlur={() => keyboard.hide()} /></label><Notice>搜索凭据仅发送给 Brave Search，模型与搜索均不影响基础安装。</Notice><Primary secondary disabled={!searchKey.trim()} onClick={() => { setSearchConfigured(true); setSearchKey(""); setToast("联网检索凭据已保存"); }}>保存搜索凭据</Primary>{searchConfigured && <button className="qt-text-button" onClick={() => { setSearchConfigured(false); setToast("此手机的联网检索凭据已移除"); }}>移除此手机的搜索凭据</button>}</div>;
       case "remote-control": return <div className="qt-page-body"><p className="qt-remote-feedback" role="status">{remoteKey}</p><div className="qt-dpad">{[{ name: "上", icon: ArrowUpIcon, pos: "up" }, { name: "左", icon: ArrowLeftIcon, pos: "left" }, { name: "确定", icon: CheckIcon, pos: "center" }, { name: "右", icon: ArrowRightIcon, pos: "right" }, { name: "下", icon: ArrowDownIcon, pos: "down" }].map(({ name, icon: Icon, pos }) => <button className={pos} aria-label={name} key={name} onClick={() => setRemoteKey(`已发送：${name}`)}><Icon /></button>)}</div><div className="qt-remote-buttons">{[{ name: "返回", icon: ArrowLeftIcon }, { name: "HOME", icon: HomeIcon }, { name: "菜单", icon: HamburgerMenuIcon }].map(({ name, icon: Icon }) => <button key={name} onClick={() => setRemoteKey(`已发送：${name}`)}><Icon /><span>{name}</span></button>)}</div><button className="qt-touchpad" aria-label="遥控触控板" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);e.currentTarget.dataset.start=[e.clientX,e.clientY].join(",");}} onPointerUp={e=>{const [x,y]=(e.currentTarget.dataset.start||"0,0").split(",").map(Number);const dx=e.clientX-x,dy=e.clientY-y;setRemoteKey("已发送  "+(Math.hypot(dx,dy)<10?"确定":Math.abs(dx)>Math.abs(dy)?dx<0?"左":"右":dy<0?"上":"下"));}}>触控板</button>
         {["音量 −","音量 +","上一频道","下一频道","电视设置"].map(k=><Row key={k} title={k} onClick={()=>setRemoteKey("已发送  "+k)}/>)}<Row title="电源" onClick={()=>setSheet("power")}/><Row title="输入文字" onClick={()=>setSheet("input")}/><Row title="数字键盘" onClick={()=>setShowNumbers(!showNumbers)}/>{showNumbers && <div className="qt-remote-buttons">{[1,2,3,4,5,6,7,8,9,0].map(n=><button key={n} onClick={()=>setRemoteKey("已发送  "+n)}>{n}</button>)}</div>}</div>;
       case "screenshot": return <div className="qt-page-body"><div className="qt-heading"><h1>电视画面预览</h1><p>索尼电视  1920 × 1080</p></div><img className="qt-file-preview" src="/assets/quiettv/sony-home.png" alt="索尼电视桌面截图" /><Primary onClick={() => setToast("电视画面已刷新")}><ReloadIcon />刷新画面</Primary><Primary secondary onClick={() => { setTransfers(previous => ["电视截图.png  保存到手机", ...previous]); setToast("电视截图已保存到手机"); }}><DownloadIcon />保存到手机</Primary></div>;
@@ -1383,8 +1426,9 @@ export default function Prototype() {
         ].map(([title, answer], index) => <div key={title}><button className="qt-row" aria-expanded={helpTopic === title} aria-controls={`qt-help-answer-${index}`} onClick={() => setHelpTopic(helpTopic === title ? null : title)}><span className="qt-row-copy"><strong>{title}</strong></span><ChevronRightIcon className="qt-chevron" /></button>{helpTopic === title && <p className="qt-help-answer" id={`qt-help-answer-${index}`}>{answer}</p>}</div>)}</div>
         <button className="qt-text-button" onClick={() => openAdbGuide("enable")}>查看电视 ADB 开启指引</button>
         <h2 className="qt-section-title">问题反馈</h2>
-        <label className="qt-field">问题描述<KeyboardTextarea aria-label="问题描述" value={feedback} maxLength={1200} placeholder="你做了什么、遇到什么问题、希望有什么结果？" onChange={event => { setFeedback(event.target.value); setError(""); }} onBlur={() => keyboard.hide()} /></label>
-        {error && <p className="qt-error" role="alert">{error}</p>}
+        <label className="qt-field">问题描述<FieldTextarea aria-label="问题描述" aria-invalid={!!error || undefined} aria-describedby={error ? "feedback-field-error" : undefined} value={feedback} maxLength={1200} placeholder="你做了什么、遇到什么问题、希望有什么结果？" onChange={event => { setFeedback(event.target.value); setError(""); }} onBlur={() => keyboard.hide()} />
+          {error && <span className="qt-field-hint" id="feedback-field-error" role="alert">{error}</span>}
+        </label>
         <div className="qt-group"><Row title="附上电视型号与系统" detail="仅附上次读取的信息，不含地址与授权凭据"><button className="qt-switch" role="switch" aria-label="附上电视型号与系统" aria-checked={includeDevice} onClick={() => setIncludeDevice(!includeDevice)}><span /></button></Row></div>
         <Primary onClick={previewFeedback}>预览反馈内容</Primary>
         <Notice>先预览并保存反馈文本，再自行分享。请勿填写密码、配对码或其他私人信息。</Notice>
@@ -1444,7 +1488,7 @@ export default function Prototype() {
     <BottomSheet open={sheet==="input"||sheet==="memo"} title={sheet==="memo"?"新建备忘录":"输入文字"} snap={0.5} onOpenChange={open=>{
       if(open)return;keyboard.hide();if(!textDraft)setSheet(null);else ask({title:"放弃编辑？",label:"放弃修改",detail:"尚未保存的内容将丢失。",action:()=>{setTextDraft("");setSheet(null);}});
     }}>
-      <KeyboardInput aria-label="内容" value={textDraft} maxLength={200} onChange={e=>setTextDraft(e.target.value)} onBlur={()=>keyboard.hide()}/>
+      <FieldInput aria-label="内容" value={textDraft} maxLength={200} onChange={e=>setTextDraft(e.target.value)} onBlur={()=>keyboard.hide()}/>
       <Primary disabled={!textDraft.trim()} onClick={()=>{keyboard.hide();if(sheet==="memo")setNotes(p=>({...p,[deviceId]:[...(p[deviceId]||[]),textDraft]}));setToast(sheet==="memo"?"已保存":"已发送");setTextDraft("");setSheet(null);}}>{sheet==="memo"?"保存":"发送"}</Primary>
     </BottomSheet>
     {toast && <div className="qt-toast" role="status" style={{ bottom: bottomInset + (keyboard.visible ? 16 : 90) }}>{toast}</div>}
@@ -1533,7 +1577,7 @@ export default function Prototype() {
       <button className="qt-text-button" onClick={() => setSheet(null)}>关闭</button>
     </BottomSheet>
     <BottomSheet open={sheet === "device-name"} onOpenChange={open => { if (!open) { keyboard.hide(); setSheet("devices"); } }} title="备注名称" snap={0.5}>
-      <label className="qt-field qt-television-name">电视备注<KeyboardInput aria-label="电视备注" maxLength={40} value={televisionNameDraft} onChange={event => setTelevisionNameDraft(event.target.value)} onBlur={() => keyboard.hide()} /></label>
+      <label className="qt-field qt-television-name">电视备注<FieldInput aria-label="电视备注" maxLength={40} value={televisionNameDraft} onChange={event => setTelevisionNameDraft(event.target.value)} onBlur={() => keyboard.hide()} /></label>
       <button className="qt-button" disabled={!televisionNameDraft.trim()} onPointerDown={event => event.preventDefault()} onClick={() => { keyboard.hide(); setTelevisions(items => items.map(item => item.id === renameTelevision ? { ...item, name: televisionNameDraft.trim() } : item)); setSheet("devices"); }}>保存备注</button>
       <button className="qt-text-button" onClick={() => { keyboard.hide(); setSheet("devices"); }}>取消</button>
     </BottomSheet>

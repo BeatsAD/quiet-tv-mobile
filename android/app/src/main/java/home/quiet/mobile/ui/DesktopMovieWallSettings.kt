@@ -98,14 +98,14 @@ internal fun MovieWallSourceScreen(frame: TvBridgeFrame, model: AssistantViewMod
 
     if (form) {
         QtField(if (smb) "共享地址" else "服务器地址", address, { address = it.take(1024) },
-            if (smb) "smb://NAS/Movies" else "", framed = true)
+            if (smb) "smb://NAS/Movies" else "")
         if (!plex) {
             QtGap(QtSpacing.Related)
-            QtField(if (smb) "账号（访客留空）" else "账号", username, { username = it.take(256) }, framed = true)
+            QtField(if (smb) "账号（访客留空）" else "账号", username, { username = it.take(256) })
         }
         QtGap(QtSpacing.Related)
         QtField(if (plex) "访问令牌" else "密码", secret, { secret = it.take(if (plex) 2048 else 512) },
-            if (provider == "feiniu") "未设置时留空" else "", framed = true, transformation = PasswordVisualTransformation())
+            if (provider == "feiniu") "未设置时留空" else "", transformation = PasswordVisualTransformation())
         QtGap()
         QtButton(if (smb) "同步海报" else "连接", enabled = canConnect) {
             model.bridgeConnectMovieWall(provider, address.trim(), if (plex) "" else username.trim(), secret) {
