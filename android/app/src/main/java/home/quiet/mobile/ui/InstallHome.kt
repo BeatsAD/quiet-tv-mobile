@@ -208,7 +208,7 @@ import home.quiet.mobile.task.*
                         .padding(QtSpacing.Content),
                     verticalArrangement = Arrangement.spacedBy(QtSpacing.Related),
                 ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically) {
                         QtIcon(icon, size = 24.dp)
                         if (destination == "power") {
                             Spacer(Modifier.weight(1f))
@@ -221,7 +221,7 @@ import home.quiet.mobile.task.*
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable(enabled = !state.busy, role = Role.Button) { control("power-menu") }
                                     .semantics { contentDescription = "电源选项" }
-                                    .padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Inline),
+                                    .padding(horizontal = QtSpacing.Text),
                             )
                         }
                     }
@@ -271,8 +271,8 @@ import home.quiet.mobile.task.*
                 )
             } else {
                 Box(
-                    Modifier.offset(x = pictureWidth * .063f, y = pictureHeight * .114f)
-                        .width(pictureWidth * .874f).height(pictureHeight * .741f)
+                    Modifier.offset(x = pictureWidth * .061f, y = pictureHeight * .110f)
+                        .width(pictureWidth * .878f).height(pictureHeight * .754f)
                         .background(TvPreviewColors.ScreenMask)
                         .padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related),
                     contentAlignment = Alignment.Center,

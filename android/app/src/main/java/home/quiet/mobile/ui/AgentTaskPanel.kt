@@ -26,7 +26,7 @@ import home.quiet.mobile.task.*
     }
     QtGap(QtSpacing.Related)
     if(state.ai.config==null || !state.ai.hasKey) {
-        QtNotice("AI 为可选能力，可在工具页配置模型。当前安装与管理流程无需 AI。")
+        QtNotice("AI 为可选能力，可在“我的”中配置模型。当前安装与管理流程无需 AI。")
     } else {
         QtTextButton(if(state.ai.busy)"正在研究解决办法" else "AI ${skill.title}",enabled=!state.busy && !state.ai.busy && !state.ai.saving) {request(false)}
     }

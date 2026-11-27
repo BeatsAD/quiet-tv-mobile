@@ -74,7 +74,7 @@ internal fun TvWeatherSettingsScreen(state: AssistantState, model: AssistantView
     }
     QtGap(QtSpacing.Section)
     QtGroup {
-        QtRow("动态天气资源", detail = "下载、更新或卸载电视动态天气渲染资源", icon = Glyph.Sun, last = true, onClick = { go("general-components") })
+        QtRow("动态天气资源", icon = Glyph.Sun, last = true, onClick = { go("general-components") })
     }
 }
 
