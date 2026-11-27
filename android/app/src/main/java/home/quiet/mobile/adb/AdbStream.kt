@@ -16,10 +16,14 @@ internal class AdbStream(private val local: Int, private val remote: Int, privat
     private var closed = false
     private var pendingBytes = 0
     private var stale = 0
+    private var staleCloses = 0
     private fun next(): AdbPacket {
         while (true) {
             val p = receive()
-            if (p.arg1 in 1 until local && p.command in setOf(AdbPacket.CLSE, AdbPacket.WRTE, AdbPacket.OKAY)) {
+            if (p.arg1 in 1 until local && p.command == AdbPacket.CLSE) {
+                require(++staleCloses <= 4096) { "ADB 过期流响应过多" }; continue
+            }
+            if (p.arg1 in 1 until local && p.command in setOf(AdbPacket.WRTE, AdbPacket.OKAY)) {
                 require(++stale <= 16) { "ADB 过期流响应过多" }; continue
             }
             require(p.arg1 == local && (p.arg0 == remote || p.command == AdbPacket.CLSE && p.arg0 == 0)) { "ADB 数据流标识不匹配" }

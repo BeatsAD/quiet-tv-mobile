@@ -1,5 +1,7 @@
 package home.quiet.mobile
 
+import home.quiet.mobile.adb.AdbPacket
+import home.quiet.mobile.adb.AdbStream
 import home.quiet.mobile.personal.TvBridgeFrame
 import home.quiet.mobile.personal.TvBridgeSession
 import org.json.JSONArray
@@ -68,5 +70,18 @@ class TvBridgeProtocolTest {
         assertEquals(35, merged.int("appearance", "homeBlur"))
         assertEquals(listOf("app.a", "app.b"), merged.list("dock", "dockApps"))
         assertTrue(merged.bool("child", "childEnabled"))
+    }
+
+    @Test fun adbStreamIgnoresLargeBurstOfStaleCloseEchoesFromPreviousLargeStream() {
+        val incoming = ArrayDeque<AdbPacket>().apply {
+            repeat(90) { addLast(AdbPacket(AdbPacket.CLSE, 0, 1)) }
+            addLast(AdbPacket(AdbPacket.WRTE, 7, 2, "ok".toByteArray()))
+            addLast(AdbPacket(AdbPacket.CLSE, 7, 2))
+        }
+        val sent = mutableListOf<AdbPacket>()
+        val stream = AdbStream(local = 2, remote = 7, maxPayload = 4096, send = { sent.add(it) }, receive = { incoming.removeFirst() })
+        val text = stream.input.readBytes().toString(Charsets.UTF_8)
+        assertEquals("ok", text)
+        assertEquals(1, sent.count { it.command == AdbPacket.OKAY })
     }
 }

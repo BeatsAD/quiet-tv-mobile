@@ -359,9 +359,9 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
                         }
                         if (bitmap != null) Image(bitmap.asImageBitmap(), name, Modifier.fillMaxWidth().height(130.dp))
                     }
-                    QtRow(name, value = if (child.optInt("restTheme") == i) "已选择" else null, last = true, enabled = allowed) {
+                    QtRow(name, value = if (child.optInt("restTheme") == i) "已选择" else null, last = true, enabled = allowed, onClick = {
                         save("child", "restTheme", i, "root")
-                    }
+                    })
                 }
             }
         }

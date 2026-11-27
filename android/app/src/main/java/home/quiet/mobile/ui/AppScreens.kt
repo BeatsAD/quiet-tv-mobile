@@ -126,20 +126,20 @@ import kotlinx.coroutines.withContext
         val hidden = bridgeApp?.optBoolean("hidden", false) == true
         QtGap(QtSpacing.Section); QtSection("QuietTV 2.1.1 桌面设置"); QtGap(QtSpacing.Text)
         QtGroup {
-            QtRow("重命名应用", value = bridgeApp?.optString("customName").orEmpty().ifBlank { "默认名称" }, enabled = !syncing) { renameSheet = true }
-            QtRow(if (inDock) "从首页 Dock 移出" else "添加到首页 Dock", enabled = !syncing) {
+            QtRow("重命名应用", value = bridgeApp?.optString("customName").orEmpty().ifBlank { "默认名称" }, enabled = !syncing, onClick = { renameSheet = true })
+            QtRow(if (inDock) "从首页 Dock 移出" else "添加到首页 Dock", enabled = !syncing, onClick = {
                 model.bridgeApply("apps", if (inDock) "dockRemove" else "dockAdd", pkg, fullRefresh = true)
-            }
-            QtRow(if (hidden) "在桌面恢复显示" else "在桌面隐藏应用", enabled = !syncing) {
+            })
+            QtRow(if (hidden) "在桌面恢复显示" else "在桌面隐藏应用", enabled = !syncing, onClick = {
                 model.bridgeApply("apps", if (hidden) "show" else "hide", pkg, fullRefresh = true)
-            }
-            QtRow("设为开机自启应用", enabled = !syncing) {
+            })
+            QtRow("设为开机自启应用", enabled = !syncing, onClick = {
                 model.bridgeApply("apps", "boot", pkg, fullRefresh = true)
-            }
-            QtRow("上传自定义封面", enabled = !syncing) { coverPicker.launch(arrayOf("image/*")) }
-            QtRow("恢复默认封面", last = true, enabled = !syncing) {
+            })
+            QtRow("上传自定义封面", enabled = !syncing, onClick = { coverPicker.launch(arrayOf("image/*")) })
+            QtRow("恢复默认封面", last = true, enabled = !syncing, onClick = {
                 model.bridgeApply("apps", "restoreCover", pkg, fullRefresh = true)
-            }
+            })
         }
     }
     if (renameSheet) QtSheet("重命名应用", "留空将恢复应用原始名称。", { renameSheet = false }) {

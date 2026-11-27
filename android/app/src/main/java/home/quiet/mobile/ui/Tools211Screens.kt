@@ -38,9 +38,12 @@ internal fun TvWeatherSettingsScreen(state: AssistantState, model: AssistantView
     val w = frame.domain("weather")
     val info = frame.domain("weatherInfo")
     val syncing = bridge.syncing
+    val cityLabel = w.optString("city").ifBlank { info.optString("locatedCity") }.ifBlank { "自动定位" }
+    val weatherLabel = info.optString("weatherText").ifBlank { info.optString("weatherSceneLabel") }.ifBlank { "未读取" }
+    val sourceDetail = info.optString("weatherSource").takeIf(String::isNotBlank)?.let { "来源  $it" }
     QtGroup {
-        QtRow("当前位置", value = w.optString("city", "尚未选择"))
-        QtRow("当前天气", value = "${info.optString("condition", "未读取")} ${info.optString("temperature", "")}".trim())
+        QtRow("当前位置", value = cityLabel)
+        QtRow("当前天气", detail = sourceDetail, value = weatherLabel)
         QtRow("自动定位", last = true, trailing = {
             QtSwitch(w.optBoolean("autoLocation", true), "自动定位", !syncing) { model.bridgeApply("weather", "autoLocation", it) }
         })
@@ -56,9 +59,9 @@ internal fun TvWeatherSettingsScreen(state: AssistantState, model: AssistantView
         QtGap(QtSpacing.Related)
         QtGroup {
             bridge.weatherPlaces.take(12).forEachIndexed { idx, place ->
-                QtRow(place.optString("name"), detail = place.optString("area"), last = idx == minOf(bridge.weatherPlaces.size, 12) - 1, enabled = !syncing) {
+                QtRow(place.optString("name"), detail = place.optString("area"), last = idx == minOf(bridge.weatherPlaces.size, 12) - 1, enabled = !syncing, onClick = {
                     model.bridgeApply("weather", "cityCode", place.optString("code"), fullRefresh = true)
-                }
+                })
             }
         }
     }
@@ -73,7 +76,7 @@ internal fun TvWeatherSettingsScreen(state: AssistantState, model: AssistantView
     }
     QtGap(QtSpacing.Section)
     QtGroup {
-        QtRow("动态天气资源", detail = "下载、更新或卸载电视动态天气渲染资源", icon = Glyph.Sun, last = true) { go("general-components") }
+        QtRow("动态天气资源", detail = "下载、更新或卸载电视动态天气渲染资源", icon = Glyph.Sun, last = true, onClick = { go("general-components") })
     }
 }
 
@@ -198,9 +201,9 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
     QtSection("开机去向"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("当前开机进入", value = boot.optString("bootLabel", "QuietTV 首页"), icon = Glyph.Home)
-        QtRow("恢复默认进入 QuietTV 首页", last = true, enabled = !syncing) {
+        QtRow("恢复默认进入 QuietTV 首页", last = true, enabled = !syncing, onClick = {
             model.bridgeApply("boot", "target", "", fullRefresh = true)
-        }
+        })
     }
 
     QtGap(QtSpacing.Section); QtSection("信号源配置"); QtGap(QtSpacing.Text)
@@ -211,8 +214,8 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
                 model.bridgeApply("inputs", "autoBoot", it)
             }
         })
-        QtRow("重新检测信号源", icon = Glyph.Refresh, enabled = !syncing) { model.bridgeApply("inputs", "rescan", true, fullRefresh = true) }
-        QtRow("在电视打开当前信号源", icon = Glyph.Tv, last = true, enabled = !syncing) { model.bridgeApply("quick", "run", "source") }
+        QtRow("重新检测信号源", icon = Glyph.Refresh, enabled = !syncing, onClick = { model.bridgeApply("inputs", "rescan", true, fullRefresh = true) })
+        QtRow("在电视打开当前信号源", icon = Glyph.Tv, last = true, enabled = !syncing, onClick = { model.bridgeApply("quick", "run", "source") })
     }
 
     if (bootAds.length() > 0) {
@@ -220,12 +223,12 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
         val status = bootAds.optString("status", "未检测")
         QtGroup {
             QtRow("开机广告状态", detail = bootAds.optString("summary", ""), value = status, icon = Glyph.Tv)
-            QtRow("重新检测开机广告", icon = Glyph.Refresh, enabled = !syncing) { model.bridgeApply("bootAds", "refresh", true, fullRefresh = true) }
+            QtRow("重新检测开机广告", icon = Glyph.Refresh, enabled = !syncing, onClick = { model.bridgeApply("bootAds", "refresh", true, fullRefresh = true) })
             if (bootAds.optBoolean("canDisable", false)) {
-                QtRow("关闭开机广告", enabled = !syncing) { model.bridgeApply("bootAds", "disable", true, fullRefresh = true) }
+                QtRow("关闭开机广告", enabled = !syncing, onClick = { model.bridgeApply("bootAds", "disable", true, fullRefresh = true) })
             }
             if (bootAds.optBoolean("canRestore", false)) {
-                QtRow("恢复原广告设置", last = true, enabled = !syncing) { model.bridgeApply("bootAds", "restore", true, fullRefresh = true) }
+                QtRow("恢复原广告设置", last = true, enabled = !syncing, onClick = { model.bridgeApply("bootAds", "restore", true, fullRefresh = true) })
             }
         }
     }
@@ -234,10 +237,10 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
         QtGap(QtSpacing.Section); QtSection("电视原设置入口"); QtGap(QtSpacing.Text)
         val confirmation = sysSettings.optString("confirmation", "")
         QtGroup {
-            QtRow("打开电视原设置", icon = Glyph.Settings, enabled = !syncing) { model.bridgeApply("systemSettings", "open", true) }
-            QtRow("尝试其他打开方式", last = confirmation.isBlank(), enabled = !syncing) { model.bridgeApply("systemSettings", "next", true) }
+            QtRow("打开电视原设置", icon = Glyph.Settings, enabled = !syncing, onClick = { model.bridgeApply("systemSettings", "open", true) })
+            QtRow("尝试其他打开方式", last = confirmation.isBlank(), enabled = !syncing, onClick = { model.bridgeApply("systemSettings", "next", true) })
             if (confirmation.isNotBlank()) {
-                QtRow("已正常打开，记住此方式", last = true, enabled = !syncing) { model.bridgeApply("systemSettings", "remember", confirmation) }
+                QtRow("已正常打开，记住此方式", last = true, enabled = !syncing, onClick = { model.bridgeApply("systemSettings", "remember", confirmation) })
             }
         }
     }

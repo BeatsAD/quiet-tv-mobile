@@ -403,22 +403,24 @@ class TvBridgeClient(
             append("Content-Length: ").append(total).append("\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.UTF_8)
-        adb.openTcp(session.port, session.host).use { stream ->
-            stream.output.write(header)
-            file.inputStream().use { input ->
-                val buf = ByteArray(32768)
-                var sent = 0L
-                while (true) {
-                    check()
-                    val n = input.read(buf)
-                    if (n == -1) break
-                    stream.output.write(buf, 0, n)
-                    sent += n
-                    onProgress(sent, total)
+        return synchronized(adb) {
+            adb.openTcp(session.port, session.host).use { stream ->
+                stream.output.write(header)
+                file.inputStream().use { input ->
+                    val buf = ByteArray(32768)
+                    var sent = 0L
+                    while (true) {
+                        check()
+                        val n = input.read(buf)
+                        if (n == -1) break
+                        stream.output.write(buf, 0, n)
+                        sent += n
+                        onProgress(sent, total)
+                    }
                 }
+                stream.output.flush()
+                parseHttpResponse(stream.input, 2 * 1024 * 1024, check)
             }
-            stream.output.flush()
-            return parseHttpResponse(stream.input, 2 * 1024 * 1024, check)
         }
     }
 
@@ -443,11 +445,13 @@ class TvBridgeClient(
             }
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.UTF_8)
-        adb.openTcp(session.port, session.host).use { stream ->
-            stream.output.write(header)
-            if (body != null) stream.output.write(body)
-            stream.output.flush()
-            return parseHttpResponse(stream.input, 16 * 1024 * 1024, check)
+        val payload = if (body != null) header + body else header
+        return synchronized(adb) {
+            adb.openTcp(session.port, session.host).use { stream ->
+                stream.output.write(payload)
+                stream.output.flush()
+                parseHttpResponse(stream.input, 16 * 1024 * 1024, check)
+            }
         }
     }
 

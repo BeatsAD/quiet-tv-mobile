@@ -64,9 +64,13 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         val id = nextId++
         send(AdbPacket(AdbPacket.OPEN, id, 0, "$service\u0000".toByteArray()))
         var latePackets = 0
+        var lateCloses = 0
         while (true) {
             val p = receive()
-            if (p.arg1 in 1 until id && p.command in setOf(AdbPacket.CLSE, AdbPacket.WRTE, AdbPacket.OKAY)) {
+            if (p.arg1 in 1 until id && p.command == AdbPacket.CLSE) {
+                require(++lateCloses <= 4096) { "ADB 过期流响应过多" }; continue
+            }
+            if (p.arg1 in 1 until id && p.command in setOf(AdbPacket.WRTE, AdbPacket.OKAY)) {
                 require(++latePackets <= 16) { "ADB 过期流响应过多" }; continue
             }
             require(p.arg1 == id) { "ADB 会话标识不匹配" }

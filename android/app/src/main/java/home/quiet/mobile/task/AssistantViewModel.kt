@@ -497,7 +497,8 @@ class AssistantViewModel internal constructor(application: Application, private 
                     mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "刷新失败")) }
                 }
             } catch (e: Exception) {
-                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "刷新未完成")) }
+                val friendly = bridgeErrorMessage(e, "刷新未完成")
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = friendly)) }
             }
         }
     }
@@ -534,9 +535,16 @@ class AssistantViewModel internal constructor(application: Application, private 
                     mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "设置未保存"), error = e.message) }
                 }
             } catch (e: Exception) {
-                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "设置同步失败"), error = e.message) }
+                val friendly = bridgeErrorMessage(e, "设置同步失败")
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = friendly), error = friendly) }
             }
         }
+    }
+    private fun bridgeErrorMessage(e: Exception, fallback: String): String {
+        val raw = e.message.orEmpty()
+        return if (e is IOException && (raw.contains("Broken pipe", true) || raw.contains("reset", true) || raw.contains("closed", true) || raw.contains("EOF", true))) {
+            "电视连接已中断，请重新连接后重试"
+        } else raw.ifBlank { fallback }
     }
     fun bridgeParent(action: String, pin: String = "", newPin: String = "", onSuccess: () -> Unit = {}) {
         val bridge = tvBridgeClient ?: return
@@ -649,9 +657,11 @@ class AssistantViewModel internal constructor(application: Application, private 
         val key = "${bridge.session.token.take(8)}:$relativePath"
         bridgeImageCache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
-            runCatching { bridge.fetchBytes(relativePath) }.getOrNull()?.also { bytes ->
-                if (bytes.size in 1..4 * 1024 * 1024) bridgeImageCache.put(key, bytes)
-            }
+            runCatching { bridge.fetchBytes(relativePath) }
+                .onFailure { android.util.Log.w("QuietTvBridge", "image $relativePath failed: ${it.javaClass.simpleName}: ${it.message}") }
+                .getOrNull()?.also { bytes ->
+                    if (bytes.size in 1..4 * 1024 * 1024) bridgeImageCache.put(key, bytes)
+                }
         }
     }
     private fun childKey(device: DeviceSnapshot) = "child-binding:${device.key}:${device.user}"

@@ -122,9 +122,9 @@ import java.io.File
                 if (folderName.isNotBlank()) Text("当前位置  $folderName", fontSize = 12.sp, color = c.muted)
                 if (parentId.isNotBlank()) {
                     QtGap(QtSpacing.Text)
-                    QtRow("返回上一级", icon = Glyph.Up, last = true, enabled = !syncing) {
+                    QtRow("返回上一级", icon = Glyph.Up, last = true, enabled = !syncing, onClick = {
                         model.bridgeApply("files", "browse", org.json.JSONObject().put("source", browseSource).put("id", parentId), fullRefresh = true)
-                    }
+                    })
                 }
                 val entries = filesDomain.optJSONArray("browseEntries")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
                 QtGap(QtSpacing.Related)

@@ -55,8 +55,9 @@ internal fun BridgeImage(
     contentScale: ContentScale = ContentScale.Crop,
     fallback: @Composable BoxScope.() -> Unit = { QtIcon(Glyph.Image, color = Color.White) },
 ) {
-    val bitmap by produceState<android.graphics.Bitmap?>(null, path) {
-        value = if (path.isBlank()) null else {
+    val token = model.state.collectAsState().value.tvBridge.session?.token.orEmpty()
+    val bitmap by produceState<android.graphics.Bitmap?>(null, path, token) {
+        value = if (path.isBlank() || token.isBlank()) null else {
             val bytes = model.bridgeFetchImage(path)
             if (bytes != null) withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() }
             else null
@@ -160,9 +161,9 @@ internal fun Personal211Hub(
                 QtGap(QtSpacing.Related)
                 val childOn = frame.bool("child", "childEnabled")
                 QtGroup {
-                    QtRow("儿童模式", detail = "使用时长、六科答题与家长控制", value = if (childOn) "已开启" else "未开启", icon = Glyph.Lock, color = Color(0xFF34C759), last = true) {
+                    QtRow("儿童模式", detail = "使用时长、六科答题与家长控制", value = if (childOn) "已开启" else "未开启", icon = Glyph.Lock, color = Color(0xFF34C759), last = true, onClick = {
                         go("personal-child")
-                    }
+                    })
                 }
                 QtGap(QtSpacing.Related)
                 // 7-category pill bar aligned with QuietTV 2.1.1
@@ -261,13 +262,16 @@ private fun LiveTvPreviewCard(frame: TvBridgeFrame, model: AssistantViewModel, t
             }
             Spacer(Modifier.weight(1f))
             val weatherInfo = frame.domain("weatherInfo")
-            val temp = weatherInfo.optString("temperature", "")
-            Text(if (temp.isNotBlank()) "${weatherInfo.optString("city")} $temp" else frame.metadata.optJSONObject("device")?.optString("version").orEmpty().let { if (it.isNotBlank()) "QuietTV $it" else "" },
-                fontSize = 12.sp, color = c.muted)
+            val weatherSummary = weatherInfo.optString("weatherText", "").ifBlank {
+                val temp = weatherInfo.optString("temperature", "")
+                if (temp.isNotBlank()) "${weatherInfo.optString("city")} $temp".trim() else ""
+            }
+            Text(weatherSummary.ifBlank { frame.metadata.optJSONObject("device")?.optString("version").orEmpty().let { if (it.isNotBlank()) "QuietTV $it" else "" } },
+                fontSize = 12.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).border(1.5.dp, c.line, RoundedCornerShape(12.dp)).background(Color(0xFF0A111D))) {
             val w = maxWidth; val h = maxHeight
-            BridgeImage(previewPath, model, Modifier.fillMaxSize().blur((blur / 8f).dp))
+            BridgeImage(previewPath, model, Modifier.fillMaxSize().blur((blur / 8f).dp), fallback = {})
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = ((100 - brightness) / 100f).coerceIn(0f, 0.85f))))
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x28000000), Color.Transparent, Color(0x90000000)))))
             if (tab == "saver") {
@@ -283,7 +287,8 @@ private fun LiveTvPreviewCard(frame: TvBridgeFrame, model: AssistantViewModel, t
                     }
                     if (frame.bool("screensaver", "saverWeather")) {
                         val wi = frame.domain("weatherInfo")
-                        Text("${wi.optString("condition", "天气")} ${wi.optString("temperature", "")}".trim(), fontSize = 11.sp, color = Color.White)
+                        val wText = wi.optString("weatherText", "").ifBlank { "${wi.optString("condition", "天气")} ${wi.optString("temperature", "")}".trim() }
+                        Text(wText, fontSize = 11.sp, color = Color.White)
                     }
                     Text(saverModeLabel(saverMode), fontSize = 10.sp, color = Color(0xB8FFFFFF))
                 }
@@ -337,7 +342,10 @@ private fun LiveTvPreviewCard(frame: TvBridgeFrame, model: AssistantViewModel, t
                 if (frame.bool("appearance", "homeApps", true)) {
                     val dockIds = frame.list("dock", "dockApps")
                     val appMap = frame.homeApps().associateBy { it.optString("id") }
-                    val shown = dockIds.take(minOf(frame.int("dock", "dockLimit", 5), 6)).map { appMap[it]?.optString("name") ?: it.substringAfterLast('.') }
+                    val shown = dockIds.take(minOf(frame.int("dock", "dockLimit", 5), 6)).map { id ->
+                        val app = appMap[id]
+                        (app?.optString("name") ?: id.substringAfterLast('.')) to (app?.optString("cover").orEmpty().ifBlank { app?.optString("icon").orEmpty() })
+                    }
                     Row(
                         Modifier.align(Alignment.BottomCenter).padding(bottom = h * 0.08f)
                             .clip(RoundedCornerShape(10.dp))
@@ -345,9 +353,16 @@ private fun LiveTvPreviewCard(frame: TvBridgeFrame, model: AssistantViewModel, t
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        (if (shown.isNotEmpty()) shown else listOf("应用 1", "应用 2", "应用 3", "应用 4")).forEach { name ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(36.dp)) {
-                                Box(Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x55FFFFFF)))
+                        val items = if (shown.isNotEmpty()) shown else listOf("应用 1" to "", "应用 2" to "", "应用 3" to "", "应用 4" to "")
+                        items.forEach { (name, iconPath) ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(40.dp)) {
+                                if (iconPath.isNotBlank()) {
+                                    BridgeImage(iconPath, model, Modifier.size(34.dp, 22.dp).clip(RoundedCornerShape(5.dp)), fallback = {
+                                        Box(Modifier.fillMaxSize().background(Color(0x55FFFFFF)))
+                                    })
+                                } else {
+                                    Box(Modifier.size(34.dp, 22.dp).clip(RoundedCornerShape(5.dp)).background(Color(0x55FFFFFF)))
+                                }
                                 if (frame.str("appearance", "appNames", "below") != "hidden") {
                                     Text(name, color = Color.White, fontSize = 7.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -652,11 +667,11 @@ private fun QuickControlCategorySection(frame: TvBridgeFrame, model: AssistantVi
 
     QtGap(QtSpacing.Section); QtSection("立即在电视执行"); QtGap(QtSpacing.Text)
     QtGroup {
-        QtRow("打开电视网络设置", icon = Glyph.Link, enabled = !syncing) { model.bridgeApply("quick", "run", "network") }
-        QtRow("打开电视蓝牙设置", icon = Glyph.Settings, enabled = !syncing) { model.bridgeApply("quick", "run", "bluetooth") }
-        QtRow("打开电视系统设置", icon = Glyph.Settings, enabled = !syncing) { model.bridgeApply("quick", "run", "systemSettings") }
-        QtRow("切换已配置信号源", icon = Glyph.Tv, enabled = !syncing) { model.bridgeApply("quick", "run", "source") }
-        QtRow("返回电视原桌面", icon = Glyph.Home, last = true, enabled = !syncing) { model.bridgeApply("quick", "run", "original") }
+        QtRow("打开电视网络设置", icon = Glyph.Link, enabled = !syncing, onClick = { model.bridgeApply("quick", "run", "network") })
+        QtRow("打开电视蓝牙设置", icon = Glyph.Settings, enabled = !syncing, onClick = { model.bridgeApply("quick", "run", "bluetooth") })
+        QtRow("打开电视系统设置", icon = Glyph.Settings, enabled = !syncing, onClick = { model.bridgeApply("quick", "run", "systemSettings") })
+        QtRow("切换已配置信号源", icon = Glyph.Tv, enabled = !syncing, onClick = { model.bridgeApply("quick", "run", "source") })
+        QtRow("返回电视原桌面", icon = Glyph.Home, last = true, enabled = !syncing, onClick = { model.bridgeApply("quick", "run", "original") })
     }
 }
 
@@ -824,9 +839,9 @@ private fun HomeButtonsSheet(frame: TvBridgeFrame, model: AssistantViewModel, cl
             QtGroup {
                 available.forEachIndexed { idx, item ->
                     val id = item.optString("id")
-                    QtRow(item.optString("title", id), icon = Glyph.Plus, last = idx == available.lastIndex, enabled = !syncing) {
+                    QtRow(item.optString("title", id), icon = Glyph.Plus, last = idx == available.lastIndex, enabled = !syncing, onClick = {
                         model.bridgeApply("buttons", "homeButtons", JSONArray(ids + id))
-                    }
+                    })
                 }
             }
         }
@@ -866,9 +881,9 @@ private fun DockAppsSheet(frame: TvBridgeFrame, model: AssistantViewModel, close
             QtGroup {
                 available.take(30).forEachIndexed { idx, app ->
                     val id = app.optString("id")
-                    QtRow(app.optString("name", id), icon = Glyph.Plus, last = idx == minOf(available.size, 30) - 1, enabled = !syncing) {
+                    QtRow(app.optString("name", id), icon = Glyph.Plus, last = idx == minOf(available.size, 30) - 1, enabled = !syncing, onClick = {
                         model.bridgeApply("dock", "dockApps", JSONArray(dockIds + id), fullRefresh = true)
-                    }
+                    })
                 }
             }
         }
@@ -885,10 +900,10 @@ private fun QuickPickerSheet(frame: TvBridgeFrame, model: AssistantViewModel, cl
         else QtGroup {
             available.forEachIndexed { idx, item ->
                 val id = item.optString("id")
-                QtRow(item.optString("title", id), icon = Glyph.Plus, last = idx == available.lastIndex, enabled = !syncing) {
+                QtRow(item.optString("title", id), icon = Glyph.Plus, last = idx == available.lastIndex, enabled = !syncing, onClick = {
                     model.bridgeApply("quick", "quickControls", JSONArray(current + id))
                     close()
-                }
+                })
             }
         }
     }
