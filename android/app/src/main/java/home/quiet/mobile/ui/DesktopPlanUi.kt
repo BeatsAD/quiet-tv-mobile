@@ -35,8 +35,27 @@ import home.quiet.mobile.task.*
 
 @Composable fun DesktopMaintenancePanel(state: AssistantState, model: AssistantViewModel) {
     QtTextButton("核对电视维护接口",enabled=state.device!=null && !state.busy,onClick=model::readDesktopService)
-    state.desktopService?.let { QtNotice("维护接口  ${it.route?.title ?: "未选择路线"}  ${if(it.enabled)"已启用" else "未启用"}\n接口声明不代表本机已具备执行资格。") }
-    QtRow("ADB 保持","需要电视端已认证的配置接口",value="未开放",icon=Glyph.Link,last=true)
+    val guard = state.tvGuard
+    if (guard != null) {
+        QtGroup {
+            QtRow("桌面守护", detail = guard.routeSummary.ifBlank { if (guard.selectedOriginal.isNotBlank()) "原桌面  ${guard.selectedOriginal.substringBefore('/')}" else "按机型能力启用" }, value = if (guard.active) "已启用" else if (guard.paused) "已暂停" else if (!guard.supported) "不支持" else "未启用", icon = Glyph.Lock)
+            QtRow("写安全设置权限", value = if (guard.writeSecureGranted) "已授予" else "未授予", icon = Glyph.Settings)
+            QtRow("ADB 常开保持", detail = if (guard.adbReady) "已就绪" else "需写安全设置权限", last = true, trailing = {
+                QtSwitch(guard.keepAdb, "ADB 常开保持", enabled = !state.busy && guard.adbOnlySupported) { model.setTvKeepAdb(it) }
+            })
+        }
+        if (guard.supported) {
+            QtGap(QtSpacing.Related)
+            if (guard.active) QtButton("暂停桌面守护", secondary = true, enabled = !state.busy, onClick = model::pauseTvGuard)
+            else QtButton(if (guard.paused) "恢复桌面守护" else "授予权限并启用守护", secondary = true, enabled = !state.busy) {
+                model.enableTvGuard(guard.selectedOriginal.ifBlank { guard.candidates.firstOrNull() }, resume = guard.paused)
+            }
+            if (guard.proxyActive) QtTextButton("修复桌面中转代理", enabled = !state.busy, onClick = model::repairTvProxy)
+        }
+        if (guard.problem.isNotBlank()) QtNotice(guard.problem, true)
+    } else {
+        QtRow("ADB 保持","点击上方核对电视 2.1.1 维护接口",value="待核对",icon=Glyph.Link,last=true)
+    }
     state.error?.let{QtNotice(it,true)}
 }
 

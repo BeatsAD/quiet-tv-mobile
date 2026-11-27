@@ -38,14 +38,15 @@ object QuietTvIdentity {
 
 fun SignedCatalog.select(api: Int, abis: List<String>, installed: ApkArtifact? = null, channel: String = "test"): ReleaseSelection {
     if(installed!=null && !QuietTvIdentity.publisher(installed,this)) return ReleaseSelection(ReleaseStatus.IDENTITY_CONFLICT)
-    val profile = if(installed==null) (if(api>=21) "standard" else "legacy14") to "standard"
+    val profile = if(installed==null) (when { api>=21 -> "standard"; api>=19 -> "legacy19"; else -> "legacy14" }) to "standard"
         else QuietTvIdentity.profile(installed,this) ?: return ReleaseSelection(ReleaseStatus.UNKNOWN_PROFILE)
     val candidates=artifacts.filter { a -> a.channel==channel && a.packageName==(installed?.packageName ?: "home.quiet.tv") &&
         a.minSdk<=api && (a.abis.isEmpty() || a.abis.any(abis::contains)) && a.homeMode==profile.second &&
         (installed==null || a.signers==installed.signers) && (a.compatibility==profile.first ||
             a.compatibility in setOf("legacy14","legacy19") && profile.first in setOf("legacy14","legacy19")) }
     val best=candidates.maxWithOrNull(compareBy<ReleaseArtifact>({ version(it.versionName)?.get(0) ?: 0 },
-        { version(it.versionName)?.get(1) ?: 0 },{ version(it.versionName)?.get(2) ?: 0 },{it.code}))
+        { version(it.versionName)?.get(1) ?: 0 },{ version(it.versionName)?.get(2) ?: 0 },
+        { if (it.compatibility == profile.first) 1 else 0 }, { it.code }))
         ?: return ReleaseSelection(ReleaseStatus.NO_COMPATIBLE)
     if(installed==null) return ReleaseSelection(ReleaseStatus.AVAILABLE,best)
     val old=version(installed.versionName) ?: return ReleaseSelection(ReleaseStatus.UNKNOWN_PROFILE)

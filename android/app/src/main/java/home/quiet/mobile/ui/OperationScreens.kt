@@ -51,9 +51,107 @@ import java.io.File
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f)) { QtHeading("文件", "当前电视目录") }
+        Column(Modifier.weight(1f)) { QtHeading("文件", "电视目录与 2.1.1 共享浏览") }
         Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = history).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
             Text("传输记录", color = c.accent, fontSize = 14.sp, lineHeight = 22.sp)
+        }
+    }
+    var fileMode by rememberSaveable { mutableStateOf("adb") }
+    if (state.tvBridge.connected && state.tvBridge.frame != null) {
+        QtGap(QtSpacing.Text)
+        QtSegments(listOf("ADB 目录", "已接收", "本地 / U 盘"), when (fileMode) { "received" -> "已接收"; "grid" -> "本地 / U 盘"; else -> "ADB 目录" }) { chosen ->
+            fileMode = when (chosen) { "已接收" -> "received"; "本地 / U 盘" -> "grid"; else -> "adb" }
+            if (fileMode == "grid") model.bridgeApply("files", "browse", org.json.JSONObject().put("source", "usb").put("id", ""), fullRefresh = true)
+        }
+        QtGap(QtSpacing.Related)
+        if (fileMode != "adb") {
+            val frame = state.tvBridge.frame
+            val filesDomain = frame.domain("files")
+            val syncing = state.tvBridge.syncing
+            val bridgeSend = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                if (uri != null) {
+                    val name = runCatching {
+                        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
+                        }
+                    }.getOrNull() ?: "file.bin"
+                    model.bridgeUpload(uri, "file", name, "", apply = false)
+                }
+            }
+            if (fileMode == "received") {
+                val received = filesDomain.optJSONArray("receivedFiles")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
+                if (received.isEmpty()) QtEmpty("暂无已接收文件", "发送到电视的文件会显示在这里。", illustration = EmptyIllustration.Folder)
+                else received.forEach { item ->
+                    val id = item.optString("id")
+                    val name = item.optString("name")
+                    val isApk = name.endsWith(".apk", true)
+                    QtGroup {
+                        QtRow(name, detail = formatSize(item.optLong("bytes")), icon = if (isApk) Glyph.Package else Glyph.File)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                            if (isApk) Box(Modifier.weight(1f)) {
+                                QtTextButton("在电视安装", enabled = !syncing) { model.bridgeApply("files", "install", id) }
+                            }
+                            Box(Modifier.weight(1f)) {
+                                QtTextButton("删除", danger = true, enabled = !syncing) { model.bridgeApply("files", "remove", id, fullRefresh = true) }
+                            }
+                        }
+                    }
+                    QtGap(QtSpacing.Related)
+                }
+                QtGap()
+                QtButton("发送文件到电视（2.1.1 接收箱）", enabled = !syncing) { bridgeSend.launch(arrayOf("*/*")) }
+            } else {
+                var browseSource by rememberSaveable { mutableStateOf("usb") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        QtButton("U 盘", secondary = browseSource != "usb", enabled = !syncing) {
+                            browseSource = "usb"
+                            model.bridgeApply("files", "browse", org.json.JSONObject().put("source", "usb").put("id", ""), fullRefresh = true)
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        QtButton("本地存储", secondary = browseSource != "local", enabled = !syncing) {
+                            browseSource = "local"
+                            model.bridgeApply("files", "browse", org.json.JSONObject().put("source", "local").put("id", ""), fullRefresh = true)
+                        }
+                    }
+                }
+                QtGap(QtSpacing.Related)
+                val folderName = filesDomain.optString("browseFolder", "")
+                val parentId = filesDomain.optString("browseParent", "")
+                if (folderName.isNotBlank()) Text("当前位置  $folderName", fontSize = 12.sp, color = c.muted)
+                if (parentId.isNotBlank()) {
+                    QtGap(QtSpacing.Text)
+                    QtRow("返回上一级", icon = Glyph.Up, last = true, enabled = !syncing) {
+                        model.bridgeApply("files", "browse", org.json.JSONObject().put("source", browseSource).put("id", parentId), fullRefresh = true)
+                    }
+                }
+                val entries = filesDomain.optJSONArray("browseEntries")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
+                QtGap(QtSpacing.Related)
+                if (entries.isEmpty()) {
+                    QtEmpty(if (filesDomain.optString("browseStatus") == "permission") "需在电视授予目录权限" else "目录为空或未检测到 U 盘", "可切换本地存储或 ADB 目录浏览。", illustration = EmptyIllustration.Folder)
+                } else {
+                    entries.chunked(2).forEach { pair ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            pair.forEach { entry ->
+                                val isDir = entry.optBoolean("directory")
+                                val id = entry.optString("id")
+                                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(c.surface)
+                                    .clickable(enabled = !syncing) {
+                                        if (isDir) model.bridgeApply("files", "browse", org.json.JSONObject().put("source", browseSource).put("id", id), fullRefresh = true)
+                                    }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    QtIconBox(if (isDir) Glyph.Files else if (entry.optString("name").endsWith(".apk", true)) Glyph.Package else Glyph.File, size = 34.dp)
+                                    Text(entry.optString("name"), fontSize = 14.sp, maxLines = 2, color = c.ink)
+                                    Text(if (isDir) "文件夹" else formatSize(entry.optLong("bytes")), fontSize = 11.sp, color = c.muted)
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                        QtGap(QtSpacing.Related)
+                    }
+                }
+            }
+            return
         }
     }
     val canBrowse = state.device != null && !state.busy
@@ -165,6 +263,19 @@ import java.io.File
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) { QtButton("音量 −", secondary = true, enabled = enabled) { model.sendKey(RemoteKey.VolumeDown) } }
         Column(Modifier.weight(1f)) { QtButton("音量 +", secondary = true, enabled = enabled) { model.sendKey(RemoteKey.VolumeUp) } }
+    }
+    val audio = state.tvBridge.frame?.domain("audio")
+    if (state.tvBridge.connected && audio?.optBoolean("available") == true) {
+        QtGap(QtSpacing.Related)
+        val maxVol = audio.optInt("maximum", 15).coerceAtLeast(1)
+        val curVol = audio.optInt("volume", 0)
+        QtGroup {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row { Text("实时音量调节", Modifier.weight(1f), color = c.ink, fontSize = 15.sp); Text("$curVol / $maxVol", color = c.muted, fontSize = 13.sp) }
+                QtGap(QtSpacing.Text)
+                QtRangeSlider("电视音量", curVol, 0, maxVol, 1) { model.bridgeApply("audio", "volume", it) }
+            }
+        }
     }
     QtGap()
     QtField("输入文字", text, { text = it.take(200) }, "在电视已选中的输入框中发送")

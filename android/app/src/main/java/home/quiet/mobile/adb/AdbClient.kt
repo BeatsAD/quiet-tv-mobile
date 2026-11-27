@@ -162,7 +162,7 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     /** Fixed provider operations over an already authorized ADB session; no arbitrary shell or URL. */
     @Synchronized fun componentCall(pkg: String, user: Int, method: String = "state", arg: String? = null): org.json.JSONObject {
         require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && user >= 0)
-        require(method in setOf("state", "download", "cancel", "uninstall", "wallpaper", "remote-state", "remote-start", "remote-pause", "remote-login", "remote-offer"))
+        require(method in setOf("state", "download", "cancel", "uninstall", "wallpaper", "phone-session", "remote-state", "remote-start", "remote-pause", "remote-login", "remote-offer"))
         if(method in setOf("download","cancel")) require(arg in setOf("weather","tailscale")) else if(method == "uninstall") require(arg == "weather") else if(method == "wallpaper") require(arg in setOf("fixed","weather")) else require(arg == null)
         assertCurrentUser(user)
         val output = checked("content call --user $user --uri content://$pkg.components --method $method" + if(arg == null) "" else " --arg $arg",262144)
@@ -171,6 +171,78 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         val json = org.json.JSONObject(android.util.Base64.decode(encoded,android.util.Base64.DEFAULT).toString(Charsets.UTF_8))
         require(json.getInt("protocol") == 1 && json.getString("packageName") == pkg) { "组件回执不属于当前电视应用" }
         return json
+    }
+    /** Opens a bounded ADB TCP tunnel to the TV's local PhoneSettingsServer (127.0.0.1:port). */
+    @Synchronized internal fun openTcp(port: Int, host: String? = null): AdbStream {
+        require(port in 1..65535)
+        return openService("tcp:$port")
+    }
+    /** Explicit QuietTV 2.1.1 desktop guard / maintenance ADB operations over the already authorized session. */
+    @Synchronized fun grantSecureSettings(pkg: String, user: Int, api: Int) {
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && user >= 0)
+        assertCurrentUser(user)
+        val userArg = if (api >= 23) "--user $user " else ""
+        checked("pm grant ${userArg}$pkg android.permission.WRITE_SECURE_SETTINGS")
+        if (api >= 21) runCatching { checked("appops set ${if (api >= 23) "--user $user " else ""}$pkg GET_USAGE_STATS allow") }
+    }
+    @Synchronized fun inspectHomeGuard(pkg: String, user: Int, api: Int): org.json.JSONObject? {
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && user >= 0)
+        assertCurrentUser(user)
+        val userArg = if (api >= 17) "--user $user " else ""
+        val raw = try {
+            checked("am broadcast ${userArg}-n $pkg/.HomeGuardSetupReceiver -a $pkg.CONFIGURE_HOME_GUARD --ei user $user --ez inspect true", 262144)
+        } catch (_: CommandRejectedException) { return null }
+        val (code, data) = parseBroadcastReply(raw)
+        if (code != -1 || !data.startsWith("{")) return null
+        return runCatching { org.json.JSONObject(data) }.getOrNull()
+    }
+    @Synchronized fun configureHomeGuard(
+        pkg: String, user: Int, api: Int, home: String? = null, enable: Boolean = false,
+        resume: Boolean = false, keepAdb: Boolean? = null, adbPort: Int? = null,
+        adbOnly: Boolean = false, pause: Boolean = false,
+    ): Pair<Boolean, String> {
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && user >= 0)
+        if (home != null) PackageState.component(home)
+        if (adbPort != null) require(adbPort in 1..65535)
+        assertCurrentUser(user)
+        val args = StringBuilder("am broadcast ")
+        if (api >= 17) args.append("--user ").append(user).append(' ')
+        args.append("-n ").append(pkg).append("/.HomeGuardSetupReceiver -a ").append(pkg).append(".CONFIGURE_HOME_GUARD --ei user ").append(user)
+        if (pause) args.append(" --ez pause true")
+        else if (adbOnly) {
+            args.append(" --ez adb_only true --ez keep_adb ").append(keepAdb == true)
+            if (keepAdb == true && adbPort != null) args.append(" --ei adb_port ").append(adbPort)
+        } else {
+            if (enable) args.append(" --ez enable true")
+            if (resume) args.append(" --ez resume true")
+            if (home != null) args.append(" --es home ").append(RemotePaths.quote(home))
+            if (keepAdb != null) args.append(" --ez keep_adb ").append(keepAdb)
+            if (keepAdb == true && adbPort != null) args.append(" --ei adb_port ").append(adbPort)
+        }
+        val raw = checked(args.toString(), 262144)
+        val (code, data) = parseBroadcastReply(raw)
+        return (code == -1) to data
+    }
+    @Synchronized fun inspectMaintenance(pkg: String, user: Int, api: Int): org.json.JSONObject? {
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && user >= 0)
+        assertCurrentUser(user)
+        val userArg = if (api >= 17) "--user $user " else ""
+        val raw = try {
+            checked("am broadcast ${userArg}-n $pkg/.DeviceMaintenanceReceiver -a $pkg.DEVICE_MAINTENANCE --ei user $user --es operation inspect", 262144)
+        } catch (_: CommandRejectedException) { return null }
+        val (code, data) = parseBroadcastReply(raw)
+        if (code != -1 || !data.startsWith("{")) return null
+        return runCatching { org.json.JSONObject(data) }.getOrNull()
+    }
+    @Synchronized fun runMaintenance(pkg: String, user: Int, api: Int, operation: String, resume: Boolean = false): Pair<Boolean, String> {
+        require(pkg in setOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa") && user >= 0)
+        require(operation in setOf("proxy_repair", "boot_home_reconcile"))
+        assertCurrentUser(user)
+        val userArg = if (api >= 17) "--user $user " else ""
+        val extra = if (resume) " --ez resume true" else ""
+        val raw = checked("am broadcast ${userArg}-n $pkg/.DeviceMaintenanceReceiver -a $pkg.DEVICE_MAINTENANCE --ei user $user --es operation $operation$extra", 262144)
+        val (code, data) = parseBroadcastReply(raw)
+        return (code == -1) to data
     }
     @Synchronized fun assertCurrentUser(expected: Int) {
         require(currentUser() == expected) { "电视当前用户已变化，请重新连接并核对" }
@@ -417,6 +489,16 @@ data class DeviceSnapshot(
     val fingerprintHash: String = "",
 )
 
+internal fun parseBroadcastReply(output: String): Pair<Int, String> {
+    val resultMatch = Regex("Broadcast completed: result=(-?[0-9]+)").find(output)
+    val code = resultMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val dataPrefix = "data=\""
+    val start = output.indexOf(dataPrefix, resultMatch?.range?.first ?: 0)
+    if (start < 0) return code to ""
+    val end = output.lastIndexOf('"')
+    if (end <= start + dataPrefix.length) return code to ""
+    return code to output.substring(start + dataPrefix.length, end)
+}
 internal fun diagnosticCode(output:String):String = Regex("INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z0-9_]{1,80}|SecurityException|Permission denied|Unknown command|Unknown option",RegexOption.IGNORE_CASE)
     .find(output)?.value.orEmpty()
 class CommandRejectedException(val exitCode: Int,val diagnostic:String="") : IOException("电视拒绝本次操作  退出码 $exitCode"+if(diagnostic.isEmpty())"" else "  $diagnostic")

@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
 
-@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}, onRecovery:()->Unit = {}, performance:()->Unit = {}) {
+@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}, onRecovery:()->Unit = {}, performance:()->Unit = {}, openPersonal: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
     val confirmation = LocalConfirmation.current
     val stage = if (sheet == "home-configuring") "home-configure" else sheet
@@ -23,6 +23,16 @@ import home.quiet.mobile.task.*
             QtRow(artifact?.label ?: "QuietTV 适配安装包", artifact?.let { "${it.versionName}  构建 ${it.versionCode}" }, icon = Glyph.Package, last = true)
         }
         if (plan != null) QtRow("安装方式", value = if(plan.existing?.versionCode==plan.artifact.versionCode) "同版重新安装  保留现有数据" else if (plan.existing?.installed == true) "覆盖升级  保留现有数据" else "当前用户安装", last = true)
+        val releaseNotes = state.selectedRelease?.takeIf { sheet == "home-plan" && (artifact == null || artifact.sha256 == it.sha256) }
+        if (releaseNotes != null && (releaseNotes.features.isNotEmpty() || releaseNotes.fixes.isNotEmpty())) {
+            QtGap(QtSpacing.Related)
+            val lines = buildList {
+                add("适配档位  ${releaseNotes.compatibilityLabel}")
+                releaseNotes.features.take(3).forEachIndexed { idx, text -> add("${idx + 1}. $text") }
+                releaseNotes.fixes.take(2).forEach { text -> add("修复  $text") }
+            }
+            QtNotice(lines.joinToString("\n"))
+        }
         if (artifact != null) {
             QtTextButton(if (details) "收起安装详情" else "安装详情") { details = !details }
             if (details) QtGroup {
@@ -100,9 +110,11 @@ import home.quiet.mobile.task.*
             QtGap()
             QtButton(if(state.busy) "正在处理" else "打开 QuietTV",enabled=receipt.canOpen && !state.busy && !state.hasPendingDesktopWrite(),onClick=model::openQuietTv)
             QtGap(QtSpacing.Related)
+            QtButton("去个性化设置桌面",secondary=true,enabled=!state.busy){ close(); openPersonal() }
+            QtGap(QtSpacing.Related)
             QtButton("完成",secondary=true,enabled=!state.busy,onClick=close)
             QtTextButton("检查 QuietTV 更新",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-plan");model.prepareRecommended() }
-            QtTextButton("设置默认桌面",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-configure") }
+            QtTextButton("设置默认桌面与守护",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-configure") }
             if(state.setup?.configured==true) QtTextButton("查看使用验证",enabled=!state.busy) { show("home-verify") }
         } else {
             QtNotice("先重新核对此电视的安装状态。")

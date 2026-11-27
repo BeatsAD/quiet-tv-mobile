@@ -40,12 +40,26 @@ import home.quiet.mobile.results.*
 data class ListedApp(val packageName: String, val system: Boolean, val label: String? = null, val enabled: Int? = null, val bytes: Long? = null,
     val versionName: String? = null, val versionCode: Long? = null, val icon: String? = null)
 private data class AppsReadResult(val apps: List<ListedApp>,val message: String?,val profile: FirmwareProfile?,val retained: Set<RetainedFunction>)
+data class TvBridgeState(
+    val status: String = "IDLE",
+    val session: TvBridgeSession? = null,
+    val frame: TvBridgeFrame? = null,
+    val message: String = "连接电视后自动读取桌面设置",
+    val syncing: Boolean = false,
+    val parentRecovery: String? = null,
+    val weatherPlaces: List<JSONObject> = emptyList(),
+    val aboutDevice: JSONObject? = null,
+    val aboutRuntime: JSONObject? = null,
+) {
+    val connected: Boolean get() = status == "CONNECTED" && session != null && frame != null
+}
 data class DeviceInfo(val storage: StorageSpace?, val quietPackages: List<PackageState>, val readAt: Long)
 class TaskPreconditionException(message: String) : IllegalStateException(message)
 class InstallSourceException(message: String) : IllegalStateException(message)
 data class AssistantState(
     val tvComponents: String = "",
     val tvComponentsTarget: String = "",
+    val tvBridge: TvBridgeState = TvBridgeState(),
     val childLink: ChildLink = ChildLink(),
     val ready: Boolean = false,
     val preferences: Preferences = Preferences(),
@@ -95,6 +109,9 @@ data class AssistantState(
     val desktopPlans: List<DesktopPlan> = emptyList(),
     val desktopJournal: DesktopJournal? = null,
     val desktopService: DesktopServiceStatus? = null,
+    val tvGuard: TvGuardStatus? = null,
+    val availableQuietTvUpdate: ReleaseArtifact? = null,
+    val selectedRelease: ReleaseArtifact? = null,
     val retainedFunctions: Set<RetainedFunction> = RetainedFunction.entries.toSet(),
     val recommendationProfile: FirmwareProfile? = null,
     val mobileUpdate: MobileUpdateState = MobileUpdateState(),
@@ -159,6 +176,8 @@ class AssistantViewModel internal constructor(application: Application, private 
     private var previewJob: Job? = null
     private var pendingPersonal: PersonalSettings? = null
     @Volatile private var settingsClient: SettingsClient? = null
+    @Volatile private var tvBridgeClient: TvBridgeClient? = null
+    private val bridgeImageCache = android.util.LruCache<String, ByteArray>(24 * 1024 * 1024)
     @Volatile private var remoteClient: RemoteBindingClient? = null
     @Volatile private var aiClient: AiClient? = null
     private var aiJob: Job? = null
@@ -413,6 +432,228 @@ class AssistantViewModel internal constructor(application: Application, private 
         } }
     }
     private var childClient: ChildModeClient? = null
+    fun connectTvBridge(silent: Boolean = false) {
+        val current = mutable.value
+        val device = current.device ?: return
+        val adb = client ?: return
+        if (current.tvBridge.status == "CONNECTING") return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTING", syncing = true, message = "正在通过 ADB 获取电视 2.1.1 设置…")) }
+        viewModelScope.launch {
+            try {
+                val (bridge, frame) = withContext(Dispatchers.IO) {
+                    var pkgFound: String? = null
+                    var reply: JSONObject? = null
+                    for (pkg in listOf("home.quiet.tv", "com.coocaa.quiettv", "home.quiet.tv.scopeqa")) {
+                        val st = adb.packageState(pkg, device.user) ?: continue
+                        if (!st.installed || st.enabled !in 0..1) continue
+                        pkgFound = pkg
+                        reply = runCatching { adb.componentCall(pkg, device.user, "phone-session") }.getOrNull()
+                        if (reply != null && reply.optString("token").isNotBlank()) break
+                    }
+                    if (pkgFound == null) throw TaskPreconditionException("尚未安装 QuietTV，请先在首页安装")
+                    if (reply == null || reply.optString("token").isBlank()) {
+                        throw TaskPreconditionException("当前电视 QuietTV 版本尚不支持 ADB 免扫码同步，请先在首页更新至最新 2.1.1 桥接版")
+                    }
+                    val session = TvBridgeSession.fromProviderReply(device.key, device.user, reply, device.endpoint.host, mutable.value.remoteConnected)
+                    val bridgeClient = TvBridgeClient(session) { if (client === adb) adb else null }
+                    val initial = bridgeClient.bootstrap()
+                    bridgeClient to initial
+                }
+                if (mutable.value.device?.key != device.key) return@launch
+                tvBridgeClient = bridge
+                bridgeImageCache.evictAll()
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", session = bridge.session, frame = frame, syncing = false, message = "已通过 ADB 直连同步  无需扫码")) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (mutable.value.device?.key != device.key) return@launch
+                val unsupported = e is TaskPreconditionException
+                val msg = e.message?.takeIf(String::isNotBlank) ?: "读取电视设置未完成，请重试"
+                mutable.update { it.copy(
+                    tvBridge = it.tvBridge.copy(status = if (unsupported) "UNSUPPORTED" else "ERROR", syncing = false, message = msg),
+                    error = if (silent) it.error else msg,
+                ) }
+            }
+        }
+    }
+    fun refreshTvBridge(full: Boolean = false) {
+        val bridge = tvBridgeClient ?: run { connectTvBridge(); return }
+        val device = mutable.value.device ?: return
+        val currentFrame = mutable.value.tvBridge.frame
+        if (mutable.value.tvBridge.syncing) return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true)) }
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    if (full || currentFrame == null) bridge.bootstrap() else bridge.poll(currentFrame) ?: currentFrame
+                }
+                if (tvBridgeClient !== bridge || mutable.value.device?.key != device.key) return@launch
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", frame = updated, syncing = false, message = "已与电视同步")) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: TvBridgeHttpException) {
+                if (e.status == 410 || e.status == 403) {
+                    tvBridgeClient = null
+                    connectTvBridge(silent = false)
+                } else {
+                    mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "刷新失败")) }
+                }
+            } catch (e: Exception) {
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "刷新未完成")) }
+            }
+        }
+    }
+    fun bridgeApply(domain: String, field: String, value: Any, fullRefresh: Boolean = false, onDone: ((JSONObject?) -> Unit)? = null) {
+        val bridge = tvBridgeClient ?: run { connectTvBridge(); return }
+        val frame = mutable.value.tvBridge.frame ?: run { refreshTvBridge(true); return }
+        val device = mutable.value.device ?: return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true, message = "正在同步到电视…"), error = null) }
+        viewModelScope.launch {
+            try {
+                val (receipt, refreshed) = withContext(Dispatchers.IO) {
+                    val res = try {
+                        bridge.apply(frame, domain, field, value)
+                    } catch (conflict: TvBridgeHttpException) {
+                        if (conflict.status == 409) {
+                            val latest = bridge.bootstrap()
+                            bridge.apply(latest, domain, field, value)
+                        } else throw conflict
+                    }
+                    val next = if (fullRefresh || domain in setOf("catalog", "icons", "wallpaper", "dock", "apps", "backup", "files")) bridge.bootstrap() else (bridge.poll(frame) ?: bridge.bootstrap())
+                    res to next
+                }
+                if (tvBridgeClient !== bridge || mutable.value.device?.key != device.key) return@launch
+                val msg = receipt.optJSONObject("operation")?.optString("message").orEmpty().ifBlank { "已同步到电视" }
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", frame = refreshed, syncing = false, message = msg), feedback = msg) }
+                onDone?.invoke(receipt)
+            } catch (e: CancellationException) { throw e }
+            catch (e: TvBridgeHttpException) {
+                if (e.status == 410 || e.status == 403) {
+                    tvBridgeClient = null
+                    mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "ERROR", syncing = false, message = "电视设置会话已过期，正在重新通过 ADB 建立…")) }
+                    connectTvBridge(silent = false)
+                } else {
+                    mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "设置未保存"), error = e.message) }
+                }
+            } catch (e: Exception) {
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "设置同步失败"), error = e.message) }
+            }
+        }
+    }
+    fun bridgeParent(action: String, pin: String = "", newPin: String = "", onSuccess: () -> Unit = {}) {
+        val bridge = tvBridgeClient ?: return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true), error = null) }
+        viewModelScope.launch {
+            try {
+                val (res, next) = withContext(Dispatchers.IO) {
+                    val reply = bridge.parent(action, pin, newPin)
+                    reply to bridge.bootstrap()
+                }
+                val recovery = res.optString("recovery").takeIf(String::isNotBlank)
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(frame = next, syncing = false, parentRecovery = recovery ?: it.tvBridge.parentRecovery, message = "家长验证已更新")) }
+                onSuccess()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "家长验证失败"), error = e.message) }
+            }
+        }
+    }
+    fun bridgeConnectMovieWall(provider: String, address: String, username: String, password: String, onDone: () -> Unit = {}) {
+        val bridge = tvBridgeClient ?: return
+        val frame = mutable.value.tvBridge.frame ?: return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true, message = "正在连接影视墙…"), error = null) }
+        viewModelScope.launch {
+            try {
+                val next = withContext(Dispatchers.IO) {
+                    bridge.connectMovieWall(provider, address, username, password, frame.domainRevision("movieWall"))
+                    bridge.bootstrap()
+                }
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(frame = next, syncing = false, message = "影视墙连接请求已提交")) }
+                onDone()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "影视墙连接失败"), error = e.message) }
+            }
+        }
+    }
+    fun bridgeSearchPlaces(query: String) {
+        val bridge = tvBridgeClient ?: return
+        if (query.isBlank()) return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true), error = null) }
+        viewModelScope.launch {
+            try {
+                val list = withContext(Dispatchers.IO) { bridge.places(query) }
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, weatherPlaces = list, message = if (list.isEmpty()) "未找到匹配城市" else "找到 ${list.size} 个城市")) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "城市查询失败"), error = e.message) }
+            }
+        }
+    }
+    fun bridgeLoadAbout(runtime: Boolean = false) {
+        val bridge = tvBridgeClient ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { bridge.about(runtime) } }.onSuccess { json ->
+                mutable.update { it.copy(tvBridge = if (runtime) it.tvBridge.copy(aboutRuntime = json) else it.tvBridge.copy(aboutDevice = json)) }
+            }
+        }
+    }
+    fun bridgeUpload(uri: Uri, kind: String, displayName: String, target: String = "", apply: Boolean = true, onDone: () -> Unit = {}) {
+        val bridge = tvBridgeClient ?: return
+        val frame = mutable.value.tvBridge.frame ?: return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true, message = "正在准备上传 $displayName…"), error = null) }
+        viewModelScope.launch {
+            var temp: File? = null
+            try {
+                val (task, refreshed) = withContext(Dispatchers.IO) {
+                    val mime = app.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val file = File(app.cacheDir, "bridge-up-${UUID.randomUUID()}.bin").also { temp = it }
+                    (app.contentResolver.openInputStream(uri) ?: throw IOException("无法读取所选文件")).use { input ->
+                        file.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    val result = bridge.upload(frame, file, kind, displayName, mime, target, apply, { done, total ->
+                        val pct = if (total > 0) ((done * 100) / total).toInt() else 0
+                        mutable.update { it.copy(tvBridge = it.tvBridge.copy(message = "正在上传 $displayName  $pct%")) }
+                    })
+                    result to bridge.bootstrap()
+                }
+                val msg = task.optString("message").ifBlank { "上传已完成" }
+                bridgeImageCache.evictAll()
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(frame = refreshed, syncing = false, message = msg), feedback = msg) }
+                onDone()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = e.message ?: "上传未完成"), error = e.message) }
+            } finally { temp?.delete() }
+        }
+    }
+    fun bridgeDownload(relativePath: String, destination: Uri, onDone: (String) -> Unit = {}) {
+        val bridge = tvBridgeClient ?: return
+        mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true, message = "正在从电视保存文件…"), error = null) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val bytes = bridge.fetchBytes(relativePath)
+                    requireNotNull(app.contentResolver.openOutputStream(destination)).use { it.write(bytes) }
+                }
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = "文件已保存到手机")) }
+                onDone("文件已保存到手机")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                val msg = e.message ?: "保存未完成"
+                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = msg), error = msg) }
+            }
+        }
+    }
+    suspend fun bridgeFetchImage(relativePath: String): ByteArray? {
+        if (relativePath.isBlank()) return null
+        val bridge = tvBridgeClient ?: return null
+        val key = "${bridge.session.token.take(8)}:$relativePath"
+        bridgeImageCache.get(key)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            runCatching { bridge.fetchBytes(relativePath) }.getOrNull()?.also { bytes ->
+                if (bytes.size in 1..4 * 1024 * 1024) bridgeImageCache.put(key, bytes)
+            }
+        }
+    }
     private fun childKey(device: DeviceSnapshot) = "child-binding:${device.key}:${device.user}"
     private fun childPendingKey(device: DeviceSnapshot) = "child-pending:${device.key}:${device.user}"
     private fun currentChild(device: DeviceSnapshot): ChildModeClient {
@@ -1014,12 +1255,68 @@ class AssistantViewModel internal constructor(application: Application, private 
                 c(component,"HOME=${s.defaultHome(d.user,d.api)}","仅打开系统页面，用户选择后需核对HOME")
                 s.startApplication(component,d.user,d.api)})
     }
-    fun readDesktopService()=execute("READ_DESKTOP_SERVICE","核对电视维护接口",summary="电视维护接口状态已读取  未启用中转或守护",
-        work={_,d,c->val service=settingsClient ?: throw TaskPreconditionException("请先在电视授权设置服务；桌面维护还需独立读取授权")
-            require(service.binding.peer.deviceKey==d.key && service.binding.peer.androidUser==d.user)
-            if("desktop.read" !in service.binding.scopes)throw TaskPreconditionException("此绑定尚无桌面维护读取授权，不能沿用个性化写入授权")
-            service.desktopStatus(c::checkActive)
-        },apply={status->mutable.update{it.copy(desktopService=status,feedback=if(status==null)"此版本电视未提供桌面维护接口" else "已读取维护状态，特殊路线仍需匹配适配规则")}})
+    fun readDesktopService()=execute("READ_DESKTOP_SERVICE","核对电视维护接口",summary="电视维护接口状态已读取",
+        work={s,d,c->
+            val pkg = listOf("home.quiet.tv","com.coocaa.quiettv").firstOrNull { s.packageState(it,d.user)?.installed == true }
+                ?: throw TaskPreconditionException("当前用户尚未安装 QuietTV")
+            val guard = s.inspectHomeGuard(pkg, d.user, d.api)
+            val maintenance = s.inspectMaintenance(pkg, d.user, d.api)
+            guard?.let { TvGuardStatus.parse(pkg, it, maintenance) }
+        },apply={guard->mutable.update{it.copy(tvGuard=guard,feedback=if(guard==null)"此版本电视未提供 2.1.1 守护维护接口，请先更新电视端 QuietTV" else "已读取电视桌面守护与 ADB 保持状态")}})
+    fun enableTvGuard(originalHome: String? = null, resume: Boolean = false) = execute("CONFIGURE_TV_GUARD", "配置电视桌面守护", write = true,
+        summary = "桌面守护配置已发送并读回，请在电视核对 HOME 键与重启表现",
+        work = { s, d, c ->
+            val pkg = mutable.value.setup?.packageName?.takeIf { it in QuietTvIdentity.packages }
+                ?: listOf("home.quiet.tv","com.coocaa.quiettv").firstOrNull { s.packageState(it,d.user)?.installed == true }
+                ?: throw TaskPreconditionException("请先安装 QuietTV 2.1.1")
+            c("tv-guard:$pkg", "授予 WRITE_SECURE_SETTINGS 并配置桌面守护", "启用守护  保留原桌面与数据")
+            s.grantSecureSettings(pkg, d.user, d.api)
+            val (ok, data) = s.configureHomeGuard(pkg, d.user, d.api, home = originalHome?.takeIf(String::isNotBlank), enable = true, resume = resume)
+            val guard = s.inspectHomeGuard(pkg, d.user, d.api)
+            val maintenance = s.inspectMaintenance(pkg, d.user, d.api)
+            if (!ok) {
+                val msg = if (data.startsWith("{")) runCatching { JSONObject(data).optString("problem") }.getOrNull().orEmpty() else data
+                if (msg.isNotBlank()) throw TaskPreconditionException(msg)
+            }
+            guard?.let { TvGuardStatus.parse(pkg, it, maintenance) } ?: throw TaskPreconditionException("守护配置后无法读回状态，请更新电视端 QuietTV")
+        }, apply = { guard -> mutable.update { it.copy(tvGuard = guard) } })
+    fun pauseTvGuard() = execute("PAUSE_TV_GUARD", "暂停电视桌面守护", write = true,
+        summary = "已暂停电视桌面守护与中转，原桌面与 QuietTV 均保留",
+        work = { s, d, c ->
+            val pkg = mutable.value.tvGuard?.packageName ?: mutable.value.setup?.packageName ?: "home.quiet.tv"
+            c("tv-guard-pause:$pkg", "暂停桌面守护", "恢复原桌面自由切换，保留安装")
+            val (ok, data) = s.configureHomeGuard(pkg, d.user, d.api, pause = true)
+            if (!ok && data.isNotBlank() && !data.startsWith("{")) throw TaskPreconditionException(data)
+            val guard = s.inspectHomeGuard(pkg, d.user, d.api)
+            val maintenance = s.inspectMaintenance(pkg, d.user, d.api)
+            guard?.let { TvGuardStatus.parse(pkg, it, maintenance) }
+        }, apply = { guard -> mutable.update { it.copy(tvGuard = guard) } })
+    fun setTvKeepAdb(enabled: Boolean) = execute("SET_TV_KEEP_ADB", if (enabled) "开启电视 ADB 常开" else "关闭电视 ADB 常开", write = true,
+        summary = if (enabled) "电视 ADB 保持已开启并读回，重启后仍需实际核对" else "电视 ADB 保持已关闭并读回",
+        work = { s, d, c ->
+            val pkg = mutable.value.tvGuard?.packageName ?: mutable.value.setup?.packageName
+                ?: listOf("home.quiet.tv","com.coocaa.quiettv").firstOrNull { s.packageState(it,d.user)?.installed == true }
+                ?: throw TaskPreconditionException("请先安装 QuietTV")
+            c("tv-keep-adb:$pkg", "ADB 保持=${!enabled}", "ADB 保持=$enabled")
+            if (enabled) s.grantSecureSettings(pkg, d.user, d.api)
+            val port = if (enabled && d.api < 30 && d.endpoint.port in 1..65535 && !mutable.value.remoteConnected) d.endpoint.port else null
+            val (ok, data) = s.configureHomeGuard(pkg, d.user, d.api, keepAdb = enabled, adbPort = port, adbOnly = true)
+            if (!ok && data.isNotBlank() && !data.startsWith("{")) throw TaskPreconditionException(data)
+            val guard = s.inspectHomeGuard(pkg, d.user, d.api)
+            val maintenance = s.inspectMaintenance(pkg, d.user, d.api)
+            guard?.let { TvGuardStatus.parse(pkg, it, maintenance) }
+        }, apply = { guard -> mutable.update { it.copy(tvGuard = guard) } })
+    fun repairTvProxy() = execute("REPAIR_TV_PROXY", "修复电视桌面中转", write = true,
+        summary = "桌面中转修复请求已执行并读回",
+        work = { s, d, c ->
+            val pkg = mutable.value.tvGuard?.packageName ?: mutable.value.setup?.packageName ?: "home.quiet.tv"
+            c("tv-proxy-repair:$pkg", "检查并修复 HOME 代理", "恢复中转就绪状态")
+            val (ok, data) = s.runMaintenance(pkg, d.user, d.api, "proxy_repair", resume = true)
+            if (!ok && data.isNotBlank() && !data.startsWith("{")) throw TaskPreconditionException(data)
+            val guard = s.inspectHomeGuard(pkg, d.user, d.api)
+            val maintenance = s.inspectMaintenance(pkg, d.user, d.api)
+            guard?.let { TvGuardStatus.parse(pkg, it, maintenance) }
+        }, apply = { guard -> mutable.update { it.copy(tvGuard = guard) } })
     fun saveSearchKey(key:String,onSaved:()->Unit={}) {
         if(mutable.value.ai.busy || mutable.value.ai.saving)return
         mutable.update{it.copy(ai=it.ai.copy(saving=true))}
@@ -1096,7 +1393,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         } catch (e: IllegalArgumentException) { connectionRejected(e.message ?: "配对信息无效"); return }
         childClient?.close();childClient=null
         stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
-        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, availableQuietTvUpdate=null, selectedRelease=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
             connectionMethod = if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote,
             connectionStatus = if (pairEndpoint == null) ConnectionStatus.Connecting else ConnectionStatus.Pairing,
             childLink=ChildLink(),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
@@ -1175,8 +1472,9 @@ class AssistantViewModel internal constructor(application: Application, private 
                 ensureActive()
                 val performance = withContext(Dispatchers.IO) { if (result.uniqueIdentity) performanceStore.recovered(result.key,result.user) else null }
                 val ads=withContext(Dispatchers.IO) { if(result.uniqueIdentity)adStore.load(result.key,result.user) else null }
-                mutable.update { it.copy(device = result,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, installation = null, remoteConnected = remote != null, remoteCheckedAt = 0) }
+                mutable.update { it.copy(device = result,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,tvGuard=null,availableQuietTvUpdate=null,selectedRelease=null,tvBridge=TvBridgeState(),recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, installation = null, remoteConnected = remote != null, remoteCheckedAt = 0) }
                 mutable.update { it.copy(performanceReport=performance,performanceProgress=null,adObservations=ads) }
+                connectTvBridge(silent = true)
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
             catch (failure: Exception) {
                 session.close()
@@ -1511,6 +1809,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         val installed=existing?.let{installedArtifact(s,it,d,c::checkActive)}
         val decision=catalog.select(d.api,s.supportedAbis(),installed)
         val selected=decision.artifact ?: throw TaskPreconditionException(decision.message)
+        mutable.update { if (it.device === d) it.copy(selectedRelease = selected) else it }
         val artifact=fromInstallSource {
             val file=repository.download(selected,c::checkActive){n,total->mutable.update{it.copy(phase="正在下载安装包  $n / $total 字节",progress=TransferProgress(n,total))}}
             ApkInspector(app).inspect(file,d.api,"QuietTV ${selected.versionName}").copy(origin="SIGNED_RELEASE",revision=selected.revision).also{
@@ -1576,6 +1875,7 @@ class AssistantViewModel internal constructor(application: Application, private 
             }, apply = { setup ->
                 if (setup != null) { childClient?.close();childClient=null;settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null }
                 mutable.update { it.copy(setup = setup ?: it.setup, installRead = if (setup != null) true else it.installRead, deviceInfo = if (setup != null) null else it.deviceInfo, installPlan = null, appsRead = false,
+                    availableQuietTvUpdate = if (setup != null) null else it.availableQuietTvUpdate,
                     childLink=if(setup!=null)ChildLink(message="QuietTV 已更新，请重新核对儿童模式连接") else it.childLink,personalLink = if (setup != null) PersonalLink(message = "QuietTV 已更新，请重新核对设置服务") else it.personalLink) }
             })
     }
@@ -1679,6 +1979,19 @@ class AssistantViewModel internal constructor(application: Application, private 
         }
         mutable.update{if(it.device===d)it.copy(desktopJournal=journal,desktopPlans=emptyList()) else it}
         setup?.let{saveDocument("setup:${d.key}","SETUP",it.json())}
+        val guardStatus = pkg?.let { p ->
+            runCatching {
+                val guard = s.inspectHomeGuard(p.packageName, d.user, d.api)
+                val maintenance = if (guard != null) s.inspectMaintenance(p.packageName, d.user, d.api) else null
+                guard?.let { TvGuardStatus.parse(p.packageName, it, maintenance) }
+            }.getOrNull()
+        }
+        val updateCandidate = runCatching {
+            val catalog = ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L)
+            val sel = catalog.select(d.api, s.supportedAbis(), artifact)
+            if (sel.status == ReleaseStatus.AVAILABLE) sel.artifact else null
+        }.getOrNull()
+        mutable.update { if (it.device === d) it.copy(tvGuard = guardStatus, availableQuietTvUpdate = updateCandidate) else it }
         return setup to (home!=null && (setup==null || setup.desiredHome!=null) && s.canSetHome(d.api))
     }
     fun readInstallation() = execute("READ_SETUP","核对安装与桌面状态",summary="已读取当前用户的安装与桌面  未重发未知写入",
@@ -2078,13 +2391,13 @@ class AssistantViewModel internal constructor(application: Application, private 
     }
     fun cancelPerformance() { if(mutable.value.activeTask=="MEASURE_PERFORMANCE")disconnect("测量已取消，原数据保留") }
     fun disconnect(reason: String = "已断开手机连接", intentional: Boolean = true) {
-        childClient?.close();childClient=null
+        childClient?.close();childClient=null; tvBridgeClient=null; bridgeImageCache.evictAll()
         phoneEpoch++
         stopAi()
         personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, installation = null, homeSupported = false, progress = null, activeTask = null,
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, availableQuietTvUpdate=null, selectedRelease=null, tvBridge=TvBridgeState(), recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, installation = null, homeSupported = false, progress = null, activeTask = null,
             mobileUpdate = if (it.mobileUpdate.phase == MobileUpdatePhase.DOWNLOADING) it.mobileUpdate.copy(status = MobileUpdatePhase.INTERRUPTED.name, message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             childLink = ChildLink(message="未连接  请重新核对儿童模式服务"),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }

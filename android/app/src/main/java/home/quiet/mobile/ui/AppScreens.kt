@@ -36,6 +36,16 @@ import kotlinx.coroutines.withContext
     val confirmation = LocalConfirmation.current
     var exportKey by rememberSaveable { mutableStateOf("") }
     var exportPkg by rememberSaveable { mutableStateOf("") }
+    var renameSheet by rememberSaveable { mutableStateOf(false) }
+    val bridgeFrame = state.tvBridge.frame
+    val bridgeApp = remember(bridgeFrame?.raw, pkg) {
+        bridgeFrame?.managedApps()?.firstOrNull { it.optString("id") == pkg }
+            ?: bridgeFrame?.homeApps()?.firstOrNull { it.optString("id") == pkg }
+    }
+    var renameDraft by rememberSaveable(pkg, bridgeApp?.optString("name")) { mutableStateOf(bridgeApp?.optString("customName").orEmpty().ifBlank { bridgeApp?.optString("name").orEmpty() }) }
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.bridgeUpload(uri, "cover", "cover.jpg", pkg, apply = true)
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")) { uri -> if (uri != null) model.exportApk(uri, exportPkg, exportKey) }
     val archive = detail?.archive ?: changes.firstOrNull()?.backup
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -109,6 +119,36 @@ import kotlinx.coroutines.withContext
         QtNotice("APK 副本可重装应用，不能恢复账号、设置和进度。", true)
         QtGap()
         QtButton("从 APK 副本重新安装", enabled = enabled) { model.prepareAppRecovery(last.id); install() }
+    }
+    if (state.tvBridge.connected && bridgeFrame != null) {
+        val syncing = state.tvBridge.syncing
+        val inDock = pkg in bridgeFrame.list("dock", "dockApps")
+        val hidden = bridgeApp?.optBoolean("hidden", false) == true
+        QtGap(QtSpacing.Section); QtSection("QuietTV 2.1.1 桌面设置"); QtGap(QtSpacing.Text)
+        QtGroup {
+            QtRow("重命名应用", value = bridgeApp?.optString("customName").orEmpty().ifBlank { "默认名称" }, enabled = !syncing) { renameSheet = true }
+            QtRow(if (inDock) "从首页 Dock 移出" else "添加到首页 Dock", enabled = !syncing) {
+                model.bridgeApply("apps", if (inDock) "dockRemove" else "dockAdd", pkg, fullRefresh = true)
+            }
+            QtRow(if (hidden) "在桌面恢复显示" else "在桌面隐藏应用", enabled = !syncing) {
+                model.bridgeApply("apps", if (hidden) "show" else "hide", pkg, fullRefresh = true)
+            }
+            QtRow("设为开机自启应用", enabled = !syncing) {
+                model.bridgeApply("apps", "boot", pkg, fullRefresh = true)
+            }
+            QtRow("上传自定义封面", enabled = !syncing) { coverPicker.launch(arrayOf("image/*")) }
+            QtRow("恢复默认封面", last = true, enabled = !syncing) {
+                model.bridgeApply("apps", "restoreCover", pkg, fullRefresh = true)
+            }
+        }
+    }
+    if (renameSheet) QtSheet("重命名应用", "留空将恢复应用原始名称。", { renameSheet = false }) {
+        QtField("显示名称", renameDraft, { renameDraft = it.take(40) }, "输入自定义应用名", framed = true)
+        QtGap()
+        QtButton("保存到电视", enabled = !state.tvBridge.syncing) {
+            model.bridgeApply("apps", "rename", org.json.JSONObject().put("package", pkg).put("name", renameDraft.trim()), fullRefresh = true)
+            renameSheet = false
+        }
     }
     QtGap(QtSpacing.Related)
     AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Application,{})
