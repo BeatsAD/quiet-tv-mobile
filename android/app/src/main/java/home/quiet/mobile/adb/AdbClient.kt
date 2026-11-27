@@ -98,9 +98,12 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
         return raw.substring(0, result.range.first).trim()
     }
     /** A real transport deadline: closes blocked reads/writes, not just a coroutine wrapper. */
-    @Synchronized internal fun <T> performanceDeadline(timeoutMs: Long = 60_000, block: () -> T): T {
+    @Synchronized internal fun <T> performanceDeadline(timeoutMs: Long = 60_000, block: () -> T): T =
+        transportDeadline(timeoutMs, block)
+
+    private fun <T> transportDeadline(timeoutMs: Long, block: () -> T): T {
         require(timeoutMs in 1..60_000)
-        val timer = java.util.Timer("quiet-performance-deadline", true)
+        val timer = java.util.Timer("quiet-adb-deadline", true)
         val timeout = object : java.util.TimerTask() { override fun run() { close() } }
         timer.schedule(timeout, timeoutMs)
         try { return block() } finally { timeout.cancel(); timer.cancel() }
@@ -340,6 +343,15 @@ class AdbClient(private val tlsUpgrade: ((Socket, AdbIdentity, Endpoint) -> Sock
     }
     @Synchronized fun assertCurrentUser(expected: Int) {
         require(currentUser() == expected) { "电视当前用户已变化，请重新连接并核对" }
+    }
+
+    @Synchronized internal fun probeCurrentUser(expected: Int, timeoutMs: Long = 2500): Boolean {
+        if (closed || socket == null) return false
+        return try {
+            transportDeadline(timeoutMs) { currentUser() == expected }
+        } catch (_: Exception) {
+            false
+        }
     }
     @Synchronized fun packageState(pkg: String, user: Int): PackageState? {
         PackageState.packageName(pkg); require(user >= 0)

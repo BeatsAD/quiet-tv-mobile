@@ -69,7 +69,8 @@ import kotlinx.coroutines.withContext
 
 @Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit, connect: () -> Unit = {}, performance: () -> Unit = {}, pickIcon: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
-    val detail = state.appDetails?.takeIf { it.state.packageName == pkg && it.deviceKey == state.device?.key }
+    val detail = state.appDetails?.takeIf { it.state.packageName == pkg && it.deviceKey == state.device?.key && it.user == state.device.user }
+    val listed = state.visibleApps.firstOrNull { it.packageName == pkg }
     val changes = state.appChanges.filter { it.deviceKey == state.outcomeDeviceKey && it.user == state.outcomeUser && it.pkg == pkg }
     val last = changes.firstOrNull { it.status == "APPLIED" }
     val removedByRecord = detail?.state?.installed == false || detail == null && changes.firstOrNull()?.let { !it.expectedInstalled && it.status == "APPLIED" } == true
@@ -91,7 +92,7 @@ import kotlinx.coroutines.withContext
     val archive = detail?.archive ?: changes.firstOrNull()?.backup
     val coverPath = bridgeFrame?.iconTargets()?.firstOrNull { it.optString("id") == pkg }
         ?.let { it.optString("cover").ifBlank { it.optString("icon") } }.orEmpty()
-    val displayTitle = bridgeApp?.optString("name")?.takeIf(String::isNotBlank) ?: archive?.label ?: changes.firstOrNull()?.label ?: pkg
+    val displayTitle = bridgeApp?.optString("name")?.takeIf(String::isNotBlank) ?: archive?.label ?: listed?.label ?: changes.firstOrNull()?.label ?: pkg
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.surface).padding(QtSpacing.Content),
         verticalAlignment = Alignment.CenterVertically,
@@ -99,17 +100,17 @@ import kotlinx.coroutines.withContext
     ) {
         if (coverPath.isNotEmpty()) BridgeImage(coverPath, model, Modifier.size(65.dp, 42.dp).clip(RoundedCornerShape(8.dp))) {
             ArchiveIcon(archive?.path, 40.dp)
-        } else ArchiveIcon(archive?.path, 54.dp)
+        } else if (archive == null && listed?.icon != null) ListedAppIcon(listed.icon)
+        else ArchiveIcon(archive?.path, 54.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
             Text(displayTitle, color = c.ink, fontSize = QtType.Title3.fontSize, lineHeight = QtType.Title3.lineHeight, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (detail != null) {
-                val meta = listOfNotNull(
-                    if (detail.state.system) "预装应用" else "用户应用",
-                    "v${detail.state.versionName}",
-                    archive?.bytes?.let(::formatSize),
-                ).joinToString("  ")
-                Text(meta, color = c.muted, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            val meta = listOfNotNull(
+                (detail?.state?.system ?: listed?.system)?.let { if (it) "预装应用" else "用户应用" },
+                (detail?.state?.versionName ?: listed?.versionName)?.takeIf(String::isNotBlank)?.let { "v$it" },
+                (archive?.bytes ?: listed?.bytes)?.let(::formatSize),
+                "上次读取".takeIf { detail == null && state.showingCachedApps && listed != null },
+            ).joinToString("  ")
+            if (meta.isNotEmpty()) Text(meta, color = c.muted, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(pkg, color = c.tertiary, fontSize = QtType.Caption.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -121,10 +122,10 @@ import kotlinx.coroutines.withContext
     }
     if (detail == null) {
         QtGap(QtSpacing.Related)
-        QtNotice(if (state.busy) state.phase else "应用身份、签名、当前用户与操作资格尚未核对。")
+        if (state.activeTask == "READ_APP") QtNotice(state.phase)
         QtGap()
         if (state.device == null) QtButton("连接电视并核对", enabled = state.ready && !state.busy, onClick = connect)
-        else QtButton("读取应用详情", enabled = !state.busy) { model.readApp(pkg) }
+        else QtButton("核对管理权限", enabled = !state.busy) { model.readApp(pkg) }
     }
     val enabled = !state.busy && state.device?.uniqueIdentity == true
     fun confirm(action: AppAction) {

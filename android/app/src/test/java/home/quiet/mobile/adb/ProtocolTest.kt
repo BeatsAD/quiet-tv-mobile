@@ -208,5 +208,45 @@ class ProtocolTest {
             } finally {executor.shutdownNow()}
         }
     }
+    @Test fun connectionProbeIsReadOnlyAndPreservesAResponsiveSession() {
+        ServerSocket(0).use { listener ->
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val peer = executor.submit {
+                    listener.accept().use { socket ->
+                        socket.soTimeout = 5000
+                        val input = socket.getInputStream()
+                        val output = socket.getOutputStream()
+                        assertEquals(AdbPacket.CNXN, AdbPacket.readFrom(input).command)
+                        AdbPacket(AdbPacket.CNXN, 0x01000000, 4096).writeTo(output)
+                        repeat(3) { index ->
+                            val request = AdbPacket.readFrom(input)
+                            assertEquals(AdbPacket.OPEN, request.command)
+                            assertEquals("shell:am get-current-user", request.payload.toString(Charsets.UTF_8).trimEnd('\u0000'))
+                            if (index < 2) {
+                                AdbPacket(AdbPacket.OKAY, 99, request.arg0).writeTo(output)
+                                AdbPacket(AdbPacket.WRTE, 99, request.arg0, "10\n".toByteArray()).writeTo(output)
+                                assertEquals(AdbPacket.OKAY, AdbPacket.readFrom(input).command)
+                                AdbPacket(AdbPacket.CLSE, 99, request.arg0).writeTo(output)
+                            } else {
+                                // Stop replying and verify the probe closes this stalled connection.
+                                assertEquals(-1, input.read())
+                            }
+                        }
+                    }
+                }
+                AdbClient().use { client ->
+                    client.connect(Endpoint("127.0.0.1", listener.localPort), identity()) {}
+                    assertFalse(client.probeCurrentUser(0))
+                    assertTrue(client.probeCurrentUser(10))
+                    assertFalse(client.probeCurrentUser(10, timeoutMs = 500))
+                }
+                peer.get(5, TimeUnit.SECONDS)
+            } finally {
+                executor.shutdownNow()
+            }
+        }
+    }
+
     private fun identity() = AdbIdentity(KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair())
 }

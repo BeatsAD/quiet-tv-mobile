@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -61,9 +62,9 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var route by rememberSaveable { mutableStateOf("home") }
     var selected by rememberSaveable { mutableStateOf("home") }
     val homeScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
-    val appsScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+    val appsScroll = rememberLazyListState()
     val routeScroll = rememberSaveable(route, saver = ScrollState.Saver) { ScrollState(0) }
-    val bodyScroll = when (route) { "home" -> homeScroll; "apps" -> appsScroll; else -> routeScroll }
+    val bodyScroll = if (route == "home") homeScroll else routeScroll
     val history = rememberSaveable(saver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf<String>() }
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
     var performanceReturn by rememberSaveable { mutableStateOf<String?>(null) }
@@ -188,7 +189,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         sheet = null
         focus.clearFocus(); model.stopSearch(); appFilter = "已处理"; appOutcomeName = filter?.name; outcomesFromHome = true
         history.clear(); history.add("home"); selected = "apps"; route = "apps"
-        scope.launch { appsScroll.scrollTo(0) }
+        scope.launch { appsScroll.scrollToItem(0) }
     }
     var apkSelectionData by rememberSaveable { mutableStateOf<String?>(null) }
     var pickingForAppList by rememberSaveable { mutableStateOf(false) }
@@ -246,7 +247,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             if (state.error == null && state.device != null && state.feedback != null && state.phoneAppInstallPlan == null) {
                 if (sheet == "app-install") closePhoneAppInstall()
                 notice = "应用已安装到电视"
-                if (route == "apps") model.readApps()
+                if (route == "apps") model.readApps(refreshOutcomes = false)
             }
         }
     }
@@ -344,6 +345,14 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         }
     }
     LaunchedEffect(connecting, auto) { if (connecting && auto) networkAction("search") }
+    LaunchedEffect(route, state.device, state.outcomeDeviceKey, state.outcomeUser, state.ready) {
+        if (!state.ready || route !in setOf("apps", "app-detail")) return@LaunchedEffect
+        model.loadAppListCache()
+        val target = state.device ?: return@LaunchedEffect
+        if (route != "apps" || outcomesFromHome && appFilter == "已处理") return@LaunchedEffect
+        val current = model.state.first { it.device !== target || !it.busy }
+        if (current.device === target && !current.appsRead) model.readApps(refreshOutcomes = false)
+    }
     LaunchedEffect(route, state.device?.key, state.busy, state.tvBridge.status) {
         if (route == "apps" && state.device != null && !state.busy && state.tvBridge.status == "IDLE") {
             model.connectTvBridge(silent = true)
@@ -392,8 +401,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             if (route != source) return@LaunchedEffect
             when {
                 route == "apps" && appOutcomeFilter != null -> model.readAppOutcomes()
-                route in setOf("apps","app-recommendations") -> model.readApps()
-                route == "app-detail" && appPackage.isNotBlank() -> model.readApp(appPackage)
+                route == "app-recommendations" -> model.readApps()
                 route == "files" -> model.readFiles(if (connectionTarget == state.device?.key) connectionDirectory else home.quiet.mobile.adb.RemotePaths.DOWNLOAD)
                 route == "home" -> model.readInstallation()
                 route.startsWith("personal") -> model.readInstallation()
@@ -554,7 +562,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 } else if (route.startsWith("personal")) key(state.selectedDevice?.identityKey ?: state.device?.key) {
                     PersonalScreen(route, state, model, ::go, ::back, { editorExit.leave(confirmation) { sheet = "devices" } })
                 }
-                else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = QtSpacing.Content).padding(top = QtSpacing.Related, bottom = QtSpacing.Block)) {
+                else Column(Modifier.fillMaxSize().then(if (route == "apps") Modifier else Modifier.verticalScroll(bodyScroll)).padding(horizontal = QtSpacing.Content).padding(top = QtSpacing.Related, bottom = QtSpacing.Block)) {
                     if (route == "app-recommendations") { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
                         "home" -> InstallHome(
@@ -583,16 +591,17 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
                         "apps" -> AppListScreen(state, {
-                            if (appOutcomeFilter != null || outcomesFromHome && appFilter == "已处理") model.readAppOutcomes() else {
-                                model.readApps()
-                                if (state.tvBridge.connected) model.bridgeApply("apps", "refresh", true, fullRefresh = true)
+                            when {
+                                appFilter == "已处理" -> model.readAppOutcomes()
+                                appFilter == "已隐藏" && state.tvBridge.connected -> model.bridgeApply("apps", "refresh", true, fullRefresh = true)
+                                else -> model.readApps(refreshOutcomes = false)
                             }
                         },
-                            { appPackage = it; if (!state.busy && state.device != null) model.readApp(it); go("app-detail") },
+                            { appPackage = it; model.clearAppInspection(); go("app-detail") },
                             { if (state.device == null) go("connect") else openApkPicker(InstallPurpose.GENERAL, forAppList = true) }, { go("connect") }, {go("app-recommendations")},
-                            appFilter, { appFilter = it; appOutcomeName = null; if (it != "已处理" && !state.appsRead && state.device != null) model.readApps() }, appOutcomeFilter,
+                            appFilter, { appFilter = it; appOutcomeName = null; if (it == "已处理" && state.device != null) model.readAppOutcomes() }, appOutcomeFilter,
                             { appOutcomeName = null; appFilter = "已处理" }, if (outcomesFromHome) ({ back() }) else null, { go("personal-icons") },
-                            { appPackage = it; model.readApp(it); sheet = "app-actions" },
+                            { appPackage = it; model.clearAppInspection(); model.readApp(it); sheet = "app-actions" },
                             manage = { sheet = "devices" },
                             reorder = { order, revision ->
                                 val live = model.state.value
@@ -600,12 +609,14 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                                     model.bridgeApply("dock", "gridOrder", org.json.JSONArray(order), fullRefresh = true)
                                 }
                             },
+                            listState = appsScroll,
+                            modifier = Modifier.weight(1f),
                             fetchCover = { path, fallback ->
                                 BridgeImage(path, model, Modifier.size(42.dp, 30.dp).clip(RoundedCornerShape(7.dp))) {
                                     ListedAppIcon(fallback)
                                 }
                             })
-                        "app-recommendations" -> AppRecommendationsScreen(state,model,{appPackage=it;if(!state.busy)model.readApp(it);go("app-detail")},{go("connect")})
+                        "app-recommendations" -> AppRecommendationsScreen(state,model,{ appPackage = it; model.clearAppInspection(); go("app-detail") },{go("connect")})
                         "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") }, ::openPerformance, { go("app-icon-picker") })
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
@@ -644,7 +655,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                             QtGap(if (state.records.isEmpty()) QtSpacing.Section else QtSpacing.Inline)
                             QtButton("保存记录文本", secondary = true, onClick = ::saveRecords)
                         }
-                        "recovery" -> RecoveryScreen(route, state, ::go, model::restoreDesktop) { pkg -> appPackage = pkg; if (!state.busy) model.readApp(pkg); go("app-detail") }
+                        "recovery" -> RecoveryScreen(route, state, ::go, model::restoreDesktop) { pkg -> appPackage = pkg; model.clearAppInspection(); go("app-detail") }
                         "restore" -> DesktopRecoveryScreen(state,model)
                         "about" -> AboutScreen()
                         "updates" -> UpdateScreen(state, model)

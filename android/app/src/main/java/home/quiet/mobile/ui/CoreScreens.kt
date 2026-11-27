@@ -2,6 +2,10 @@ package home.quiet.mobile.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +62,8 @@ import kotlin.math.roundToInt
     manage: () -> Unit = connect,
     reorder: (List<String>, String) -> Unit = { _, _ -> },
     fetchCover: (@Composable (String, String?) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
+    modifier: Modifier = Modifier,
 ) {
     val c = LocalPrototypeColors.current
     val frame = state.tvBridge.frame?.takeIf { state.tvBridge.connected }
@@ -67,128 +73,132 @@ import kotlin.math.roundToInt
     val sort = savedSort.takeIf { it in sortOptions } ?: sortOptions.first()
     var search by rememberSaveable(state.device?.key, state.device?.user) { mutableStateOf("") }
     var sortSheet by rememberSaveable { mutableStateOf(false) }
-    returnHome?.let { QtTextButton("返回电视", onClick = it) }
-    val canRefresh = state.device != null && !state.busy && !state.tvBridge.syncing
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
-        CurrentTelevision(state, Modifier.weight(1f), showStatus = state.device == null, manage = manage)
-        Box(
-            Modifier.size(48.dp).alpha(if (canRefresh) 1f else .42f)
-                .semantics { contentDescription = if (outcomeFilter != null) "核对处理名单" else "读取应用列表" }
-                .clickable(enabled = canRefresh, role = Role.Button, onClick = refresh),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(34.dp).clip(CircleShape).background(c.soft), contentAlignment = Alignment.Center) {
-                QtIcon(Glyph.Refresh, color = c.accent, size = 16.dp)
-            }
-        }
-        val canAdd = !state.busy && !state.deviceListBusy
-        Box(Modifier.heightIn(min = 48.dp).alpha(if (canAdd) 1f else .42f)
-            .clickable(enabled = canAdd, role = Role.Button, onClick = add), contentAlignment = Alignment.Center) {
-            Row(Modifier.heightIn(min = 34.dp).clip(CircleShape).background(c.accent).padding(horizontal = QtSpacing.Related),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
-                QtIcon(Glyph.Plus, color = Color.White, size = 15.dp)
-                Text("安装到电视", color = Color.White, style = QtType.Footnote, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-    QtGap(QtSpacing.Text)
-    if (outcomeFilter == null) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(11.dp)).background(c.soft).padding(horizontal = QtSpacing.Related),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
+    val canRefresh = state.device != null && !state.busy
+    val visible = state.visibleApps
+    val showList = state.device != null || state.cachedAppList != null || filter in setOf("已处理", "可恢复")
+    val header: @Composable () -> Unit = header@{
+        returnHome?.let { QtTextButton("返回电视", onClick = it) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+            CurrentTelevision(state, Modifier.weight(1f), showStatus = state.device == null, manage = manage)
+            Box(
+                Modifier.size(48.dp).alpha(if (canRefresh) 1f else .42f)
+                    .semantics { contentDescription = if (outcomeFilter != null) "核对处理名单" else "读取应用列表" }
+                    .clickable(enabled = canRefresh, role = Role.Button, onClick = refresh),
+                contentAlignment = Alignment.Center,
             ) {
-                QtIcon(Glyph.Search, color = c.muted, size = 16.dp)
-                BasicTextField(
-                    value = search,
-                    onValueChange = { search = it.take(40) },
-                    enabled = state.device != null || filter in setOf("已处理", "可恢复"),
-                    modifier = Modifier.weight(1f).semantics { contentDescription = "搜索应用" },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = QtType.Subhead.fontSize, color = c.ink, lineHeight = QtType.Subhead.lineHeight),
-                    cursorBrush = SolidColor(c.accent),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (search.isEmpty()) Text(if (state.appsRead) "搜索 ${state.apps.size} 个应用或包名" else "搜索应用或包名",
-                                color = c.muted, style = QtType.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            inner()
-                        }
-                    },
-                )
-                if (search.isNotEmpty()) {
-                    Box(Modifier.size(24.dp).clickable(role = Role.Button) { search = "" }, contentAlignment = Alignment.Center) {
-                        QtIcon(Glyph.Close, color = c.muted, size = 14.dp)
-                    }
+                Box(Modifier.size(34.dp).clip(CircleShape).background(c.soft), contentAlignment = Alignment.Center) {
+                    QtIcon(Glyph.Refresh, color = c.accent, size = 16.dp)
                 }
             }
-            Row(
-                Modifier.height(40.dp).clip(RoundedCornerShape(11.dp)).background(c.surface)
-                    .clickable(role = Role.Button) { sortSheet = true }
-                    .padding(horizontal = QtSpacing.Related),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline),
-            ) {
-                QtIcon(Glyph.Tools, color = c.accent, size = 14.dp)
-                Text("排序", color = c.accent, style = QtType.Footnote, fontWeight = FontWeight.Medium)
+            val canAdd = !state.busy && !state.deviceListBusy
+            Box(Modifier.heightIn(min = 48.dp).alpha(if (canAdd) 1f else .42f)
+                .clickable(enabled = canAdd, role = Role.Button, onClick = add), contentAlignment = Alignment.Center) {
+                Row(Modifier.heightIn(min = 34.dp).clip(CircleShape).background(c.accent).padding(horizontal = QtSpacing.Related),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
+                    QtIcon(Glyph.Plus, color = Color.White, size = 15.dp)
+                    Text("安装到电视", color = Color.White, style = QtType.Footnote, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
         QtGap(QtSpacing.Text)
-    }
-    if (outcomeFilter != null) {
-        CompositionLocalProvider(LocalPrototypeColors provides c) {
-        val summary = state.appOutcomes
-        QtGap(QtSpacing.Related)
-        Text("${outcomeFilter.title}  ${summary?.items(outcomeFilter)?.size ?: 0} 个${if (state.device == null) "  上次核对" else ""}", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
-        QtTextButton("查看全部已处理", onClick = showAllOutcomes)
-        if (summary?.incomplete == true || (summary?.pendingCount ?: 0) > 0) QtNotice("部分记录待核对，名单仅展示已核实结果。")
-        val items = summary?.items(outcomeFilter).orEmpty()
-        if (state.device == null) { QtNotice("当前显示缓存名单，连接后核对应用状态。"); QtTextButton("连接电视", enabled = state.ready && !state.busy, onClick = connect) }
-        if (items.isEmpty()) { QtGap(); QtEmpty("暂无${outcomeFilter.title}应用", "仅统计本助手处理且仍生效的结果。", illustration = EmptyIllustration.Apps) }
-        else QtGroup { items.forEachIndexed { index, item ->
-            QtRow(item.label ?: item.pkg, metadata = "${if (item.source == "SYSTEM") "预装应用" else if (item.source == "USER") "用户应用" else "来源待确认"}  构建 ${item.version}",
-                value = if (outcomeFilter == AppOutcomeFilter.REMOVED) "已移除" else "已停用", icon = Glyph.Apps,
-                minHeight = 68.dp, last = index == items.lastIndex, enabled = !state.busy, onClick = { open(item.pkg) })
-        } }
-        }
-        return
-    }
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (state.tvBridge.connected) {
-            Row(
-                Modifier.height(34.dp).clip(CircleShape).background(QtTint.Purple.copy(alpha = 0.14f))
-                    .clickable(enabled = !state.busy, role = Role.Button, onClick = openIcons)
-                    .padding(horizontal = QtSpacing.Related),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline),
-            ) {
-                QtIcon(Glyph.Wand, color = QtTint.Purple, size = 14.dp)
-                Text("一键换图标", color = QtTint.Purple, fontSize = QtType.Footnote.fontSize, fontWeight = FontWeight.SemiBold)
+        if (outcomeFilter == null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(11.dp)).background(c.soft).padding(horizontal = QtSpacing.Related),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
+                ) {
+                    QtIcon(Glyph.Search, color = c.muted, size = 16.dp)
+                    BasicTextField(
+                        value = search,
+                        onValueChange = { search = it.take(40) },
+                        enabled = showList,
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "搜索应用" },
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = QtType.Subhead.fontSize, color = c.ink, lineHeight = QtType.Subhead.lineHeight),
+                        cursorBrush = SolidColor(c.accent),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (search.isEmpty()) Text(if (state.appsRead) "搜索 ${visible.size} 个应用或包名" else "搜索应用或包名",
+                                    color = c.muted, style = QtType.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                inner()
+                            }
+                        },
+                    )
+                    if (search.isNotEmpty()) {
+                        Box(Modifier.size(24.dp).clickable(role = Role.Button) { search = "" }, contentAlignment = Alignment.Center) {
+                            QtIcon(Glyph.Close, color = c.muted, size = 14.dp)
+                        }
+                    }
+                }
+                Row(
+                    Modifier.height(40.dp).clip(RoundedCornerShape(11.dp)).background(c.surface)
+                        .clickable(role = Role.Button) { sortSheet = true }
+                        .padding(horizontal = QtSpacing.Related),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline),
+                ) {
+                    QtIcon(Glyph.Tools, color = c.accent, size = 14.dp)
+                    Text("排序", color = c.accent, style = QtType.Footnote, fontWeight = FontWeight.Medium)
+                }
             }
+            QtGap(QtSpacing.Text)
         }
-        listOf("全部", "用户", "预装", "已隐藏", "已停用", "可恢复").forEach { item ->
-            val selected = filter == item
+        if (outcomeFilter != null) {
+            CompositionLocalProvider(LocalPrototypeColors provides c) {
+            val summary = state.appOutcomes
+            QtGap(QtSpacing.Related)
+            Text("${outcomeFilter.title}  ${summary?.items(outcomeFilter)?.size ?: 0} 个${if (state.device == null) "  上次核对" else ""}", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
+            QtTextButton("查看全部已处理", onClick = showAllOutcomes)
+            if (summary?.incomplete == true || (summary?.pendingCount ?: 0) > 0) QtNotice("部分记录待核对，名单仅展示已核实结果。")
+            val items = summary?.items(outcomeFilter).orEmpty()
+            if (state.device == null) { QtNotice("当前显示缓存名单，连接后核对应用状态。"); QtTextButton("连接电视", enabled = state.ready && !state.busy, onClick = connect) }
+            if (items.isEmpty()) { QtGap(); QtEmpty("暂无${outcomeFilter.title}应用", "仅统计本助手处理且仍生效的结果。", illustration = EmptyIllustration.Apps) }
+            else QtGroup { items.forEachIndexed { index, item ->
+                QtRow(item.label ?: item.pkg, metadata = "${if (item.source == "SYSTEM") "预装应用" else if (item.source == "USER") "用户应用" else "来源待确认"}  构建 ${item.version}",
+                    value = if (outcomeFilter == AppOutcomeFilter.REMOVED) "已移除" else "已停用", icon = Glyph.Apps,
+                    minHeight = 68.dp, last = index == items.lastIndex, enabled = !state.busy, onClick = { open(item.pkg) })
+            } }
+            }
+            return@header
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (state.tvBridge.connected) {
+                Row(
+                    Modifier.height(34.dp).clip(CircleShape).background(QtTint.Purple.copy(alpha = 0.14f))
+                        .clickable(enabled = !state.busy, role = Role.Button, onClick = openIcons)
+                        .padding(horizontal = QtSpacing.Related),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline),
+                ) {
+                    QtIcon(Glyph.Wand, color = QtTint.Purple, size = 14.dp)
+                    Text("一键换图标", color = QtTint.Purple, fontSize = QtType.Footnote.fontSize, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            listOf("全部", "用户", "预装", "已隐藏", "已停用", "可恢复").forEach { item ->
+                val selected = filter == item
+                Box(
+                    Modifier.height(34.dp).clip(CircleShape).background(if (selected) c.accent else c.surface)
+                        .clickable(role = Role.Button) { selectFilter(item) }
+                        .padding(horizontal = QtSpacing.Related),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(item, color = if (selected) Color.White else c.ink, fontSize = QtType.Footnote.fontSize, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
             Box(
-                Modifier.height(34.dp).clip(CircleShape).background(if (selected) c.accent else c.surface)
-                    .clickable(role = Role.Button) { selectFilter(item) }
+                Modifier.height(34.dp).clip(CircleShape).background(c.soft)
+                    .clickable(enabled = !state.busy, role = Role.Button, onClick = recommendations)
                     .padding(horizontal = QtSpacing.Related),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(item, color = if (selected) Color.White else c.ink, fontSize = QtType.Footnote.fontSize, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                Text("停用建议", color = c.accent, fontSize = QtType.Footnote.fontSize, fontWeight = FontWeight.Medium)
             }
-        }
-        Box(
-            Modifier.height(34.dp).clip(CircleShape).background(c.soft)
-                .clickable(enabled = !state.busy, role = Role.Button, onClick = recommendations)
-                .padding(horizontal = QtSpacing.Related),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("停用建议", color = c.accent, fontSize = QtType.Footnote.fontSize, fontWeight = FontWeight.Medium)
         }
     }
     if (sortSheet) {
@@ -213,12 +223,12 @@ import kotlin.math.roundToInt
             (change.backup != null || change.source == "SYSTEM" && managed[change.pkg]?.optBoolean("recoverable") == true)
     }
     val sources = when (filter) {
-        "已处理" -> changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
+        "已处理" -> changes.map { change -> visible.firstOrNull { it.packageName == change.pkg }
             ?: ListedApp(change.pkg, change.source == "SYSTEM", change.label ?: change.backup?.label) }
         "可恢复" -> localRecoverable
-            .filterNot { change -> state.apps.any { it.packageName == change.pkg } }
+            .filterNot { change -> visible.any { it.packageName == change.pkg } }
             .map { ListedApp(it.pkg, it.source == "SYSTEM", it.label ?: it.backup?.label) }
-        else -> state.apps.filter { item ->
+        else -> visible.filter { item ->
             when (filter) {
                 "用户" -> !item.system
                 "预装" -> item.system
@@ -241,93 +251,109 @@ import kotlin.math.roundToInt
     val revision = frame?.domainRevision("dock").orEmpty()
     val visibleOrder = apps.map(ListedApp::packageName).filter { it in ranks }
     val allowSort = sort == "自定义顺序" && visibleOrder.size > 1 && revision.isNotBlank() && canRefresh &&
-        state.device?.uniqueIdentity == true
-    if (state.device == null && filter !in setOf("已处理", "可恢复")) {
-        QtGap(QtSpacing.Section)
-        QtButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
-    } else {
-        QtGap(QtSpacing.Related)
-        if (state.device == null) {
-            QtNotice("当前显示本机记录，连接后核对应用状态。")
-            QtTextButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
-        }
-        if (filter == "已处理") QtSection("已处理记录")
-        state.appsMessage?.let { QtNotice(it); QtGap(QtSpacing.Related) }
-        if (apps.isEmpty()) {
-            QtGap(QtSpacing.Related)
-            val message = when {
-                filter == "已隐藏" && frame == null -> "连接 QuietTV 后读取隐藏应用"
-                filter == "可恢复" -> "暂无可恢复应用"
-                filter == "已处理" -> "暂无已处理应用"
-                !state.appsRead -> "尚未读取应用列表"
-                else -> "此分类暂无应用"
-            }
-            QtEmpty(message, illustration = EmptyIllustration.Apps)
-            if (filter != "全部") { QtGap(QtSpacing.Section); QtTextButton("查看全部应用") { selectFilter("全部") } }
-        }
-        QtGroup {
-            apps.forEachIndexed { index, app -> key(app.packageName) {
-                val id = app.packageName
-                val change = changes.firstOrNull { it.pkg == id }
-                val status = when {
-                    filter == "可恢复" -> "可恢复"
-                    filter == "已处理" -> when (change?.status) {
-                        "APPLIED" -> if (change.expectedInstalled) "已处理" else "已卸载"
-                        "RESTORED" -> "已恢复"
-                        else -> "待核对"
+        state.device?.uniqueIdentity == true && !state.tvBridge.syncing && state.appsRead
+    LazyColumn(modifier.fillMaxWidth(), state = listState) {
+        item(key = "apps-header") {
+            Column {
+                header()
+                if (outcomeFilter != null) return@Column
+                QtGap(QtSpacing.Related)
+                if (state.device == null) {
+                    if (showList) QtTextButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
+                    else QtButton("连接电视", enabled = state.ready && !state.busy, onClick = connect)
+                }
+                if (filter == "已处理") QtSection("已处理记录")
+                if (state.showingCachedApps) {
+                    QtNotice("上次读取  ${recordTime(requireNotNull(state.cachedAppList).readAt)}")
+                    QtGap(QtSpacing.Related)
+                }
+                if (state.activeTask == "LIST_APPS" && state.appsMessage == null) {
+                    QtNotice("正在刷新应用列表")
+                    QtGap(QtSpacing.Related)
+                }
+                state.appsMessage?.let { QtNotice(it); QtGap(QtSpacing.Related) }
+                if (showList && apps.isEmpty() && state.activeTask != "LIST_APPS") {
+                    val message = when {
+                        filter == "已隐藏" && frame == null -> "连接 QuietTV 后读取隐藏应用"
+                        filter == "可恢复" -> "暂无可恢复应用"
+                        filter == "已处理" -> "暂无已处理应用"
+                        !state.appsRead && !state.showingCachedApps -> "尚未读取应用列表"
+                        else -> "此分类暂无应用"
                     }
-                    app.enabled in 2..4 -> "已停用"
-                    managed[id]?.optBoolean("hidden") == true -> "已隐藏"
-                    else -> null
+                    QtEmpty(message, illustration = EmptyIllustration.Apps)
+                    if (filter != "全部") {
+                        QtGap(QtSpacing.Section)
+                        QtTextButton("查看全部应用") { selectFilter("全部") }
+                    }
                 }
-                val art = covers[id]?.let { it.optString("cover").ifBlank { it.optString("icon") } }.orEmpty()
-                var drag by remember { mutableFloatStateOf(0f) }
-                var rowHeight by remember { mutableIntStateOf(1) }
-                val position = visibleOrder.indexOf(id)
-                Box(Modifier.onSizeChanged { rowHeight = it.height }
-                    .zIndex(if (drag != 0f) 1f else 0f).graphicsLayer { translationY = drag }
-                    .background(c.surface)) {
-                    QtRow(display(app),
-                        metadata = listOfNotNull(app.versionName?.takeIf(String::isNotBlank)?.let { "v$it" } ?: app.versionCode?.let { "构建 $it" },
-                            app.bytes?.let(::formatSize)).joinToString("  "),
-                        leading = {
-                            if (art.isNotBlank() && fetchCover != null) fetchCover(art, app.icon) else ListedAppIcon(app.icon)
-                        },
-                        trailing = {
-                            if (status != null) Text(status, style = QtType.Caption,
-                                color = if (status == "已停用") c.danger else c.warning)
-                            if (allowSort && position >= 0) Box(
-                                Modifier.size(48.dp).semantics { contentDescription = "拖动排序 ${display(app)}" }
-                                    .pointerInput(revision, visibleOrder, fullOrder) {
-                                        detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragCancel = { drag = 0f },
-                                            onDragEnd = {
-                                                val target = (position + (drag / rowHeight.coerceAtLeast(1)).roundToInt())
-                                                    .coerceIn(0, visibleOrder.lastIndex)
-                                                drag = 0f
-                                                if (target != position) {
-                                                    val moved = visibleOrder.toMutableList()
-                                                    moved.add(target, moved.removeAt(position))
-                                                    val ordered = moved.iterator()
-                                                    reorder(fullOrder.map { if (it in visibleOrder) ordered.next() else it }, revision)
-                                                }
-                                            },
-                                            onVerticalDrag = { change, amount -> change.consume(); drag += amount })
-                                    }, contentAlignment = Alignment.Center,
-                                ) { QtIcon(Glyph.Grip, color = c.muted, size = 16.dp) }
-                            if (state.device != null && filter != "可恢复") Box(
-                                Modifier.size(48.dp).semantics { contentDescription = "${display(app)}的更多操作" }
-                                    .clickable(enabled = !state.busy, role = Role.Button) { more(id) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(Modifier.size(26.dp).clip(CircleShape).background(c.soft), contentAlignment = Alignment.Center) {
-                                    QtIcon(Glyph.Dots, color = c.muted, size = 15.dp)
-                                }
+            }
+        }
+        if (showList && outcomeFilter == null) itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
+            val id = app.packageName
+            val change = changes.firstOrNull { it.pkg == id }
+            val status = when {
+                filter == "可恢复" -> "可恢复"
+                filter == "已处理" -> when (change?.status) {
+                    "APPLIED" -> if (change.expectedInstalled) "已处理" else "已卸载"
+                    "RESTORED" -> "已恢复"
+                    else -> "待核对"
+                }
+                app.enabled in 2..4 -> "已停用"
+                managed[id]?.optBoolean("hidden") == true -> "已隐藏"
+                else -> null
+            }
+            val art = covers[id]?.let { it.optString("cover").ifBlank { it.optString("icon") } }.orEmpty()
+            var drag by remember { mutableFloatStateOf(0f) }
+            var rowHeight by remember { mutableIntStateOf(1) }
+            val position = visibleOrder.indexOf(id)
+            Box(Modifier.onSizeChanged { rowHeight = it.height }
+                .zIndex(if (drag != 0f) 1f else 0f).graphicsLayer { translationY = drag }
+                .clip(RoundedCornerShape(
+                    topStart = if (index == 0) 12.dp else 0.dp,
+                    topEnd = if (index == 0) 12.dp else 0.dp,
+                    bottomStart = if (index == apps.lastIndex) 12.dp else 0.dp,
+                    bottomEnd = if (index == apps.lastIndex) 12.dp else 0.dp,
+                )).background(c.surface)) {
+                QtRow(display(app),
+                    metadata = listOfNotNull(app.versionName?.takeIf(String::isNotBlank)?.let { "v$it" } ?: app.versionCode?.let { "构建 $it" },
+                        app.bytes?.let(::formatSize)).joinToString("  "),
+                    leading = {
+                        if (art.isNotBlank() && fetchCover != null) fetchCover(art, app.icon) else ListedAppIcon(app.icon)
+                    },
+                    trailing = {
+                        if (status != null) Text(status, style = QtType.Caption,
+                            color = if (status == "已停用") c.danger else c.warning)
+                        if (allowSort && position >= 0) Box(
+                            Modifier.size(48.dp).semantics { contentDescription = "拖动排序 ${display(app)}" }
+                                .pointerInput(revision, visibleOrder, fullOrder) {
+                                    detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragCancel = { drag = 0f },
+                                        onDragEnd = {
+                                            val target = (position + (drag / rowHeight.coerceAtLeast(1)).roundToInt())
+                                                .coerceIn(0, visibleOrder.lastIndex)
+                                            drag = 0f
+                                            if (target != position) {
+                                                val moved = visibleOrder.toMutableList()
+                                                moved.add(target, moved.removeAt(position))
+                                                val ordered = moved.iterator()
+                                                reorder(fullOrder.map { if (it in visibleOrder) ordered.next() else it }, revision)
+                                            }
+                                        },
+                                        onVerticalDrag = { change, amount -> change.consume(); drag += amount })
+                                }, contentAlignment = Alignment.Center,
+                            ) { QtIcon(Glyph.Grip, color = c.muted, size = 16.dp) }
+                        if (state.device != null && filter != "可恢复") Box(
+                            Modifier.size(48.dp).semantics { contentDescription = "${display(app)}的更多操作" }
+                                .clickable(enabled = !state.busy, role = Role.Button) { more(id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.size(26.dp).clip(CircleShape).background(c.soft), contentAlignment = Alignment.Center) {
+                                QtIcon(Glyph.Dots, color = c.muted, size = 15.dp)
                             }
-                        },
-                        icon = Glyph.Apps, minHeight = 64.dp, last = index == apps.lastIndex,
-                        enabled = !state.busy, onClick = { open(id) })
-                }
-            } }
+                        }
+                    },
+                    icon = Glyph.Apps, minHeight = 64.dp, last = index == apps.lastIndex,
+                    enabled = !state.busy, onClick = { open(id) })
+            }
         }
     }
 }

@@ -121,11 +121,10 @@ class EmptyIllustrationTest {
     @Test fun emptyApplicationFilterCanReturnToAllWithoutConnecting() {
         val page = mutableStateOf(AssistantState(ready = true, device = device(), appsRead = true))
         var connects = 0
+        val filter = mutableStateOf("全部")
         ui.setContent {
             AssistantTheme(true) {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    AppListScreen(page.value, {}, {}, {}, { connects++ })
-                }
+                AppListScreen(page.value, {}, {}, {}, { connects++ }, filter = filter.value, selectFilter = { filter.value = it })
             }
         }
         ui.onNodeWithText("已处理").performClick()

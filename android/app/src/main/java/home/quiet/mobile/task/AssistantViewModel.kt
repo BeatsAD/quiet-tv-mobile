@@ -3,6 +3,7 @@ package home.quiet.mobile.task
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import home.quiet.mobile.QuietApplication
@@ -41,7 +42,12 @@ import home.quiet.mobile.results.*
 
 data class ListedApp(val packageName: String, val system: Boolean, val label: String? = null, val enabled: Int? = null, val bytes: Long? = null,
     val versionName: String? = null, val versionCode: Long? = null, val icon: String? = null)
-private data class AppsReadResult(val apps: List<ListedApp>,val message: String?,val profile: FirmwareProfile?,val retained: Set<RetainedFunction>)
+private val readsWithConnectionProbe = setOf("LIST_APPS", "READ_APP", "READ_APP_OUTCOMES", "PREPARE_INSTALL", "READ_SETUP", "READ_DEVICE_INFO")
+
+private data class AppsReadResult(
+    val apps: List<ListedApp>, val message: String?, val profile: FirmwareProfile?,
+    val retained: Set<RetainedFunction>, val snapshot: AppListSnapshot?,
+)
 data class TvBridgeState(
     val status: String = "IDLE",
     val session: TvBridgeSession? = null,
@@ -84,6 +90,7 @@ data class AssistantState(
     val apps: List<ListedApp> = emptyList(),
     val appsRead: Boolean = false,
     val appsMessage: String? = null,
+    val appListSnapshot: AppListSnapshot? = null,
     val deviceInfo: DeviceInfo? = null,
     val discoveries: List<DiscoveredDevice> = emptyList(),
     val searching: Boolean = false,
@@ -128,6 +135,11 @@ data class AssistantState(
 ) {
     val outcomeDeviceKey get() = device?.key ?: selectedDevice?.identityKey
     val outcomeUser get() = device?.user ?: selectedDevice?.androidUser?.toIntOrNull()
+    val cachedAppList get() = appListSnapshot?.takeIf {
+        device?.uniqueIdentity != false && it.matches(outcomeDeviceKey, outcomeUser)
+    }
+    val showingCachedApps get() = !appsRead && apps.isEmpty() && cachedAppList != null
+    val visibleApps get() = if (showingCachedApps) cachedAppList?.apps.orEmpty() else apps
     val adContext:AdContext? get() {
         val d=device ?: return null;val s=setup ?: return null
         if(!d.uniqueIdentity || !d.fingerprintHash.matches(Regex("[a-f0-9]{64}")) || s.deviceKey!=d.key || !s.complete || hasPendingDesktopWrite())return null
@@ -214,10 +226,12 @@ class AssistantViewModel internal constructor(application: Application, private 
     @Volatile private var pairingClient: AdbPairing? = null
     private var pendingIdentityApproval: IdentityApproval? = null
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    private var connectionProbe: Job? = null
+    private var lastAutomaticReconnectAt: Long? = null
     private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onLost(network: Network) { viewModelScope.launch {
-            if (mutable.value.device != null || mutable.value.busy) disconnect("手机网络已变化，请重新连接并核对", intentional = mutable.value.device == null && !mutable.value.connectionStatus.inProgress)
-        } }
+        override fun onLost(network: Network) {
+            viewModelScope.launch { checkAfterNetworkChange() }
+        }
     }
     init {
         connectivity.registerDefaultNetworkCallback(callback)
@@ -1590,7 +1604,50 @@ class AssistantViewModel internal constructor(application: Application, private 
             saveDocument("remote-binding:${device.key}","REMOTE_REVOKED",binding.json())
         }, apply = { if(mutable.value.remoteConnected) disconnect("此手机的电视远程绑定已撤销"); mutable.update { it.copy(remoteBinding=null,remoteCheckedAt=0) } })
 
-    fun connect(address: String, port: String, pairingPort: String? = null, pairingCode: String? = null, remote: RemoteBinding? = null, expectedDevice: DeviceEntry? = null) {
+    private fun checkAfterNetworkChange() {
+        val session = client ?: return
+        val device = mutable.value.device ?: return
+        if (connectionProbe?.isActive == true) return
+        connectionProbe = viewModelScope.launch {
+            delay(350)
+            val current = state.first { it.device !== device || !it.busy }
+            if (client !== session || current.device !== device) return@launch
+            val alive = withContext(Dispatchers.IO) { session.probeCurrentUser(device.user) }
+            if (!alive && client === session && mutable.value.device === device && !mutable.value.busy) {
+                val wasRemote = mutable.value.remoteConnected
+                val tls = session.tlsNegotiated
+                disconnect("电视连接已中断，请重新核对", intentional = false)
+                if (!wasRemote) reconnectAuthorizedLan(device, tls)
+            }
+        }
+    }
+
+    private fun reconnectAuthorizedLan(device: DeviceSnapshot, tls: Boolean) {
+        val before = mutable.value
+        val target = before.selectedDevice?.takeIf {
+            device.uniqueIdentity && it.identityKey == device.key && it.androidUser == device.user.toString() &&
+                it.host == device.endpoint.host && it.port == device.endpoint.port
+        } ?: return
+        fun hasWriteAwaitingReadback(state: AssistantState) = (state.pendingDesktopTasks + state.records)
+            .any { pendingDesktopWrite(it, device.key, device.user) }
+        if (!uiActive || hasWriteAwaitingReadback(before)) return
+        val now = SystemClock.elapsedRealtime()
+        if (lastAutomaticReconnectAt?.let { now - it < 30_000 } == true) return
+        lastAutomaticReconnectAt = now
+        viewModelScope.launch {
+            delay(750)
+            val current = mutable.value
+            if (uiActive && current.device == null && !current.busy && !current.deviceListBusy &&
+                current.operationRevision == before.operationRevision && current.selectedDevice?.identityKey == target.identityKey &&
+                current.connectionStatus == ConnectionStatus.Interrupted && !hasWriteAwaitingReadback(current)) {
+                connect(target.host, target.port.toString(), expectedDevice = target, reuseAuthorization = true, requireExistingTls = tls)
+            }
+        }
+    }
+
+    fun connect(address: String, port: String, pairingPort: String? = null, pairingCode: String? = null,
+        remote: RemoteBinding? = null, expectedDevice: DeviceEntry? = null,
+        reuseAuthorization: Boolean = false, requireExistingTls: Boolean = false) {
         if (!mutable.value.ready || mutable.value.busy || mutable.value.deviceListBusy) return
         val approval = pendingIdentityApproval; pendingIdentityApproval = null
         val endpoint = try { Endpoint.parse(address, port) } catch (e: IllegalArgumentException) {
@@ -1636,8 +1693,9 @@ class AssistantViewModel internal constructor(application: Application, private 
                         mutable.update { it.copy(phase = "已完成配对  正在连接并核对身份", connectionStatus = ConnectionStatus.Connecting) }
                     }
                     ensureActive()
-                    session.connect(endpoint, identity, requireTls = pairEndpoint != null || approval?.takeIf { it.endpoint == endpoint }?.tls == true) {
+                    session.connect(endpoint, identity, requireTls = requireExistingTls || pairEndpoint != null || approval?.takeIf { it.endpoint == endpoint }?.tls == true) {
                         ensureActive()
+                        if (reuseAuthorization) throw IOException("电视需要重新授权，请手动连接")
                         mutable.update { it.copy(phase = "请在电视上允许此手机的调试授权", connectionStatus = ConnectionStatus.AwaitingAuthorization) }
                         dao.updateTask(taskId!!, "AUTHORIZING", "等待电视授权", pairingSent, "", System.currentTimeMillis())
                     }
@@ -1746,6 +1804,10 @@ class AssistantViewModel internal constructor(application: Application, private 
         val task = dao.task(change.taskId)
         require(task != null && task.sent && task.writeOperation && task.kind == "PACKAGE_ACTION" && task.deviceKey == device.key && task.androidUser == device.user && task.target == change.pkg) { "原任务缺少已发送的匹配记录，停止恢复" }
     }
+    fun clearAppInspection() {
+        mutable.update { it.copy(appDetails = null) }
+    }
+
     fun readApp(pkg: String) = execute("READ_APP", "核对应用身份与资格", summary = "应用归档、当前用户状态、关键角色和本机命令能力已核对  未修改电视",
         work = { s, d, c -> ApplicationManager(app, archives = app.installedApks).read(s, d, pkg, c::checkActive).also { observeAppOutcome(d, pkg, it) } }, apply = { details ->
             mutable.update { old -> old.copy(appDetails = details, apps = old.apps.map { listed ->
@@ -2504,11 +2566,50 @@ class AssistantViewModel internal constructor(application: Application, private 
     fun readDeviceInfo() = execute("READ_DEVICE_INFO", "读取设备信息", summary = "已读取存储和当前用户的 QuietTV 状态  未修改应用状态",
         work = { s, d, _ -> DeviceInfo(s.storageSpace(), listOfNotNull(s.packageState("home.quiet.tv", d.user), s.packageState("com.coocaa.quiettv", d.user)).filter { it.installed }, System.currentTimeMillis(), s.displayInfo(), if (!mutable.value.remoteConnected) s.activeMac(d.endpoint.host) else null) },
         apply = { info -> mutable.update { it.copy(deviceInfo = info) } })
-    fun readApps() = execute("LIST_APPS", "读取当前用户应用", write = mutable.value.device?.uniqueIdentity == true,
+    suspend fun loadAppListCache() {
+        val initial = mutable.value
+        val key = initial.outcomeDeviceKey ?: return
+        val user = initial.outcomeUser ?: return
+        if (initial.cachedAppList != null || initial.device?.uniqueIdentity == false) return
+        val cached = withContext(Dispatchers.IO) {
+            runCatching {
+                dao.item(AppListSnapshot.storageKey(key, user))?.takeIf { it.kind == AppListSnapshot.KIND }
+                    ?.let { AppListSnapshot.parse(it.json) }?.takeIf { it.matches(key, user) }
+            }.getOrNull()
+        } ?: return
+        mutable.update {
+            if (it.outcomeDeviceKey == key && it.outcomeUser == user && it.cachedAppList == null) {
+                it.copy(appListSnapshot = cached)
+            } else it
+        }
+    }
+
+    private fun saveAppList(device: DeviceSnapshot, apps: List<ListedApp>): AppListSnapshot? {
+        if (!device.uniqueIdentity) return null
+        val snapshot = AppListSnapshot(device.key, device.user, System.currentTimeMillis(), apps)
+        runCatching {
+            val raw = snapshot.json().let { rich ->
+                if (rich.toByteArray().size <= 900_000) rich else snapshot.json(includeIcons = false)
+            }
+            if (raw.toByteArray().size <= 900_000) {
+                saveDocument(AppListSnapshot.storageKey(device.key, device.user), AppListSnapshot.KIND, raw)
+            }
+        }
+        return snapshot
+    }
+
+    fun readApps(refreshOutcomes: Boolean = true) = execute("LIST_APPS", "读取当前用户应用", write = mutable.value.device?.uniqueIdentity == true,
         summary = "当前用户的应用信息已读取  未修改应用状态",
         work = { session, device, controls ->
+            mutable.update { if (it.device === device) it.copy(appsMessage = null) else it }
             val basic = (session.listPackages(device.user, system = false).map { ListedApp(it, false) } +
                 session.listPackages(device.user, system = true).map { ListedApp(it, true) }).distinctBy { it.packageName }.sortedBy { it.packageName }
+            controls.checkActive()
+            mutable.update {
+                if (it.device === device && !it.appsRead && it.visibleApps.isEmpty()) {
+                    it.copy(apps = basic, appsMessage = "已读取应用列表，正在补充名称和图标")
+                } else it
+            }
             val result=if (!device.uniqueIdentity) basic to "缺少稳定设备标识，保持只读包名列表" else try {
                 val helper = app.assets.open("package-query.jar").use { it.readBytes() }
                 val metadata = session.packageMetadata(helper, device.user, controls::invoke).associateBy { it.packageName }
@@ -2520,9 +2621,14 @@ class AssistantViewModel internal constructor(application: Application, private 
             } catch (unavailable: MetadataUnavailableException) { basic to unavailable.message }
             val functions=dao.item("retained-functions:${device.key}")?.json?.let { raw->val list=JSONObject(raw).getJSONArray("functions")
                 (0 until list.length()).map{RetainedFunction.valueOf(list.getString(it))}.toSet() } ?: RetainedFunction.entries.toSet()
-            if (device.uniqueIdentity) outcomeStore.refresh(session, device, controls::checkActive)
-            AppsReadResult(result.first,result.second,ruleCatalog().profile(device),functions)
-        }, apply = { result -> mutable.update{it.copy(apps=result.apps,appsRead=true,appsMessage=result.message,recommendationProfile=result.profile,retainedFunctions=result.retained)} })
+            if (refreshOutcomes && device.uniqueIdentity) outcomeStore.refresh(session, device, controls::checkActive)
+            controls.checkActive()
+            AppsReadResult(result.first, result.second, ruleCatalog().profile(device), functions, saveAppList(device, result.first))
+        }, apply = { result -> mutable.update {
+            it.copy(apps = result.apps, appsRead = true, appsMessage = result.message,
+                recommendationProfile = result.profile, retainedFunctions = result.retained,
+                appListSnapshot = result.snapshot ?: it.appListSnapshot)
+        } })
     fun retainFunction(function: RetainedFunction, retained: Boolean) {
         val before=mutable.value;val device=before.device ?: return
         if(before.busy)return
@@ -2603,10 +2709,37 @@ class AssistantViewModel internal constructor(application: Application, private 
                     if (client === session) mutable.update { it.copy(busy = false, error = message, phase = "已连接", activeTask = null, progress = null,
                         personalLink = it.personalLink.copy(status = if (e is SettingsConflict) "CONFLICT" else "REJECTED", loaded = false, snapshot = (e as? SettingsConflict)?.snapshot ?: it.personalLink.snapshot, message = message)) }
                 } else {
-                    session.close()
-                    if (client === session) { childClient?.close();childClient=null;settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); client = null; mutable.update { it.copy(busy = false, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, error = message, phase = "连接需重新核对", connectionStatus = disconnectedStatus(intentional = false, unconfirmedWrite = sent), capture = null, activeTask = null, progress = null,
-                        childLink=it.childLink.copy(frame=null,message="连接已中断，请重连后核对原请求"),
-                        personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接中断，设置结果需重新核对")) } }
+                    val checkConnection = kind in readsWithConnectionProbe && (!sent || kind == "LIST_APPS") && client === session
+                    val stillConnected = checkConnection && withContext(Dispatchers.IO) {
+                        session.probeCurrentUser(device.user)
+                    }
+                    if (client === session && stillConnected) {
+                        mutable.update { it.copy(busy = false, error = message, phase = "已连接", activeTask = null, progress = null,
+                            appsMessage = if (kind == "LIST_APPS") "应用列表刷新未完成，$message" else it.appsMessage) }
+                    } else {
+                        val autoReconnect = checkConnection && !sent && !mutable.value.remoteConnected
+                        val tls = session.tlsNegotiated
+                        session.close()
+                        if (client === session) {
+                            childClient?.close(); childClient = null
+                            settingsClient?.close(); settingsClient = null
+                            tvBridgeClient = null
+                            bridgeImageCache.evictAll()
+                            personalLiveJob?.cancel()
+                            client = null
+                            mutable.update { it.copy(busy = false, device = null, deviceInfo = null,
+                                desktopPlans = emptyList(), desktopJournal = null, desktopService = null,
+                                recommendationProfile = null, retainedFunctions = RetainedFunction.entries.toSet(),
+                                apps = emptyList(), appsRead = false, appsMessage = null, appDetails = null,
+                                tvBridge = TvBridgeState(), remoteConnected = false, remoteCheckedAt = 0,
+                                error = message, phase = "连接需重新核对",
+                                connectionStatus = disconnectedStatus(intentional = false, unconfirmedWrite = sent),
+                                capture = null, activeTask = null, progress = null,
+                                childLink = it.childLink.copy(frame = null, message = "连接已中断，请重连后核对原请求"),
+                                personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接中断，设置结果需重新核对")) }
+                            if (autoReconnect) reconnectAuthorizedLan(device, tls)
+                        }
+                    }
                 }
                 return@launch
             } finally {
