@@ -383,21 +383,28 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 24.dp)) {
                     if (route in setOf("apps", "app-recommendations", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
-                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) }, { model.readAppOutcomes() }, ::openOutcomes, ::openPerformance, ::openAd)
+                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { go("adb-guide") }, { go("screenshot") }, { confirmation.stopTask(state, model) }, { model.readAppOutcomes() }, ::openOutcomes, ::openPerformance, ::openAd,
+                            upgradeQuietTv = { sheet = "home-plan"; model.prepareRecommended() },
+                            openPersonal = { go("personal") })
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
                         "apps" -> AppListScreen(state, { if (appOutcomeFilter != null) model.readAppOutcomes() else model.readApps() },
                             { appPackage = it; if (!state.busy && state.device != null) model.readApp(it); go("app-detail") },
                             { if (state.device == null) go("connect") else sheet = "package" }, { go("connect") }, {go("app-recommendations")},
                             appFilter, { appFilter = it; appOutcomeName = null; if (it != "已处理" && !state.appsRead && state.device != null) model.readApps() }, appOutcomeFilter,
-                            { appOutcomeName = null; appFilter = "已处理" }, if (outcomesFromHome) ({ back() }) else null)
+                            { appOutcomeName = null; appFilter = "已处理" }, if (outcomesFromHome) ({ back() }) else null, { go("personal-icons") })
                         "app-recommendations" -> AppRecommendationsScreen(state,model,{appPackage=it;if(!state.busy)model.readApp(it);go("app-detail")},{go("connect")})
                         "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") }, ::openPerformance)
                         "files" -> FilesScreen(state, model, { go("file-transfers") }, { go("connect") }) { file, key -> filePath = file.path; fileDeviceKey = key; go("file-detail") }
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
                         "tools" -> ToolsScreen(state, model, ::go)
-                        "device" -> DeviceScreen(state) { go(if (state.device == null) "connect" else "home") }
+                        "tv-weather" -> TvWeatherSettingsScreen(state, model, ::go)
+                        "tv-backup" -> TvBackupScreen(state, model, ::go)
+                        "tv-inputs" -> TvInputsAndBootScreen(state, model, ::go)
+                        "tv-memos" -> TvMemosScreen(state, model, ::go)
+                        "tv-update" -> TvUpdateAndDiagnosticsScreen(state, model, ::go)
+                        "device" -> DeviceScreen(state, model) { go(if (state.device == null) "connect" else "home") }
                         "adb", "adb-close", "adb-guide" -> AdbScreens(route, state, model, ::go)
                         "records" -> {
                             QtHeading("操作记录")
@@ -444,7 +451,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 }
             }
         }
-        InstallSheets(sheet, state, model, { apkSelectionData=model.apkSelection(if(sheet=="home-plan") InstallPurpose.QUIET_TV else InstallPurpose.GENERAL).json(); apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") }, ::openPerformance)
+        InstallSheets(sheet, state, model, { apkSelectionData=model.apkSelection(if(sheet=="home-plan") InstallPurpose.QUIET_TV else InstallPurpose.GENERAL).json(); apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") }, ::openPerformance, { go("personal") })
         if(sheet=="performance")performanceDrafts.SaveableStateProvider("performance:${state.outcomeDeviceKey}:${state.outcomeUser}") {
             PerformanceSheet(state,model,{sheet=performanceReturn;performanceReturn=null},{initializeConnection("performance");sheet="home-connect"})
         }
@@ -527,34 +534,46 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
 
 @Composable private fun ToolsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     QtHeading("工具")
-    QtGap(QtSpacing.Content);QtGroup { QtRow("通用设置","动态天气与组网组件",icon=Glyph.Code,last=true,onClick={go("general-components")}) }
-    QtGap(QtSpacing.Content); QtSection("电视控制"); QtGap(QtSpacing.Text)
+    QtGap(QtSpacing.Content); QtSection("桌面维护（2.1.1）"); QtGap(QtSpacing.Text)
     QtGroup {
-        QtRow("ADB 工具", "开启指引、连接检查与有条件关闭", icon = Glyph.Code, color = Color(0xFF007AFF), onClick = { go("adb") })
-        QtRow("遥控器", "方向、HOME、返回与文字输入", icon = Glyph.Mobile, color = Color(0xFFAF52DE), onClick = { go("remote-control") })
+        QtRow("桌面备份与恢复", "创建、导出、导入与恢复电视桌面", icon = Glyph.Record, color = Color(0xFF007AFF), onClick = { go("tv-backup") })
+        QtRow("信号源、启动与开机广告", "默认信号源、开机去向、开机广告与原设置", icon = Glyph.Tv, color = Color(0xFF34C759), onClick = { go("tv-inputs") })
+        QtRow("电视备忘录", "手机输入并同步显示到电视", icon = Glyph.ActivityLog, color = Color(0xFFFF9500), last = true, onClick = { go("tv-memos") })
+    }
+    QtGap(QtSpacing.Section); QtSection("天气与组网"); QtGap(QtSpacing.Text)
+    QtGroup {
+        QtRow("天气位置与来源", "城市搜索、数据源与动态天气设置", icon = Glyph.Sun, color = Color(0xFFFF9500), onClick = { go("tv-weather") })
+        QtRow("动态天气与组网组件", "组件下载、卸载与 Tailscale 远程访问", icon = Glyph.Tailscale, color = Color(0xFF007AFF), last = true, onClick = { go("general-components") })
+    }
+    QtGap(QtSpacing.Section); QtSection("电视控制"); QtGap(QtSpacing.Text)
+    QtGroup {
+        QtRow("遥控器", "方向、HOME、音量与文字输入", icon = Glyph.Mobile, color = Color(0xFFAF52DE), onClick = { go("remote-control") })
         QtRow("屏幕截图", "查看并保存当前画面", icon = Glyph.Camera, color = Color(0xFFFF9500), onClick = { go("screenshot") })
-        QtRow("设备信息", "型号、系统与存储空间", icon = Glyph.Tv, color = Color(0xFF8E8E93), last = true, onClick = { go("device") })
+        QtRow("设备信息", "型号、系统、内存与存储空间", icon = Glyph.Tv, color = Color(0xFF8E8E93), last = true, onClick = { go("device") })
     }
-    QtGap(QtSpacing.Section); QtSection("维护与恢复"); QtGap(QtSpacing.Text)
+    QtGap(QtSpacing.Section); QtSection("调试与恢复"); QtGap(QtSpacing.Text)
     QtGroup {
+        QtRow("ADB 工具与桌面守护", "开启指引、守护检查、ADB 常开与连接诊断", icon = Glyph.Code, color = Color(0xFF007AFF), onClick = { go("adb") })
         QtRow("恢复中心", "原桌面、应用状态和恢复条件", icon = Glyph.Restore, color = Color(0xFF34C759), onClick = { go("recovery") })
-        QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.ActivityLog, color = Color(0xFFFF9500), last = true, onClick = { go("records") })
+        QtRow("操作记录", value = "${state.records.size} 条", icon = Glyph.ActivityLog, color = Color(0xFFFF9500), onClick = { go("records") })
+        QtRow("电视更新与诊断日志", "QuietTV 更新检查与 2.1.1 日志导出", icon = Glyph.Update, color = Color(0xFF007AFF), last = true, onClick = { go("tv-update") })
     }
-    QtGap(QtSpacing.Section); QtSection("偏好与 AI"); QtGap(QtSpacing.Text)
-    QtGroup { QtRow("AI 助手", "解释安装方案与管理问题", icon = Glyph.Ai, color = Color(0xFFAF52DE), last = true, onClick = { go("ai") }) }
+    QtGap(QtSpacing.Section); QtSection("偏好与支持"); QtGap(QtSpacing.Text)
+    QtGroup {
+        QtRow("AI 助手", "解释安装方案与管理问题", icon = Glyph.Ai, color = Color(0xFFAF52DE), onClick = { go("ai") })
+        QtRow("深色外观", icon = Glyph.Moon, color = Color(0xFF8E8E93), last = true, trailing = {
+            Switch(state.preferences.dark, model::setDark, modifier = Modifier.semantics { contentDescription = "深色外观" })
+        })
+    }
     QtGap(QtSpacing.Related)
-    QtGroup { QtRow("深色外观", icon = Glyph.Moon, color = Color(0xFF8E8E93), last = true, trailing = {
-        Switch(state.preferences.dark, model::setDark, modifier = Modifier.semantics { contentDescription = "深色外观" })
-    }) }
-    QtGap(QtSpacing.Section); QtSection("支持与信息"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("关于", icon = Glyph.Info, color = Color(0xFF8E8E93), onClick = { go("about") })
-        QtRow("版本更新", value = BuildConfig.VERSION_NAME, icon = Glyph.Update, color = Color(0xFF007AFF), onClick = { go("updates") })
+        QtRow("助手版本更新", value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", icon = Glyph.Update, color = Color(0xFF007AFF), onClick = { go("updates") })
         QtRow("帮助反馈", icon = Glyph.ChatBubble, color = Color(0xFF007AFF), last = true, onClick = { go("help") })
     }
 }
 internal fun pageTitle(route: String) = mapOf("general-components" to "通用设置", "general-remote" to "Tailscale 组网", "connect" to "连接电视", "authorize" to "连接进度", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
-    "personal-child" to "儿童模式", "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "首页问候语", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
+    "personal-child" to "儿童模式", "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "问候语与头像", "personal-moviewall" to "影视墙设置", "personal-icons" to "应用图标库", "tv-weather" to "天气设置", "tv-backup" to "桌面备份与恢复", "tv-inputs" to "信号源与启动", "tv-memos" to "电视备忘录", "tv-update" to "电视软件更新与诊断", "adb" to "ADB 工具", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
     "app-recommendations" to "停用建议", "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
 internal fun recordObject(record: TaskEntry): String? {

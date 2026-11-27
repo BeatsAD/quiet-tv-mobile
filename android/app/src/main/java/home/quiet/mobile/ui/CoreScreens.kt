@@ -32,9 +32,10 @@ import home.quiet.mobile.results.AppOutcomeFilter
 
 @Composable fun AppListScreen(state: AssistantState, refresh: () -> Unit, open: (String) -> Unit, add: () -> Unit, connect: () -> Unit, recommendations: () -> Unit = {},
     filter: String = "全部", selectFilter: (String) -> Unit = {}, outcomeFilter: AppOutcomeFilter? = null,
-    showAllOutcomes: () -> Unit = {}, returnHome: (() -> Unit)? = null) {
+    showAllOutcomes: () -> Unit = {}, returnHome: (() -> Unit)? = null, openIcons: () -> Unit = {}) {
     val base = LocalPrototypeColors.current
     val c = if (outcomeFilter != null && base.ink == Color.Black) base.copy(muted = Color(0xFF63636B)) else base
+    var search by rememberSaveable { mutableStateOf("") }
     returnHome?.let { QtTextButton("返回电视", onClick = it) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) { CompositionLocalProvider(LocalPrototypeColors provides c) { QtHeading("电视应用", when {
@@ -52,9 +53,13 @@ import home.quiet.mobile.results.AppOutcomeFilter
                 .clickable(role = Role.Button, onClick = add), contentAlignment = Alignment.Center) { QtIcon(Glyph.Plus) }
         }
     }
-    QtGap()
+    QtGap(QtSpacing.Related)
+    if (outcomeFilter == null && state.device != null) {
+        QtField("搜索应用", search, { search = it.take(40) }, "输入应用名称或包名", framed = true)
+        QtGap(QtSpacing.Related)
+    }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("全部", "用户应用", "预装应用", "已处理").forEach { label ->
+        listOf("全部", "用户应用", "预装应用", "已停用", "已处理").forEach { label ->
             Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(c.surface).selectable(label == filter, role = Role.RadioButton, onClick = { selectFilter(label) }).padding(horizontal = 12.dp, vertical = 12.dp)) {
                 Text(label, color = if (label == filter) c.accent else c.muted, fontSize = 14.sp, lineHeight = 22.sp, fontWeight = if (filter == label) FontWeight.SemiBold else FontWeight.Normal)
             }
@@ -78,11 +83,22 @@ import home.quiet.mobile.results.AppOutcomeFilter
         }
         return
     }
-    QtTextButton("停用建议",enabled=!state.busy,onClick=recommendations)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.weight(1f)) { QtTextButton("停用建议", enabled = !state.busy, onClick = recommendations) }
+        if (state.tvBridge.connected) Box(Modifier.weight(1f)) { QtTextButton("应用图标库", enabled = !state.busy, onClick = openIcons) }
+    }
     val changes = state.appChanges.filter { it.deviceKey == state.outcomeDeviceKey && it.user == state.outcomeUser }.distinctBy { it.pkg }
-    val apps = if (filter == "已处理") changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
+    val bridgeNameMap = remember(state.tvBridge.frame?.raw) {
+        state.tvBridge.frame?.managedApps().orEmpty().associate { it.optString("id") to it.optString("name") }
+    }
+    val queryText = search.trim()
+    val rawApps = if (filter == "已处理") changes.map { change -> state.apps.firstOrNull { it.packageName == change.pkg }
         ?: ListedApp(change.pkg, change.source == "SYSTEM", change.label ?: change.backup?.label) }
-        else state.apps.filter { when (filter) { "用户应用" -> !it.system; "预装应用" -> it.system; else -> true } }
+        else state.apps.filter { when (filter) { "用户应用" -> !it.system; "预装应用" -> it.system; "已停用" -> it.enabled in 2..4; else -> true } }
+    val apps = if (queryText.isBlank()) rawApps else rawApps.filter {
+        val display = bridgeNameMap[it.packageName]?.takeIf(String::isNotBlank) ?: it.label.orEmpty()
+        display.contains(queryText, ignoreCase = true) || it.packageName.contains(queryText, ignoreCase = true)
+    }
     if (state.device == null && filter != "已处理") {
         QtGap(QtSpacing.Section)
         QtEmpty("电视未连接", "连接后查看电视应用。", illustration = EmptyIllustration.Connection)
@@ -123,10 +139,16 @@ import home.quiet.mobile.results.AppOutcomeFilter
     if (image == null) QtIconBox(Glyph.Apps)
     else Image(image.asImageBitmap(), null, Modifier.size(29.dp).clip(RoundedCornerShape(7.dp)))
 }
-@Composable fun DeviceScreen(state: AssistantState, action: () -> Unit) {
+@Composable fun DeviceScreen(state: AssistantState, model: AssistantViewModel? = null, action: () -> Unit) {
     val c = LocalPrototypeColors.current
     val d = state.device
     var details by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.tvBridge.connected) {
+        if (state.tvBridge.connected && model != null) {
+            model.bridgeLoadAbout(false)
+            model.bridgeLoadAbout(true)
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         QtIconBox(Glyph.Tv, size = 62.dp); QtGap()
         Text(d?.model ?: "尚未连接电视", color = c.ink, fontSize = 25.sp, lineHeight = 32.sp)
@@ -146,6 +168,29 @@ import home.quiet.mobile.results.AppOutcomeFilter
         else -> "未核对"
     }, last = true)
     QtGap()
+    val aboutDev = state.tvBridge.aboutDevice
+    val aboutRun = state.tvBridge.aboutRuntime
+    if (aboutDev != null) {
+        val mem = aboutDev.optJSONObject("memory")
+        QtSection("硬件与运行状态"); QtGap(QtSpacing.Text)
+        QtGroup {
+            if (mem != null) QtRow("运行内存", value = "${formatSize(mem.optLong("used"))} / ${formatSize(mem.optLong("total"))}")
+            aboutDev.optString("screen").takeIf(String::isNotBlank)?.let { QtRow(aboutDev.optString("screenLabel", "显示分辨率"), value = it) }
+            aboutDev.optString("gpu").takeIf(String::isNotBlank)?.let { QtRow("图形处理器", value = it, last = true) }
+        }
+        val runningApps = aboutRun?.optJSONArray("apps")
+        if (runningApps != null && runningApps.length() > 0) {
+            QtGap(QtSpacing.Related); QtSection("运行中应用内存"); QtGap(QtSpacing.Text)
+            QtGroup {
+                val count = minOf(runningApps.length(), 8)
+                for (i in 0 until count) {
+                    val item = runningApps.getJSONObject(i)
+                    QtRow(item.optString("name"), value = formatSize(item.optLong("bytes")), last = i == count - 1)
+                }
+            }
+        }
+        QtGap()
+    }
     QtDisclosure("更多设备信息", details, { details = !details }) {
         QtRow("系统 ABI", value = d?.abi ?: "未读取")
         QtRow("读取时间", value = d?.let { recordTime(it.readAt) } ?: "未读取")

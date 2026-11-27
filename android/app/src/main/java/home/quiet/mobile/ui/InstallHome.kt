@@ -27,7 +27,8 @@ import home.quiet.mobile.results.AppOutcomeFilter
 import home.quiet.mobile.results.AdKind
 
 @Composable fun InstallHome(state: AssistantState, menu: () -> Unit, action: () -> Unit, guide: () -> Unit, screenshot: () -> Unit, stop: () -> Unit,
-    refreshOutcomes: () -> Unit = {}, openOutcomes: (AppOutcomeFilter) -> Unit = {}, performance: () -> Unit = {}, observeAd:(AdKind)->Unit = {}) {
+    refreshOutcomes: () -> Unit = {}, openOutcomes: (AppOutcomeFilter) -> Unit = {}, performance: () -> Unit = {}, observeAd:(AdKind)->Unit = {},
+    upgradeQuietTv: () -> Unit = {}, openPersonal: () -> Unit = {}) {
     val c = LocalPrototypeColors.current; val setup = state.setup
     val receipt=state.installation?.takeIf { r->state.device?.let(r::belongsTo)==true }
     val connected = state.device != null
@@ -110,6 +111,8 @@ import home.quiet.mobile.results.AdKind
             Text(title, color = c.ink, fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
         }
         Text(detail, color = if (c.ink == Color.Black) Color(0xFF63636B) else c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp))
+        QtGap()
+        QtButton("去个性化设置桌面", secondary = true, enabled = !state.busy, onClick = openPersonal)
     } else {
         if (connected) Text("下一步", color = c.muted, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(bottom = 8.dp))
         Text(title, color = c.ink, fontSize = 30.sp, lineHeight = 38.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.SemiBold)
@@ -119,6 +122,22 @@ import home.quiet.mobile.results.AdKind
         if (installing) { QtGap(QtSpacing.Related); QtTextButton("停止后续步骤", onClick = stop) }
         if (!connected) Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = guide).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
             Text("如何开启电视 ADB", color = c.accent, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium); QtIcon(Glyph.Chevron, color = c.accent, size = 18.dp)
+        }
+    }
+    if (connected && installed && !installing) {
+        state.availableQuietTvUpdate?.let { update ->
+            QtGap()
+            QtGroup {
+                QtRow(
+                    "升级 QuietTV ${update.versionName}",
+                    detail = "${update.compatibilityLabel}  保留现有桌面与数据",
+                    value = "构建 ${update.code}",
+                    icon = Glyph.Update,
+                    last = true,
+                    enabled = !state.busy && !state.hasPendingDesktopWrite(),
+                    onClick = upgradeQuietTv,
+                )
+            }
         }
     }
     state.appOutcomes?.takeIf { complete }?.let { summary ->

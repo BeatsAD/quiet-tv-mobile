@@ -11,7 +11,15 @@ import org.json.JSONArray
 
 data class ReleaseArtifact(val id: String, val packageName: String, val versionName: String, val code: Long,
     val minSdk: Int, val abis: List<String>, val signers: List<String>, val bytes: Long, val sha256: String,
-    val url: String, val compatibility: String, val homeMode: String, val channel: String, val revision: Long)
+    val url: String, val compatibility: String, val homeMode: String, val channel: String, val revision: Long,
+    val features: List<String> = emptyList(), val fixes: List<String> = emptyList()) {
+    val compatibilityLabel: String get() = when (compatibility) {
+        "standard" -> "Android 5.0 及以上"
+        "legacy19" -> "Android 4.4 专属"
+        "legacy14" -> "Android 4.0–4.4 通用"
+        else -> compatibility
+    }
+}
 data class SignedCatalog(val revision: Long, val artifacts: List<ReleaseArtifact>) {
     fun choose(api: Int, abis: List<String>, installedPackage: String? = null, installedCode: Long = 0,
         installedSigners: List<String> = emptyList(), channel: String = "test"): ReleaseArtifact? {
@@ -53,6 +61,8 @@ object SignedRelease {
             require(name.matches(Regex("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}"))) { "发布版本无效" }
             val channel = release.getString("channel")
             require(channel in setOf("test", "stable", "experimental")) { "发布通道无效" }
+            val features = optionalStrings(release.optJSONArray("features"))
+            val fixes = optionalStrings(release.optJSONArray("fixes"))
             val artifacts = release.getJSONArray("artifacts")
             require(artifacts.length() in 1..20) { "安装包数量无效" }
             for (j in 0 until artifacts.length()) {
@@ -70,7 +80,7 @@ object SignedRelease {
                 require(signers.isNotEmpty() && signers.size <= 4 && signers.distinct().size == signers.size && signers.all { it.matches(Regex("[0-9a-f]{64}")) }) { "安装包签名摘要无效" }
                 require(size in 1..MAX_APK_BYTES && hash.matches(Regex("[0-9a-f]{64}"))) { "安装包长度或摘要无效" }
                 validateArtifactUrl(url)
-                found.add(ReleaseArtifact(id, pkg, name, code, min, abis, signers.sorted(), size, hash, url, profile, mode, channel, revision))
+                found.add(ReleaseArtifact(id, pkg, name, code, min, abis, signers.sorted(), size, hash, url, profile, mode, channel, revision, features, fixes))
             }
         }
         return SignedCatalog(revision, found)
@@ -82,4 +92,8 @@ object SignedRelease {
             !uri.path.contains('\\') && uri.path.none { it.code < 32 }) { "安装包地址不属于受信发布路径" }
     }
     private fun strings(array: JSONArray): List<String> { require(array.length() <= 16); return (0 until array.length()).map { array.getString(it) } }
+    private fun optionalStrings(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        return (0 until minOf(array.length(), 16)).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+    }
 }

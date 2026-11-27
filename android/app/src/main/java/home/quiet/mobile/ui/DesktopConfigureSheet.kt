@@ -43,6 +43,43 @@ import home.quiet.mobile.adb.sameHome
         QtGroup { QtRow("设为默认桌面",icon=Glyph.Home,last=true,trailing={QtSwitch(defaultHome,"设为默认桌面",enabled=!state.busy,onChange={defaultHome=it})}) }
         QtGap(QtSpacing.Text)
         Text("保留原桌面和应用数据。",color=c.muted,fontSize=13.sp,lineHeight=20.sp)
+        val guard = state.tvGuard
+        if (guard != null && state.device != null && !pending) {
+            QtGap(QtSpacing.Content)
+            QtSection("桌面守护与调试保持")
+            QtGap(QtSpacing.Text)
+            var chosenOriginal by rememberSaveable(state.device.key, guard.selectedOriginal, guard.candidates.joinToString(",")) {
+                mutableStateOf(guard.selectedOriginal.ifBlank { guard.candidates.firstOrNull().orEmpty() })
+            }
+            QtGroup {
+                QtRow("桌面守护", detail = if (guard.active) "已启用  原桌面 ${guard.selectedOriginal.substringBefore('/')}" else if (!guard.supported) "当前系统档位不适用" else if (guard.paused) "已暂停" else "未启用", value = if (guard.active) "运行中" else if (guard.paused) "已暂停" else "未开启", icon = Glyph.Lock)
+                QtRow("安全设置权限", value = if (guard.writeSecureGranted) "已授予" else "启用时自动授予", icon = Glyph.Settings)
+                QtRow("保持电视 ADB 常开", detail = if (guard.adbReady) "重启后尝试恢复调试开关" else "防重启后失去手机连接", last = true, trailing = {
+                    QtSwitch(guard.keepAdb, "保持电视 ADB 常开", enabled = !state.busy && guard.adbOnlySupported) { model.setTvKeepAdb(it) }
+                })
+            }
+            if (guard.supported && guard.candidates.size > 1) {
+                QtGap(QtSpacing.Related)
+                QtChoices(guard.candidates.map { it.substringBefore('/') }, chosenOriginal.substringBefore('/')) { pkg ->
+                    chosenOriginal = guard.candidates.firstOrNull { it.substringBefore('/') == pkg } ?: chosenOriginal
+                }
+            }
+            if (guard.supported) {
+                QtGap(QtSpacing.Related)
+                if (guard.active) {
+                    QtButton("暂停桌面守护", secondary = true, enabled = !state.busy) { model.pauseTvGuard() }
+                } else {
+                    QtButton(if (guard.paused) "恢复桌面守护" else "授予权限并启用桌面守护", secondary = !unsupported, enabled = !state.busy) {
+                        model.enableTvGuard(chosenOriginal.ifBlank { null }, resume = guard.paused)
+                    }
+                }
+                if (guard.proxyActive) {
+                    QtGap(QtSpacing.Related)
+                    QtTextButton("修复桌面中转代理", enabled = !state.busy, onClick = model::repairTvProxy)
+                }
+            }
+            if (guard.problem.isNotBlank()) { QtGap(QtSpacing.Text); QtNotice(guard.problem, true) }
+        }
         if(pending) { QtGap(QtSpacing.Related);QtNotice("上次操作结果尚未确认，先检查电视当前状态。",true) }
         else if(blocked) { QtGap(QtSpacing.Related);QtNotice("已有桌面接管记录，请先查看恢复方案。")
             QtTextButton("查看恢复方案",enabled=!state.busy,onClick=onRecovery) }

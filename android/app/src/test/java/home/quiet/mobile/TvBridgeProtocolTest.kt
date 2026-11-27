@@ -1,0 +1,87 @@
+package home.quiet.mobile
+
+import home.quiet.mobile.adb.AdbPacket
+import home.quiet.mobile.adb.AdbStream
+import home.quiet.mobile.personal.TvBridgeFrame
+import home.quiet.mobile.personal.TvBridgeSession
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class TvBridgeProtocolTest {
+    @Test fun sessionParsesAdbProviderReplyAndDetectsTunnelFallback() {
+        val token = "a1b2c3d4".repeat(8)
+        val reply = JSONObject()
+            .put("protocol", 1)
+            .put("packageName", "home.quiet.tv")
+            .put("uid", 10123)
+            .put("versionCode", 10481L)
+            .put("host", "192.168.0.50")
+            .put("port", 8766)
+            .put("token", token)
+            .put("origin", "http://192.168.0.50:8766")
+
+        val lan = TvBridgeSession.fromProviderReply("dev1", 0, reply, directHost = "192.168.0.50", remoteConnected = false)
+        assertFalse(lan.useAdbTunnel)
+        assertEquals("192.168.0.50:8766", lan.authority)
+        assertEquals(token, lan.token)
+
+        val natOrEmulator = TvBridgeSession.fromProviderReply("dev1", 0, reply, directHost = "192.168.0.103", remoteConnected = false)
+        assertTrue(natOrEmulator.useAdbTunnel)
+
+        val remote = TvBridgeSession.fromProviderReply("dev1", 0, reply, directHost = "192.168.0.50", remoteConnected = true)
+        assertTrue(remote.useAdbTunnel)
+    }
+
+    @Test fun frameParses34DomainSnapshotAndMergesIncrementalDelta() {
+        val initial = JSONObject()
+            .put("protocolVersion", 2)
+            .put("generation", "gen-1")
+            .put("revision", "rev-1")
+            .put("lastSequence", 3)
+            .put("complete", true)
+            .put("domains", JSONObject()
+                .put("appearance", JSONObject().put("layout", "gallery").put("homeBlur", 20))
+                .put("dock", JSONObject().put("dockApps", JSONArray(listOf("app.a", "app.b"))))
+                .put("child", JSONObject().put("childEnabled", true)))
+            .put("revisions", JSONObject().put("appearance", "r-a1").put("dock", "r-d1").put("child", "r-c1"))
+            .put("metadata", JSONObject().put("wallpapers", JSONArray().put(JSONObject().put("id", "coast").put("name", "大苏尔海岸"))))
+
+        val frame = TvBridgeFrame.parse(initial.toString())
+        assertEquals("gallery", frame.str("appearance", "layout"))
+        assertEquals(20, frame.int("appearance", "homeBlur"))
+        assertEquals(listOf("app.a", "app.b"), frame.list("dock", "dockApps"))
+        assertTrue(frame.bool("child", "childEnabled"))
+        assertEquals(1, frame.wallpapers().size)
+
+        val delta = JSONObject()
+            .put("protocolVersion", 2)
+            .put("generation", "gen-1")
+            .put("revision", "rev-2")
+            .put("lastSequence", 4)
+            .put("complete", false)
+            .put("domains", JSONObject().put("appearance", JSONObject().put("layout", "classic").put("homeBlur", 35)))
+            .put("revisions", JSONObject().put("appearance", "r-a2").put("dock", "r-d1").put("child", "r-c1"))
+
+        val merged = frame.mergeDelta(delta)
+        assertEquals("rev-2", merged.revision)
+        assertEquals("classic", merged.str("appearance", "layout"))
+        assertEquals(35, merged.int("appearance", "homeBlur"))
+        assertEquals(listOf("app.a", "app.b"), merged.list("dock", "dockApps"))
+        assertTrue(merged.bool("child", "childEnabled"))
+    }
+
+    @Test fun adbStreamIgnoresLargeBurstOfStaleCloseEchoesFromPreviousLargeStream() {
+        val incoming = ArrayDeque<AdbPacket>().apply {
+            repeat(90) { addLast(AdbPacket(AdbPacket.CLSE, 0, 1)) }
+            addLast(AdbPacket(AdbPacket.WRTE, 7, 2, "ok".toByteArray()))
+            addLast(AdbPacket(AdbPacket.CLSE, 7, 2))
+        }
+        val sent = mutableListOf<AdbPacket>()
+        val stream = AdbStream(local = 2, remote = 7, maxPayload = 4096, send = { sent.add(it) }, receive = { incoming.removeFirst() })
+        val text = stream.input.readBytes().toString(Charsets.UTF_8)
+        assertEquals("ok", text)
+        assertEquals(1, sent.count { it.command == AdbPacket.OKAY })
+    }
+}

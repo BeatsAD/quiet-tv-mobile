@@ -52,7 +52,9 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun PersonalScreen(route: String, state: AssistantState, model: AssistantViewModel, go: (String) -> Unit, back: () -> Unit, manage: () -> Unit = {}) {
-    if(route=="personal-child"){ChildModeScreen(state,model,go,manage);return}
+    if (route == "personal-child") { ChildModeScreen(state, model, go, manage); return }
+    Personal211Hub(route, state, model, go, back, manage)
+    return
     val c = LocalPrototypeColors.current
     val confirmation = LocalConfirmation.current
     val editorExit = LocalEditorExit.current
