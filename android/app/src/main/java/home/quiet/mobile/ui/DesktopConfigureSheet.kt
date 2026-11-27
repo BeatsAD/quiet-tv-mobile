@@ -36,10 +36,15 @@ import home.quiet.mobile.adb.sameHome
                 if(choice)"设置桌面" else "恢复桌面","暂不更改",icon=Glyph.Home),
                 {it.matchesConfirmation(state) && it.setup==setup},run)
         }
+        if (state.homeStep() == HomeStep.Verify) QtTextButton("继续验证", enabled = !state.busy) { show("home-verify") }
         QtTextButton("稍后配置",onClick=close)
     }) {
         Text(state.device?.let{"${state.targetName}  当前用户 ${it.user}"} ?: "尚未连接电视",color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)
         QtGap(QtSpacing.Related)
+        if (state.device != null && state.installRead && state.setup == null && !pending && !state.busy && state.error == null) {
+            QtNotice("请先在电视页安装 QuietTV。")
+            return@QtSheet
+        }
         QtGroup { QtRow("设为默认桌面",icon=Glyph.Home,last=true,trailing={QtSwitch(defaultHome,"设为默认桌面",enabled=!state.busy,onChange={defaultHome=it})}) }
         QtGap(QtSpacing.Text)
         Text("保留原桌面和应用数据。",color=c.muted,fontSize = QtType.Footnote.fontSize,lineHeight = QtType.Footnote.lineHeight)

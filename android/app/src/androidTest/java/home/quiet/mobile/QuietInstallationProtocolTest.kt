@@ -84,9 +84,11 @@ class QuietInstallationProtocolTest {
             h.prepare(old);h.install()
             assertNull(h.model.state.value.error)
             assertEquals(257L,h.model.state.value.installation!!.versionCode)
-            assertEquals(HomeStep.Result,h.model.state.value.homeStep());assertFalse(h.model.state.value.setup!!.complete)
-            h.task{h.model.openQuietTv()}
+            assertEquals(HomeStep.Configure,h.model.state.value.homeStep());assertFalse(h.model.state.value.setup!!.complete)
             assertEquals(LaunchStatus.VERIFIED,h.model.state.value.installation!!.launch)
+            val first = h.model.state.value.installation!!
+            assertEquals("COMPLETED",h.db.assistantDao().task(first.taskId)!!.state)
+            assertEquals("COMPLETED",h.db.assistantDao().task(first.launchTaskId)!!.state)
             assertEquals(1,h.peer.opens.get())
             h.prepare();assertEquals(257L,h.model.state.value.installPlan!!.existing!!.versionCode);h.install()
             assertEquals(274L,h.model.state.value.installation!!.versionCode)
@@ -94,7 +96,7 @@ class QuietInstallationProtocolTest {
             assertTrue(receipt.taskId>0);assertEquals("COMPLETED",h.db.assistantDao().task(receipt.taskId)!!.state)
             h.recreate();assertNull(h.model.state.value.installation);h.read()
             assertEquals(274L,h.model.state.value.installation!!.versionCode)
-            assertEquals(2,h.peer.installs.get());assertEquals(0,h.peer.homeWrites.get())
+            assertEquals(2,h.peer.installs.get());assertEquals(1,h.peer.opens.get());assertEquals(0,h.peer.homeWrites.get())
             assertFalse(h.model.state.value.setup!!.configured)
         }
     }
@@ -127,16 +129,18 @@ class QuietInstallationProtocolTest {
         }
     }
     @Test fun openRejectionKeepsInstallationAndUnknownOpenCanBeReadWithoutReplay() {
-        Harness(next).use{h ->
-            h.read();h.peer.mode=Mode.OPEN_REJECTED;h.task{h.model.openQuietTv()}
-            assertEquals(LaunchStatus.REFUSED,h.model.state.value.installation!!.launch)
-            assertNotNull(h.model.state.value.device);assertEquals(0,h.peer.installs.get())
+        Harness().use{h ->
+            h.prepare();h.peer.mode=Mode.OPEN_REJECTED;h.install()
+            val receipt = h.model.state.value.installation!!
+            assertEquals(LaunchStatus.REFUSED,receipt.launch)
+            assertEquals("COMPLETED",h.db.assistantDao().task(receipt.taskId)!!.state)
+            assertNotNull(h.model.state.value.device);assertEquals(1,h.peer.installs.get())
             h.peer.mode=Mode.NORMAL;h.peer.showForeground=false;h.task{h.model.openQuietTv()}
             assertNotNull(h.db.assistantDao().item("installation:${h.device.key}"))
             val count=h.peer.opens.get();assertEquals(2,count)
             h.recreate();h.peer.showForeground=true;h.read()
             assertEquals(LaunchStatus.VERIFIED,h.model.state.value.installation!!.launch)
-            assertEquals(count,h.peer.opens.get());assertEquals(0,h.peer.installs.get())
+            assertEquals(count,h.peer.opens.get());assertEquals(1,h.peer.installs.get())
             assertTrue(h.db.assistantDao().pendingDesktopWrites(h.device.key,10).isEmpty())
         }
     }
@@ -289,6 +293,7 @@ class QuietInstallationProtocolTest {
                             command.contains("sha256sum ") -> "${installed!!.sha256}  /data/app/quiet-fixture/base.apk"
                             command.contains("df -k /data") -> "/dev/data 8388608 1048576 7340032 /data"
                             command.contains("resolve-activity") -> "No activity found"
+                            command.contains("home.quiet.tv.CONFIGURE_HOME_GUARD --ei user 10 --ez inspect true") -> "Broadcast completed: result=0"
                             command.contains("set-home-activity") -> {homeWrites.incrementAndGet();error("No HOME writes permitted")}
                             command.contains("test -d /data/local/tmp") -> ""
                             command.contains("pm install -r --user 10") -> {

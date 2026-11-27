@@ -28,7 +28,10 @@ class CompactDesktopSheetTest {
         return before.copy(device=d,connectionStatus=ConnectionStatus.Connected,installRead=true,homeSupported=true,ai=AiState(),
             setup=DesktopSetup(d.key,"home.quiet.tv",272,"ui-revision","vendor/.Home","home.quiet.tv/.HomeActivity","vendor/.Home",false))
     }
-    private fun open()=ui.onNode(hasText("继续配置") and hasClickAction()).performScrollTo().performClick()
+    private fun open() {
+        ui.onNodeWithText("我的").performClick()
+        ui.onNode(hasText("配置 QuietTV") and hasClickAction()).performScrollTo().performClick()
+    }
     private fun capture(name:String) {
         ui.mainClock.advanceTimeBy(700);ui.waitForIdle();Thread.sleep(700)
         val image=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
@@ -88,7 +91,7 @@ class CompactDesktopSheetTest {
             ui.onNodeWithText("打开电视桌面设置？").assertExists()
             ui.onNodeWithText("取消").performClick()
             ui.onNodeWithText("查找解决办法（AI）").performScrollTo().performClick()
-            ui.onNodeWithText("AI 为可选能力，可在工具页配置模型。当前安装与管理流程无需 AI。").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("AI 为可选能力，可在“我的”中配置模型。当前安装与管理流程无需 AI。").performScrollTo().assertIsDisplayed()
             capture("qa-config-problem.png")
             ui.onNodeWithContentDescription("设为默认桌面").performScrollTo().performClick()
             ui.onNodeWithText("保存并继续").assertIsEnabled()
@@ -169,7 +172,7 @@ class CompactDesktopSheetTest {
             ui.onNodeWithText("保存并继续").assertIsNotEnabled()
             ui.onNodeWithText("查找解决办法（AI）").assertDoesNotExist()
             ui.onNodeWithText("查看恢复方案").performScrollTo().performClick()
-            ui.onNodeWithText("回到熟悉的桌面").assertExists()
+            ui.onNodeWithText("恢复目标").assertExists()
             assertEquals("PARTIAL",flow.value.desktopJournal?.status)
         } finally {ui.runOnUiThread{flow.value=before}}
     }

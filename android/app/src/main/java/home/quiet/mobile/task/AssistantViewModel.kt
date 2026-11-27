@@ -114,7 +114,6 @@ data class AssistantState(
     val desktopJournal: DesktopJournal? = null,
     val desktopService: DesktopServiceStatus? = null,
     val tvGuard: TvGuardStatus? = null,
-    val availableQuietTvUpdate: ReleaseArtifact? = null,
     val selectedRelease: ReleaseArtifact? = null,
     val retainedFunctions: Set<RetainedFunction> = RetainedFunction.entries.toSet(),
     val recommendationProfile: FirmwareProfile? = null,
@@ -1599,7 +1598,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         } catch (e: IllegalArgumentException) { connectionRejected(e.message ?: "配对信息无效"); return }
         childClient?.close();childClient=null
         closeMirror(); stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
-        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, availableQuietTvUpdate=null, selectedRelease=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, selectedRelease=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
             connectionMethod = if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote,
             connectionStatus = if (pairEndpoint == null) ConnectionStatus.Connecting else ConnectionStatus.Pairing,
             childLink=ChildLink(),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
@@ -1686,7 +1685,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     }
                     try { session.screenPower() } catch (_: CommandRejectedException) { ScreenPower.Unknown }
                 }
-                mutable.update { it.copy(device = result,screenPower = power,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,tvGuard=null,availableQuietTvUpdate=null,selectedRelease=null,tvBridge=TvBridgeState(),recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, installation = null, remoteConnected = remote != null, remoteCheckedAt = 0) }
+                mutable.update { it.copy(device = result,screenPower = power,appOutcomeEvidence = outcomes,desktopPlans=emptyList(),desktopJournal=null,desktopService=null,tvGuard=null,selectedRelease=null,tvBridge=TvBridgeState(),recommendationProfile=null,retainedFunctions=RetainedFunction.entries.toSet(),pendingDesktopTasks=pending,busy = false, phase = "已连接", connectionStatus = ConnectionStatus.Connected, error = null, installPlan = null, setup = null, installRead = false, installation = null, remoteConnected = remote != null, remoteCheckedAt = 0) }
                 mutable.update { it.copy(performanceReport=performance,performanceProgress=null,adObservations=ads) }
                 connectTvBridge(silent = true)
             } catch (cancelled: CancellationException) { interrupted = true; throw cancelled }
@@ -2011,15 +2010,20 @@ class AssistantViewModel internal constructor(application: Application, private 
             is SocketTimeoutException -> "安装包来源超时，可重试或选择本地 APK。电视连接保留。"
             else -> "安装包获取失败，请检查网络与手机空间，或选择本地 APK。电视连接保留。"
         })}
-    private fun recommendedPlan(s:AdbClient,d:DeviceSnapshot,c:TaskExecution):InstallPlan {
+    private fun recommendedPlan(s:AdbClient,d:DeviceSnapshot,c:TaskExecution,updateOnly:Boolean = false):InstallPlan {
         if(dao.pendingDesktopWrites(d.key,d.user).isNotEmpty())throw TaskPreconditionException("存在结果未知的写入，请先核对安装与桌面")
         val revision=dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L
         val repository=ReleaseRepository(app)
-        val catalog=fromInstallSource { repository.catalog(revision,c::checkActive) }
-        saveDocument("catalog:revision","CATALOG",catalog.revision.toString())
         val known=listOfNotNull(s.packageState("home.quiet.tv",d.user),s.packageState("com.coocaa.quiettv",d.user)).filter{it.installed}
         if(known.size>1)throw TaskPreconditionException("检测到两个 QuietTV 包，请从本地选包并明确升级目标")
         val existing=known.singleOrNull()
+        if (updateOnly && existing == null) {
+            c.checkActive()
+            mutable.update { if (it.device === d) it.copy(installRead = false, installation = null, setup = null, tvGuard = null) else it }
+            throw TaskPreconditionException("当前电视未安装 QuietTV，请返回电视页核对安装状态")
+        }
+        val catalog=fromInstallSource { repository.catalog(revision,c::checkActive) }
+        saveDocument("catalog:revision","CATALOG",catalog.revision.toString())
         val installed=existing?.let{installedArtifact(s,it,d,c::checkActive)}
         val decision=catalog.select(d.api,s.supportedAbis(),installed)
         val selected=decision.artifact ?: throw TaskPreconditionException(decision.message)
@@ -2034,11 +2038,11 @@ class AssistantViewModel internal constructor(application: Application, private 
         saveDocument("artifact:${artifact.id}","ARTIFACT",artifact.json())
         return buildInstallPlan(s,d,artifact,c::checkActive,InstallPurpose.QUIET_TV)
     }
-    fun prepareRecommended(): Job? {
+    fun prepareRecommended(updateOnly: Boolean = false): Job? {
         if(mutable.value.busy)return null
-        mutable.update{it.copy(artifact=null,installPlan=null)}
-        return execute("DOWNLOAD_QUIETTV","获取 QuietTV 适配安装包",summary="官方签名清单、文件摘要和安装条件已核对  尚未安装",
-        work={s,d,c->recommendedPlan(s,d,c)},apply={plan->mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
+        mutable.update{it.copy(artifact=null,installPlan=null,selectedRelease=null)}
+        return execute("DOWNLOAD_QUIETTV",if(updateOnly) "检查 QuietTV 更新" else "获取 QuietTV 适配安装包",summary="官方签名清单、文件摘要和安装条件已核对  尚未安装",
+        work={s,d,c->recommendedPlan(s,d,c,updateOnly)},apply={plan->mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
     }
     fun prepareHomeInstallation() = execute("PREPARE_HOME","核对并准备安装",summary="首页安装条件已读取  安装与桌面写入仍需确认",
         work={s,d,c->
@@ -2048,13 +2052,21 @@ class AssistantViewModel internal constructor(application: Application, private 
             mutable.update{if(it.device===d)it.copy(setup=result.first,installRead=true,homeSupported=result.second,installPlan=null,artifact=null) else it}
             if(result.first==null && dao.pendingDesktopWrites(d.key,d.user).isEmpty()) recommendedPlan(s,d,c) else null
         },apply={plan->if(plan!=null)mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
-    fun installPrepared() {
+    fun installPrepared(updateOnly: Boolean = false) {
         if(mutable.value.hasPendingDesktopWrite()) { mutable.update{it.copy(error="有结果未知的写入，请先重新核对。不会重复安装。")};return }
         val plan = mutable.value.installPlan ?: return
+        if (updateOnly && !plan.isQuietTvUpdate) {
+            mutable.update { it.copy(error = "请选择高于当前版本的 QuietTV 安装包") }
+            return
+        }
         if (plan.deviceKey != mutable.value.device?.key || plan.user != mutable.value.device?.user || System.currentTimeMillis() - plan.createdAt > 300000) {
             mutable.update { it.copy(error = "安装计划已过期或目标已变化，请重新核对", installPlan = null) }; return
         }
+        val openAfterInstall = plan.purpose == InstallPurpose.QUIET_TV && plan.existing?.installed != true
         execute("INSTALL_APK", "安装并读回应用", write = true, summary = "系统安装成功  包名、版本与签名已读回  未清除旧版数据",
+            afterSuccess = if (!openAfterInstall) null else {
+                { openQuietTv()?.join() }
+            },
             work = { s, d, c ->
                 val fresh = buildInstallPlan(s, d, plan.artifact, c::checkActive, plan.purpose)
                 require(fresh.existing?.json() == plan.existing?.json() && fresh.existingSigners == plan.existingSigners && sameHome(fresh.originalHome,plan.originalHome)) { "安装前状态已变化，请重新确认计划" }
@@ -2089,14 +2101,13 @@ class AssistantViewModel internal constructor(application: Application, private 
             }, apply = { setup ->
                 if (setup != null) { childClient?.close();childClient=null;settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null }
                 mutable.update { it.copy(setup = setup ?: it.setup, installRead = if (setup != null) true else it.installRead, deviceInfo = if (setup != null) null else it.deviceInfo, installPlan = null, appsRead = false,
-                    availableQuietTvUpdate = if (setup != null) null else it.availableQuietTvUpdate,
                     childLink=if(setup!=null)ChildLink(message="QuietTV 已更新，请重新核对儿童模式连接") else it.childLink,personalLink = if (setup != null) PersonalLink(message = "QuietTV 已更新，请重新核对设置服务") else it.personalLink) }
             })
     }
-    fun openQuietTv() {
-        val receipt=mutable.value.installation ?: return
-        if(mutable.value.hasPendingDesktopWrite() || !receipt.canOpen)return
-        execute("OPEN_QUIETTV","打开 QuietTV",write=true,summary="已核对 QuietTV 位于当前用户前台",work={s,d,c->
+    fun openQuietTv(): Job? {
+        val receipt=mutable.value.installation ?: return null
+        if(mutable.value.hasPendingDesktopWrite() || !receipt.canOpen)return null
+        return execute("OPEN_QUIETTV","打开 QuietTV",write=true,summary="已核对 QuietTV 位于当前用户前台",work={s,d,c->
             val pkg=s.packageState(receipt.packageName,d.user) ?: run {
                 c.checkActive();mutable.update{if(it.device===d)it.copy(installation=null) else it}
                 throw TaskPreconditionException("QuietTV 已不在当前用户，请重新核对安装")
@@ -2200,12 +2211,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 guard?.let { TvGuardStatus.parse(p.packageName, it, maintenance) }
             }.getOrNull()
         }
-        val updateCandidate = runCatching {
-            val catalog = ReleaseRepository(app).trustedCatalog(dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L)
-            val sel = catalog.select(d.api, s.supportedAbis(), artifact)
-            if (sel.status == ReleaseStatus.AVAILABLE) sel.artifact else null
-        }.getOrNull()
-        mutable.update { if (it.device === d) it.copy(tvGuard = guardStatus, availableQuietTvUpdate = updateCandidate) else it }
+        mutable.update { if (it.device === d) it.copy(tvGuard = guardStatus) else it }
         return setup to (home!=null && (setup==null || setup.desiredHome!=null) && s.canSetHome(d.api))
     }
     fun readInstallation() = execute("READ_SETUP","核对安装与桌面状态",summary="已读取当前用户的安装与桌面  未重发未知写入",
@@ -2342,7 +2348,8 @@ class AssistantViewModel internal constructor(application: Application, private 
             catch(e:Exception){if(e is CancellationException)throw e;mutable.update{if(it.device===device)it.copy(error="保留功能偏好未能保存，请重试") else it}} }
     }
     private fun <T> execute(kind: String, title: String, write: Boolean = false,
-        summary: String, work: (AdbClient, DeviceSnapshot, TaskExecution) -> T, apply: (T) -> Unit = {}): Job? {
+        summary: String, afterSuccess: (suspend () -> Unit)? = null,
+        work: (AdbClient, DeviceSnapshot, TaskExecution) -> T, apply: (T) -> Unit = {}): Job? {
         val device = mutable.value.device ?: return null
         val session = client ?: return null
         val agent = mutable.value.ai.session?.takeIf{it.stage==AgentPhase.WAITING_ACTION && it.waitRevision==mutable.value.operationRevision && it.deviceKey==device.key && it.user==device.user && it.acceptsNative(kind)}
@@ -2389,7 +2396,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                 }
                 ensureActive()
                 apply(value)
-                mutable.update { it.copy(busy = false, feedback = summary, phase = "已连接", activeTask = null, progress = null) }
+                if (afterSuccess == null) mutable.update { it.copy(busy = false, feedback = summary, phase = "已连接", activeTask = null, progress = null) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (e: Exception) {
                 var message = errorMessage(e)
@@ -2416,6 +2423,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                         childLink=it.childLink.copy(frame=null,message="连接已中断，请重连后核对原请求"),
                         personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接中断，设置结果需重新核对")) } }
                 }
+                return@launch
             } finally {
                 endForeground(foreground)
                 withContext(NonCancellable + Dispatchers.IO) {
@@ -2432,6 +2440,13 @@ class AssistantViewModel internal constructor(application: Application, private 
                         connectionStatus = if (sent && !finished && it.device == null && it.connectionStatus in setOf(ConnectionStatus.Disconnected, ConnectionStatus.Interrupted)) ConnectionStatus.Pending else it.connectionStatus) }
                 }
                 if(agent!=null && id!=null)viewModelScope.launch { finishAgentNative(agent,id!!) }
+            }
+            if (afterSuccess != null) {
+                ensureActive()
+                if (client === session && mutable.value.device === device) {
+                    mutable.update { it.copy(busy = false, feedback = summary, phase = "已连接", activeTask = null, progress = null) }
+                    afterSuccess()
+                }
             }
         }
         return operation
@@ -2681,7 +2696,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         personalLiveJob?.cancel(); settingsClient?.close(); settingsClient = null; remoteClient?.close(); remoteClient = null; personalFields.clear(); personalBaseline = null
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
-        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, availableQuietTvUpdate=null, selectedRelease=null, tvBridge=TvBridgeState(), recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, installation = null, homeSupported = false, progress = null, activeTask = null,
+        mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, selectedRelease=null, tvBridge=TvBridgeState(), recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, installation = null, homeSupported = false, progress = null, activeTask = null,
             mobileUpdate = if (it.mobileUpdate.phase == MobileUpdatePhase.DOWNLOADING) it.mobileUpdate.copy(status = MobileUpdatePhase.INTERRUPTED.name, message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             childLink = ChildLink(message="未连接  请重新核对儿童模式服务"),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }

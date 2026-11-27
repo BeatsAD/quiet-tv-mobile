@@ -9,21 +9,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
 
-@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}, onRecovery:()->Unit = {}, performance:()->Unit = {}, openPersonal: () -> Unit = {}) {
+@Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}, onRecovery:()->Unit = {}, performance:()->Unit = {}) {
     val c = LocalPrototypeColors.current
     val confirmation = LocalConfirmation.current
     val stage = if (sheet == "home-configuring") "home-configure" else sheet
     var checking by rememberSaveable(stage) { mutableStateOf<Int?>(null) }
     var checkingColdBoot by rememberSaveable(stage) { mutableStateOf(false) }
     var details by rememberSaveable(stage) { mutableStateOf(false) }
-    if (sheet == "home-plan" || sheet == "package") QtSheet(if (sheet == "home-plan") "安装 QuietTV" else "安装包确认", "", close, height = if (sheet == "home-plan") fullSheetHeight() else null) {
+    val updating = sheet == "home-update"
+    val quietTvPlan = updating || sheet == "home-plan"
+    if (quietTvPlan || sheet == "package") QtSheet(
+        when { updating -> "更新 QuietTV"; quietTvPlan -> "安装 QuietTV"; else -> "安装包确认" },
+        "", close, height = if (quietTvPlan) fullSheetHeight() else null,
+    ) {
         val device = state.device; val artifact = state.artifact; val plan = state.installPlan
         QtGroup {
             QtRow(device?.model ?: "尚未连接电视", device?.let { "Android ${it.release}  当前用户 ${it.user}" }, icon = Glyph.Tv)
             QtRow(artifact?.label ?: "QuietTV 适配安装包", artifact?.let { "${it.versionName}  构建 ${it.versionCode}" }, icon = Glyph.Package, last = true)
         }
         if (plan != null) QtRow("安装方式", value = if(plan.existing?.versionCode==plan.artifact.versionCode) "同版重新安装  保留现有数据" else if (plan.existing?.installed == true) "覆盖升级  保留现有数据" else "当前用户安装", last = true)
-        val releaseNotes = state.selectedRelease?.takeIf { sheet == "home-plan" && (artifact == null || artifact.sha256 == it.sha256) }
+        val releaseNotes = state.selectedRelease?.takeIf { quietTvPlan && (artifact == null || artifact.sha256 == it.sha256) }
         if (releaseNotes != null && (releaseNotes.features.isNotEmpty() || releaseNotes.fixes.isNotEmpty())) {
             QtGap(QtSpacing.Related)
             val lines = buildList {
@@ -55,10 +60,24 @@ import home.quiet.mobile.task.*
             androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = QtSpacing.Related), color = c.accent, trackColor = c.soft)
         }
         PerformanceBaselinePrompt(state,performance)
-        if (plan != null) { QtGap(); QtButton("确认安装", enabled = !state.busy && device?.uniqueIdentity == true && !state.hasPendingDesktopWrite() && (sheet!="home-plan" || plan.purpose==InstallPurpose.QUIET_TV)) { model.installPrepared(); if (sheet == "home-plan") show("home-progress") else close() } }
-        else {
-            if (artifact != null) { QtGap(); QtButton("核对安装条件", enabled = !state.busy && device != null && !artifact.splitRequired, onClick = { model.prepareInstall(if(sheet=="home-plan") InstallPurpose.QUIET_TV else InstallPurpose.GENERAL) }) }
-            if (sheet == "home-plan" && artifact == null) { QtGap(); QtButton("获取官方适配包", enabled = !state.busy && device != null, onClick = model::prepareRecommended) }
+        if (plan != null) {
+            QtGap()
+            if (updating && !plan.isQuietTvUpdate) QtNotice("请选择高于当前版本的 QuietTV 安装包。", true)
+            QtButton(if (updating) "确认更新" else "确认安装", enabled = !state.busy && device?.uniqueIdentity == true &&
+                !state.hasPendingDesktopWrite() && (!quietTvPlan || plan.purpose == InstallPurpose.QUIET_TV) &&
+                (!updating || plan.isQuietTvUpdate)) {
+                model.installPrepared(updateOnly = updating)
+                if (quietTvPlan) show("home-progress") else close()
+            }
+        } else {
+            if (artifact != null) { QtGap(); QtButton("核对安装条件", enabled = !state.busy && device != null && !artifact.splitRequired,
+                onClick = { model.prepareInstall(if (quietTvPlan) InstallPurpose.QUIET_TV else InstallPurpose.GENERAL) }) }
+            if (quietTvPlan && artifact == null) {
+                QtGap()
+                QtButton(if (updating) "检查更新" else "获取官方适配包", enabled = !state.busy && device != null) {
+                    model.prepareRecommended(updateOnly = updating)
+                }
+            }
         }
         if(state.hasPendingDesktopWrite()) {
             QtGap(QtSpacing.Related)
@@ -79,7 +98,6 @@ import home.quiet.mobile.task.*
             title = state.phase.substringBefore("  ").ifBlank { "安装 QuietTV" },
             installing = installing,
             installed = installed,
-            complete = false,
         )
         QtGap()
         Text(state.phase, color = c.ink, fontSize = QtType.Body.fontSize, lineHeight = QtType.Body.lineHeight)
@@ -98,50 +116,6 @@ import home.quiet.mobile.task.*
         if(!state.busy)AgentTaskPanel(state,model,home.quiet.mobile.ai.BuiltInSkill.Diagnosis,onAgentHandoff)
         QtTextButton("收起", onClick = close)
         if (state.busy) QtTextButton("停止后续步骤") { confirmation.stopTask(state, model) }
-    }
-    if(sheet=="home-result") QtSheet("QuietTV 已安装", "", close, height = fullSheetHeight()) {
-        val receipt=state.installation?.takeIf { r->state.device?.let(r::belongsTo)==true }
-        if(receipt!=null && state.installRead) {
-            QtGroup {
-                QtRow(state.targetName,"当前用户 ${receipt.user}",icon=Glyph.Tv)
-                QtRow("QuietTV", "${receipt.versionName}  构建 ${receipt.versionCode}",icon=Glyph.Package,last=true)
-            }
-            QtNotice(if(receipt.taskId>0) "安装结果已读回并保存。" else "已读取此电视的安装状态。")
-            if(receipt.enabled !in 0..1) QtNotice("QuietTV 当前已停用，保留原状态，不会自动启用。")
-            val launchText=when(receipt.launch) {
-                LaunchStatus.VERIFIED->"已核对 QuietTV 位于前台"
-                LaunchStatus.PENDING->"打开请求已准备，结果需核对"
-                LaunchStatus.UNCONFIRMED->"安装已完成，打开结果尚未确认"
-                LaunchStatus.REFUSED->"安装已完成，电视未接受打开请求"
-                else->null
-            }
-            launchText?.let{QtNotice(it)}
-            state.error?.let{QtNotice(it,true)}
-            QtGap()
-            val step = state.homeStep()
-            if (step == HomeStep.Configure || step == HomeStep.Verify) {
-                QtButton(if (step == HomeStep.Configure) "继续配置" else "继续验证", enabled = !state.busy) {
-                    show(if (step == HomeStep.Configure) "home-configure" else "home-verify")
-                }
-                QtGap(QtSpacing.Related)
-            }
-            QtButton(if(state.busy) "正在处理" else "打开 QuietTV",
-                secondary = step == HomeStep.Configure || step == HomeStep.Verify,
-                enabled=receipt.canOpen && !state.busy && !state.hasPendingDesktopWrite(),onClick=model::openQuietTv)
-            QtGap(QtSpacing.Related)
-            QtButton("去桌面设置外观",secondary=true,enabled=!state.busy){ close(); openPersonal() }
-            QtGap(QtSpacing.Related)
-            QtButton("完成",secondary=true,enabled=!state.busy,onClick=close)
-            QtTextButton("检查 QuietTV 更新",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-plan");model.prepareRecommended() }
-            if (step != HomeStep.Configure) {
-                QtTextButton("设置默认桌面与守护",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-configure") }
-            }
-            if (step == HomeStep.Complete) QtTextButton("查看使用验证",enabled=!state.busy) { show("home-verify") }
-        } else {
-            QtNotice("先重新核对此电视的安装状态。")
-            QtButton("核对安装状态",enabled=!state.busy && state.device!=null,onClick=model::readInstallation)
-        }
-        if(state.hasPendingDesktopWrite()) QtTextButton("核对操作结果",enabled=!state.busy,onClick=model::readInstallation)
     }
     if (sheet == "home-configure" || sheet == "home-configuring") DesktopConfigureSheet(state,model,close,show,onAgentHandoff,onRecovery)
     if (sheet == "home-verify") QtSheet(checking?.let { checkNames[it] } ?: if (state.setup?.complete == true) "设置已完成" else "验证使用效果", "", { if (checking != null) checking = null else close() }, height = fullSheetHeight()) {

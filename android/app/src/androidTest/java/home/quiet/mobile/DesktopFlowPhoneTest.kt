@@ -40,7 +40,8 @@ class DesktopFlowPhoneTest {
         val flow=flow();val before=flow.value
         try {
             ui.runOnUiThread{flow.value=connected(before).copy(homeSupported=false)}
-            ui.onNode(hasText("继续配置") and hasClickAction()).performScrollTo().performClick()
+            ui.onNodeWithText("我的").performClick()
+            ui.onNode(hasText("配置 QuietTV") and hasClickAction()).performScrollTo().performClick()
             ui.onNodeWithText("暂时没有适用的其他设置方式。").assertIsDisplayed()
             ui.onNodeWithText("其他接管方式").assertDoesNotExist()
             ui.onNodeWithText("查看未开放方式").assertDoesNotExist()
@@ -68,7 +69,9 @@ class DesktopFlowPhoneTest {
         val flow=flow();val before=flow.value
         try {
             val state=connected(before);ui.runOnUiThread{flow.value=state.copy(setup=state.setup!!.copy(configured=true,observedHome=state.setup.desiredHome,checks=List(4){UsageCheck("PASS",1)}))}
-            ui.onNode(hasText("验证使用效果") and hasClickAction() and !hasContentDescription("电视外观")).performScrollTo().performClick()
+            ui.onNodeWithText("我的").performClick()
+            ui.onNode(hasText("配置 QuietTV") and hasClickAction()).performScrollTo().performClick()
+            ui.onNodeWithText("继续验证").performClick()
             ui.onNodeWithText("冷启动待验证").assertExists()
             ui.onNodeWithText("重启与冷启动").performScrollTo().performClick()
             ui.onNodeWithText("断电冷启动").assertExists()

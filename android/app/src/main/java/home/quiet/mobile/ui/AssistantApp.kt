@@ -199,17 +199,24 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             model.chooseApk(uri, name, selection)
         }
     }
+    fun openQuietTvConfiguration() {
+        if (state.device == null) {
+            go("connect")
+            returnControl = "home-configure"
+        } else {
+            sheet = "home-configure"
+            model.readInstallation()
+        }
+    }
     fun homeAction() {
-        if (state.busy) { sheet = if (state.device == null && state.connectionStatus.inProgress) "home-authorize" else if(state.activeTask=="OPEN_QUIETTV") "home-result" else "home-progress"; return }
+        if (state.busy) { sheet = if (state.device == null && state.connectionStatus.inProgress) "home-authorize" else "home-progress"; return }
         if (state.device == null) { go("connect"); return }
         go("home")
         when(state.homeStep()) {
             HomeStep.Reconcile -> { sheet="home-progress";model.readInstallation() }
             HomeStep.Inspect -> { sheet="home-plan";model.prepareHomeInstallation() }
             HomeStep.Install -> { sheet="home-plan";if(state.installPlan?.purpose!=InstallPurpose.QUIET_TV)model.prepareHomeInstallation() }
-            HomeStep.Result -> sheet="home-result"
-            HomeStep.Configure -> sheet="home-configure"
-            else -> sheet="home-verify"
+            else -> Unit
         }
     }
     fun agentHandoff(request:AiHomeHandoff) {
@@ -296,7 +303,11 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             val flowVisible = sheet in setOf("home-connect", "home-authorize", "home-guide")
             val requestedControl = returnControl
             returnControl = null
-            if (flowVisible && route == source && requestedControl != null) { sheet = requestedControl; return@LaunchedEffect }
+            if (flowVisible && route == source && requestedControl != null) {
+                sheet = requestedControl
+                if (requestedControl == "home-configure") model.readInstallation()
+                return@LaunchedEffect
+            }
             if (source == "performance") { if(flowVisible)sheet="performance"; return@LaunchedEffect }
             if (flowVisible) sheet = null
             if (route != source) return@LaunchedEffect
@@ -336,15 +347,18 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     LaunchedEffect(state.busy,state.adObservations,state.feedback) {
         if(sheet=="ad-observation" && adSavePending && !state.busy && state.error==null && state.feedback=="本次广告观察已保存到手机")closeAd()
     }
-    LaunchedEffect(state.busy, state.setup) {
-        if (!state.busy && state.error == null && state.setup != null && !state.hasPendingDesktopWrite()) {
-            if (sheet == "home-progress") sheet = if(state.installation!=null) "home-result" else "home-configure"
-            else if (sheet == "home-configuring") sheet = if(state.homeStep()==HomeStep.Configure) "home-configure" else "home-verify"
+    LaunchedEffect(state.busy, state.setup, state.installation, state.error, state.pendingDesktopTasks) {
+        if (!state.busy && state.device != null && state.installRead && !state.hasPendingDesktopWrite()) {
+            val receipt = state.installation
+            when (sheet) {
+                "home-progress" -> if (receipt != null && (state.error == null || receipt.launch == LaunchStatus.REFUSED)) sheet = null
+                "home-configuring" -> if (state.error == null) sheet = if (state.homeStep() == HomeStep.Configure) "home-configure" else "home-verify"
+            }
         }
     }
-    LaunchedEffect(state.busy,state.installRead) {
-        if(!state.busy && state.error==null && state.installRead && route=="home" && sheet=="home-plan" && state.setup!=null && state.artifact==null && !state.hasPendingDesktopWrite())
-            sheet=when(state.homeStep()){ HomeStep.Result->"home-result"; HomeStep.Configure->"home-configure";else->"home-verify" }
+    LaunchedEffect(state.busy, state.installRead, state.setup) {
+        if (!state.busy && state.error == null && state.installRead && route == "home" && sheet == "home-plan" &&
+            state.setup != null && state.artifact == null && !state.hasPendingDesktopWrite()) sheet = null
     }
     LaunchedEffect(dark) {
         val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT) else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -482,11 +496,10 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                                     else -> go(dest)
                                 }
                             },
-                            installationResult = { sheet = "home-result" },
-                            configure = { sheet = "home-configure" },
                             openOutcomes = { sheet = "home-outcomes" },
                             observeAds = { sheet = "home-ad-observations" },
-                            upgradeQuietTv = { sheet = "home-plan"; model.prepareRecommended() },
+                            updateQuietTv = { sheet = "home-update"; model.prepareRecommended(updateOnly = true) },
+                            viewVerification = { sheet = "home-verify" },
                         )
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
@@ -517,7 +530,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") }, ::openPerformance, { go("app-icon-picker") })
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
-                        "tools" -> ToolsScreen(state, model, ::go)
+                        "tools" -> ToolsScreen(state, model, ::go, ::openQuietTvConfiguration)
                         "assistant-support" -> QtGroup {
                             QtRow("助手版本更新", value = home.quiet.mobile.BuildConfig.VERSION_NAME, onClick = { go("updates") })
                             QtRow("关于", onClick = { go("about") })
@@ -604,7 +617,14 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 }
             }
         }
-        InstallSheets(sheet, state, model, { apkSelectionData=model.apkSelection(if(sheet=="home-plan") InstallPurpose.QUIET_TV else InstallPurpose.GENERAL).json(); apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }, { sheet = null }, { sheet = it }, ::agentHandoff, { sheet=null;go("restore") }, ::openPerformance, { go("personal") })
+        InstallSheets(sheet, state, model, {
+            val purpose = if (sheet in setOf("home-plan", "home-update")) InstallPurpose.QUIET_TV else InstallPurpose.GENERAL
+            apkSelectionData = model.apkSelection(purpose).json()
+            apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
+        }, { sheet = null }, { next ->
+            if (next == "home-connect" && sheet in setOf("home-configure", "home-configuring")) openQuietTvConfiguration()
+            else sheet = next
+        }, ::agentHandoff, { sheet = null; go("restore") }, ::openPerformance)
         if (sheet == "home-ad-observations" && state.homeStep() == HomeStep.Complete) {
             QtSheet("广告观察", state.targetName, { sheet = null }) {
                 HomeAdObservations(state.adContext, state.adObservations, state.busy || state.deviceListBusy, ::openAd)
@@ -705,7 +725,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     }
 }
 
-@Composable private fun ToolsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
+@Composable private fun ToolsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit, configureQuietTv: () -> Unit) {
     val c = LocalPrototypeColors.current
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> model.setControlNotification(granted) }
@@ -749,6 +769,8 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
 
     QtGap(QtSpacing.Section); QtSection("电视管理"); QtGap(QtSpacing.Text)
     QtGroup {
+        QtRow("配置 QuietTV", value = "默认桌面与守护", icon = Glyph.Shield, color = QtTint.Green,
+            enabled = !state.busy && !state.deviceListBusy, onClick = configureQuietTv)
         QtRow("文件", icon = Glyph.Files, color = QtTint.Orange, onClick = { go("files") })
         QtRow("备份与恢复", value = if (backupCount > 0) "$backupCount 份" else null, icon = Glyph.Record, color = QtTint.Green, onClick = { go("tv-backup") })
         QtRow("恢复中心", icon = Glyph.Restore, color = QtTint.Purple, onClick = { go("recovery") })

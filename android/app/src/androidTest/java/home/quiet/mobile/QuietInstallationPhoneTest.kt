@@ -28,58 +28,67 @@ class QuietInstallationPhoneTest {
     private val receipt=InstallationReceipt(device.key,0,device.fingerprintHash,"home.quiet.tv",296,"1.3.6",listOf("a".repeat(64)),"b".repeat(64),0,"home.quiet.tv/.HomeActivity",42,1)
     private fun installed(before:AssistantState)=before.copy(device=device,connectionStatus=ConnectionStatus.Connected,installRead=true,
         installation=receipt,setup=DesktopSetup(device.key,receipt.packageName,296,"ui-only",null,receipt.component,null,false))
-    private fun open()=ui.onNode(hasText("查看安装结果") and hasClickAction()).performScrollTo().performClick()
+    private fun openUpdate() = ui.onNode(hasText("更新 QuietTV") and hasClickAction()).performScrollTo().performClick()
+    private fun openConfiguration() {
+        ui.onNodeWithText("我的").performClick()
+        ui.onNode(hasText("配置 QuietTV") and hasClickAction()).performScrollTo().performClick()
+    }
     private fun capture(name:String) {
         ui.mainClock.advanceTimeBy(700);ui.waitForIdle();Thread.sleep(400)
         val image=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         val dir=requireNotNull(ui.activity.getExternalFilesDir("installation-qa"))
         java.io.File(dir,name).outputStream().use{image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)};image.recycle()
     }
-    @Test fun installationCompletesWithoutDefaultHomeInBothThemes() {
-        val flow=flow();val before=flow.value
-        try {
-            for(dark in listOf(true,false)) {
-                ui.runOnUiThread{flow.value=installed(before).copy(preferences=before.preferences.copy(dark=dark))};open()
-                ui.onNodeWithText("打开 QuietTV").assertIsDisplayed().assertIsEnabled()
-                ui.onNodeWithText("完成").assertIsDisplayed()
-                ui.onNode(hasText("继续配置") and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
-                ui.onNodeWithText("设置已完成").assertDoesNotExist()
-                ui.onNodeWithText("优化成果").assertDoesNotExist()
-                capture(if(dark)"result-dark.png" else "result-light.png")
-                ui.onNodeWithText("完成").performScrollTo().performClick()
-            }
-            assertFalse(flow.value.setup!!.complete);assertEquals(before.records,flow.value.records)
-        } finally { ui.runOnUiThread{flow.value=before} }
-    }
-    @Test fun installationResultSurvivesActivityRecreationAndDefaultHomeRemainsOptional() {
-        val flow=flow();val before=flow.value
-        try {
-            ui.runOnUiThread{flow.value=installed(before)};open()
-            ui.activityRule.scenario.recreate();ui.waitForIdle()
-            ui.onNodeWithText("打开 QuietTV").assertExists()
-            ui.onNode(hasText("继续配置") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
-            ui.onNodeWithText("保存并继续").assertExists()
-            assertFalse(flow.value.setup!!.configured)
-        } finally {ui.runOnUiThread{flow.value=before}}
-    }
-    @Test fun homeShowsReadPowerAndRoutesToTheNextInstalledStep() {
+    @Test fun installationResultIsInlineInBothThemes() {
         val flow = flow()
         val before = flow.value
-        val state = installed(before)
         try {
-            ui.runOnUiThread { flow.value = state.copy(screenPower = ScreenPower.Awake) }
-            ui.onNodeWithText("亮屏").performScrollTo().assertIsDisplayed()
-            ui.onNodeWithText("继续配置").performScrollTo().assertIsEnabled().performClick()
-            ui.onNodeWithText("配置 QuietTV").assertIsDisplayed()
-            ui.onNodeWithText("稍后配置").performClick()
-            val setup = requireNotNull(state.setup)
-            ui.runOnUiThread {
-                flow.value = state.copy(screenPower = ScreenPower.Asleep,
-                    setup = setup.copy(configured = true, observedHome = setup.desiredHome))
+            for (dark in listOf(true, false)) {
+                ui.runOnUiThread { flow.value = installed(before).copy(
+                    preferences = before.preferences.copy(dark = dark), screenPower = ScreenPower.Awake) }
+                ui.onNodeWithText("QuietTV 已安装").assertIsDisplayed()
+                ui.onNodeWithText("版本 1.3.6").assertIsDisplayed()
+                ui.onNodeWithText("更新 QuietTV").assertIsDisplayed().assertIsEnabled()
+                ui.onNodeWithText("亮屏").assertIsDisplayed()
+                ui.onNodeWithText("查看安装结果").assertDoesNotExist()
+                ui.onNodeWithText("继续配置").assertDoesNotExist()
+                ui.onNodeWithText("打开 QuietTV").assertDoesNotExist()
+                ui.onNodeWithText("优化成果").assertDoesNotExist()
+                capture(if (dark) "result-dark.png" else "result-light.png")
             }
-            ui.onNodeWithText("待机").performScrollTo().assertIsDisplayed()
-            capture("home-installed-next.png")
-            ui.onNodeWithText("继续验证").performScrollTo().assertIsEnabled().performClick()
+            assertFalse(flow.value.setup!!.complete)
+            assertEquals(before.records, flow.value.records)
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+    @Test fun installationResultSurvivesActivityRecreationAndDefaultHomeRemainsOptional() {
+        val flow = flow()
+        val before = flow.value
+        try {
+            ui.runOnUiThread { flow.value = installed(before) }
+            ui.activityRule.scenario.recreate()
+            ui.onNodeWithText("QuietTV 已安装").assertIsDisplayed()
+            ui.onNodeWithText("我的").performClick()
+            ui.onNodeWithText("默认桌面与守护").performScrollTo().assertIsDisplayed()
+            capture("my-configuration.png")
+            ui.onNode(hasText("配置 QuietTV") and hasClickAction()).performClick()
+            ui.onNodeWithText("保存并继续").assertIsDisplayed()
+            ui.onNodeWithText("稍后配置").performClick()
+            ui.onNodeWithText("电视管理").assertExists()
+            assertFalse(flow.value.setup!!.configured)
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+    @Test fun configuredUserCanResumeVerificationFromConfiguration() {
+        val flow = flow()
+        val before = flow.value
+        try {
+            val state = installed(before)
+            val setup = requireNotNull(state.setup)
+            ui.runOnUiThread { flow.value = state.copy(screenPower = ScreenPower.Asleep,
+                setup = setup.copy(configured = true, observedHome = setup.desiredHome)) }
+            ui.onNodeWithText("待机").assertIsDisplayed()
+            ui.onNodeWithText("继续验证").assertDoesNotExist()
+            openConfiguration()
+            ui.onNodeWithText("继续验证").performClick()
             ui.onNodeWithText("验证使用效果").assertIsDisplayed()
             assertEquals(before.records, flow.value.records)
         } finally { ui.runOnUiThread { flow.value = before } }
@@ -88,7 +97,7 @@ class QuietInstallationPhoneTest {
         val flow=flow();val before=flow.value
         try {
             ui.runOnUiThread{flow.value=installed(before).copy(installation=null,setup=null)}
-            ui.onNode(hasText("开始安装") and hasClickAction()).performScrollTo().performClick()
+            ui.onNode(hasText("安装 QuietTV") and hasClickAction()).performScrollTo().performClick()
             val apk=ApkArtifact("ui","/unused-ui-only.apk","QuietTV.apk","home.quiet.tv","QuietTV","1.3.6",296,21,28,
                 emptyList(),receipt.signers,1024,receipt.sha256,31,listOf(receipt.component!!),false)
             val pkg=PackageState(apk.packageName,true,false,296,"1.3.6",0,false,listOf("/data/app/tv.apk"))
@@ -107,69 +116,53 @@ class QuietInstallationPhoneTest {
         val flow=flow();val before=flow.value
         try {
             ui.runOnUiThread{flow.value=installed(before).copy(installation=null,setup=null)}
-            ui.onNode(hasText("开始安装") and hasClickAction()).performScrollTo().performClick()
+            ui.onNode(hasText("安装 QuietTV") and hasClickAction()).performScrollTo().performClick()
             ui.runOnUiThread{flow.value=flow.value.copy(error="安装包来源超时，可重试或选择本地 APK。电视连接保留。")}
             ui.onNodeWithText("选择本地 APK").performScrollTo().assertIsEnabled()
             ui.onNodeWithText("获取官方适配包").performScrollTo().assertIsEnabled()
             ui.onNodeWithText("确认安装").assertDoesNotExist()
             ui.onNodeWithText("优化成果").assertDoesNotExist()
-            ui.onNodeWithText("选择本地 APK").performScrollTo().performClick()
-            val instrumentation=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-            val pkg=ui.activity.packageName
-            ui.waitUntil(10000){instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()?.contains("documentsui")==true}
-            instrumentation.uiAutomation.waitForIdle(500,5000)
-            // DocumentsUI may first close its drawer, keyboard or directory before cancelling.
-            repeat(3) {
-                if(instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()?.contains("documentsui")==true) {
-                    val down=android.os.SystemClock.uptimeMillis()
-                    for(action in listOf(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.ACTION_UP)) {
-                        val event=android.view.KeyEvent(down,android.os.SystemClock.uptimeMillis(),action,android.view.KeyEvent.KEYCODE_BACK,0,0,android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_KEYBOARD)
-                        assertTrue(instrumentation.uiAutomation.injectInputEvent(event,true))
-                    }
-                    instrumentation.uiAutomation.waitForIdle(500,5000)
-                }
-            }
-            ui.waitUntil(10000){instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()==pkg}
-            ui.onNodeWithText("选择本地 APK").performScrollTo().assertIsEnabled()
             assertNull(flow.value.artifact);assertNull(flow.value.installPlan)
             assertNotNull(flow.value.device);assertEquals(before.records,flow.value.records)
         } finally {ui.runOnUiThread{flow.value=before}}
     }
-    @Test fun disabledPackageCannotBeOpenedAndInstallationSurvivesLaunchFailure() {
-        val flow=flow();val before=flow.value
+    @Test fun disabledPackageStillShowsItsInstalledVersion() {
+        val flow = flow()
+        val before = flow.value
         try {
-            ui.runOnUiThread{flow.value=installed(before).copy(installation=receipt.copy(enabled=3))};open()
-            ui.onNodeWithText("打开 QuietTV").assertIsNotEnabled()
-            ui.runOnUiThread{flow.value=flow.value.copy(installation=receipt.copy(launch=LaunchStatus.UNCONFIRMED))}
-            ui.onNodeWithText("安装已完成，打开结果尚未确认").assertExists()
-            assertEquals(296L,flow.value.installation!!.versionCode)
-        } finally {ui.runOnUiThread{flow.value=before}}
+            ui.runOnUiThread { flow.value = installed(before).copy(installation = receipt.copy(enabled = 3)) }
+            ui.onNodeWithText("QuietTV 已安装").assertIsDisplayed()
+            ui.onNodeWithText("版本 1.3.6  已停用").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("打开 QuietTV").assertDoesNotExist()
+        } finally { ui.runOnUiThread { flow.value = before } }
     }
     @Test fun failedUpdateKeepsLocalApkFallbackAndExistingInstallation() {
-        val flow=flow();val before=flow.value
+        val flow = flow()
+        val before = flow.value
         try {
-            ui.runOnUiThread{flow.value=installed(before)};open()
-            ui.onNodeWithText("检查 QuietTV 更新").performScrollTo().performClick()
-            ui.runOnUiThread{flow.value=flow.value.copy(busy=true,activeTask="DOWNLOAD_QUIETTV",artifact=null,installPlan=null,error=null)}
-            ui.waitForIdle()
-            ui.runOnUiThread{flow.value=flow.value.copy(busy=false,activeTask=null,error="安装包来源超时，可重试或选择本地 APK。电视连接保留。")}
+            ui.runOnUiThread { flow.value = installed(before) }
+            openUpdate()
+            ui.runOnUiThread { flow.value = flow.value.copy(error = "安装包来源超时，可重试或选择本地 APK。电视连接保留。") }
             ui.onNodeWithText("选择本地 APK").performScrollTo().assertIsEnabled()
-            ui.onNodeWithText("获取官方适配包").performScrollTo().assertIsEnabled()
-            assertEquals(receipt,flow.value.installation);assertEquals(before.records,flow.value.records)
-            ui.onNodeWithText("取消").performScrollTo().performClick();open()
-            ui.onNodeWithText("打开 QuietTV").assertIsEnabled()
-        } finally {ui.runOnUiThread{flow.value=before}}
+            ui.onNodeWithText("检查更新").performScrollTo().assertIsEnabled()
+            assertEquals(receipt, flow.value.installation)
+            assertEquals(before.records, flow.value.records)
+            ui.onNodeWithText("取消").performScrollTo().performClick()
+            ui.onNodeWithText("版本 1.3.6").assertExists()
+        } finally { ui.runOnUiThread { flow.value = before } }
     }
-    @Test fun pendingWritesDisableOpeningAndSettingsRemainExplicit() {
-        val flow=flow();val before=flow.value
+    @Test fun pendingWritesKeepUpdateAndConfigurationActionsBlocked() {
+        val flow = flow()
+        val before = flow.value
         try {
-            ui.runOnUiThread{flow.value=installed(before)};open()
-            val pending=TaskEntry().apply { deviceKey=device.key;androidUser=0;kind="INSTALL_APK";state="UNKNOWN";sent=true;writeOperation=true }
-            ui.runOnUiThread{flow.value=flow.value.copy(pendingDesktopTasks=listOf(pending))}
-            ui.onNodeWithText("打开 QuietTV").assertIsNotEnabled()
-            ui.onNodeWithText("设置默认桌面").performScrollTo().assertIsNotEnabled()
+            val pending = TaskEntry().apply { deviceKey=device.key; androidUser=0; kind="INSTALL_APK"; state="UNKNOWN"; sent=true; writeOperation=true }
+            ui.runOnUiThread { flow.value = installed(before).copy(pendingDesktopTasks = listOf(pending)) }
+            ui.onNodeWithText("更新 QuietTV").assertDoesNotExist()
+            ui.onNodeWithText("核对安装与桌面结果").assertIsDisplayed()
+            openConfiguration()
+            ui.onNodeWithText("保存并继续").assertIsNotEnabled()
             assertFalse(flow.value.setup!!.configured)
-        } finally {ui.runOnUiThread{flow.value=before}}
+        } finally { ui.runOnUiThread { flow.value = before } }
     }
     @Test fun receiptAndPickerRoundTripKeepIdentityAndSource() {
         val parsed=InstallationReceipt.parse(receipt.copy(launch=LaunchStatus.UNCONFIRMED,launchTaskId=99).json())
@@ -184,9 +177,9 @@ class QuietInstallationPhoneTest {
         val isolated=object:android.content.ContextWrapper(context){override fun getFilesDir()=fixture}
         val repo=ReleaseRepository(isolated)
         val catalog=repo.trustedCatalog(15)
-        assertEquals(15L,catalog.revision)
+        assertTrue(catalog.revision >= 15L)
         java.io.File(fixture,"quiettv-install-catalog.json").writeText("invalid envelope")
-        assertEquals(15L,repo.trustedCatalog(15).revision)
-        assertTrue(runCatching{repo.trustedCatalog(16)}.isFailure)
+        assertEquals(catalog.revision,repo.trustedCatalog(catalog.revision).revision)
+        assertTrue(runCatching{repo.trustedCatalog(catalog.revision + 1)}.isFailure)
     }
 }

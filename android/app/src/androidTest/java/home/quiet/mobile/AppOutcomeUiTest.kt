@@ -108,22 +108,19 @@ class AppOutcomeUiTest {
     @Test fun homeShowsOnlyImplementedOutcomesInBothThemes() {
         val flow = flow(); val before = flow.value
         try {
-            val update = home.quiet.mobile.release.ReleaseArtifact("fixture", "home.quiet.tv", "2.1.3", 1000, 21,
-                emptyList(), emptyList(), 1, "a".repeat(64), "https://example.invalid/quiettv.apk", "standard", "standard", "test", 1)
             ui.runOnUiThread {
                 flow.value = fixture(before).copy(preferences = before.preferences.copy(dark = true),
-                    screenPower = ScreenPower.Awake, availableQuietTvUpdate = update)
+                    screenPower = ScreenPower.Awake)
             }
             ui.onNodeWithText("QuietTV 与守护").performScrollTo().assertIsDisplayed()
-            ui.onNodeWithText("桌面配置与守护").assertExists()
+            ui.onNodeWithText("配置 QuietTV").assertDoesNotExist()
             ui.onNodeWithText("广告观察").assertExists()
             ui.onNodeWithText("2 项").assertExists()
-            ui.onNodeWithText("2.1.3 可用").assertExists()
+            ui.onNodeWithText("更新 QuietTV").assertExists()
             ui.onNodeWithText("CPU 占用率").assertDoesNotExist()
             capture("qa-outcomes-home-dark.png")
             ui.runOnUiThread { flow.value = flow.value.copy(preferences = flow.value.preferences.copy(dark = false)) }
             capture("qa-outcomes-home-light.png")
-            ui.runOnUiThread { flow.value = flow.value.copy(availableQuietTvUpdate = null) }
             ui.onNodeWithText("升级 QuietTV").assertDoesNotExist()
             openSummary()
             removed().performScrollTo().assertIsEnabled(); disabled().assertIsEnabled()
