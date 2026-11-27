@@ -155,9 +155,13 @@ import java.util.Date
     }
     val clipboard = draft.any { it.code !in 32..126 } || "%s" in draft
     val supported = !clipboard || state.tvBridge.frame?.bool("power", "clipboardAvailable") == true
-    QtSheet("输入文字", "", ::dismiss, protectDraft = draft.isNotEmpty()) {
+    val guidance = when {
+        !clipboard -> "先在电视上选中输入框，看到光标后再发送。"
+        supported -> "发送后，在电视输入框里选择「粘贴」。"
+        else -> "这类文字需要电视端 QuietTV 支持剪贴板。"
+    }
+    QtSheet("输入文字", guidance, ::dismiss, protectDraft = draft.isNotEmpty()) {
         QtField("文字", draft, { draft = it.take(200) }, "输入要发送的文字", framed = true)
-        if (clipboard) QtNotice(if (supported) "将写入电视剪贴板，可在目标输入框粘贴。" else "中文输入需要支持剪贴板的电视端 QuietTV。")
         state.error?.let { QtNotice(it, true) }
         QtGap()
         QtButton(if (clipboard) "发送到电视剪贴板" else "发送文字",
