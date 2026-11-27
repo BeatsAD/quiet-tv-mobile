@@ -148,6 +148,13 @@ import java.util.Date
                 }, modifier = Modifier.width(minOf(maxWidth, maxPreviewHeight * ratio)).aspectRatio(ratio).background(Color.Black))
             }
             QtGap()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+                val keysEnabled = !state.busy && device.uniqueIdentity
+                Box(Modifier.weight(1f)) { QtButton("返回", secondary = true, enabled = keysEnabled) { model.sendKey(home.quiet.mobile.adb.RemoteKey.Back) } }
+                Box(Modifier.weight(1f)) { QtButton("HOME", secondary = true, enabled = keysEnabled) { model.sendKey(home.quiet.mobile.adb.RemoteKey.Home) } }
+                Box(Modifier.weight(1f)) { QtButton("菜单", secondary = true, enabled = keysEnabled) { model.sendKey(home.quiet.mobile.adb.RemoteKey.Menu) } }
+            }
+            QtGap(QtSpacing.Related)
             val info = live?.message ?: startupError
             if (info.isNotBlank()) QtNotice(info)
             if (recording != null) {

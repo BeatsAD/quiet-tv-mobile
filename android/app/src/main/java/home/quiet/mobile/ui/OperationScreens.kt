@@ -119,7 +119,7 @@ import java.io.File
                     QtGap(QtSpacing.Related)
                 }
                 QtGap()
-                QtButton("发送文件到电视（2.1.1 接收箱）", enabled = !syncing) { bridgeSend.launch(arrayOf("*/*")) }
+                QtButton("发送文件到电视接收箱", enabled = !syncing) { bridgeSend.launch(arrayOf("*/*")) }
             } else {
                 var browseSource by rememberSaveable { mutableStateOf("usb") }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {

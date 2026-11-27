@@ -54,7 +54,7 @@ import home.quiet.mobile.task.*
         }
         if (guard.problem.isNotBlank()) QtNotice(guard.problem, true)
     } else {
-        QtRow("ADB 保持","点击上方核对电视 2.1.1 维护接口",value="待核对",icon=Glyph.Link,last=true)
+        QtRow("ADB 保持","点击上方核对电视维护接口",value="待核对",icon=Glyph.Link,last=true)
     }
     state.error?.let{QtNotice(it,true)}
 }

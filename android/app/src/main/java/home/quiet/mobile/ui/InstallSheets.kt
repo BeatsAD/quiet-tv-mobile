@@ -72,6 +72,16 @@ import home.quiet.mobile.task.*
         QtTextButton("取消", onClick = close)
     }
     if (sheet == "home-progress") QtSheet("安装 QuietTV", "", close, height = fullSheetHeight()) {
+        val installing = state.busy && state.activeTask in installTasks
+        val installed = state.device != null && state.installRead && state.setup != null
+        TvInstallPreviewCard(
+            state = state,
+            title = state.phase.substringBefore("  ").ifBlank { "安装 QuietTV" },
+            installing = installing,
+            installed = installed,
+            complete = false,
+        )
+        QtGap()
         Text(state.phase, color = c.ink, fontSize = QtType.Body.fontSize, lineHeight = QtType.Body.lineHeight)
         if (state.busy) {
             state.progress?.let { progress ->
@@ -110,7 +120,7 @@ import home.quiet.mobile.task.*
             QtGap()
             QtButton(if(state.busy) "正在处理" else "打开 QuietTV",enabled=receipt.canOpen && !state.busy && !state.hasPendingDesktopWrite(),onClick=model::openQuietTv)
             QtGap(QtSpacing.Related)
-            QtButton("去个性化设置桌面",secondary=true,enabled=!state.busy){ close(); openPersonal() }
+            QtButton("去桌面设置外观",secondary=true,enabled=!state.busy){ close(); openPersonal() }
             QtGap(QtSpacing.Related)
             QtButton("完成",secondary=true,enabled=!state.busy,onClick=close)
             QtTextButton("检查 QuietTV 更新",enabled=!state.busy && !state.hasPendingDesktopWrite()) { show("home-plan");model.prepareRecommended() }

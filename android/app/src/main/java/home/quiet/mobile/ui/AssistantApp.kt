@@ -432,18 +432,30 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 else Column(Modifier.fillMaxSize().verticalScroll(bodyScroll).padding(horizontal = QtSpacing.Content).padding(top = QtSpacing.Related, bottom = QtSpacing.Block)) {
                     if (route in setOf("apps", "app-recommendations", "files", "tools")) { CurrentTelevision(state) { sheet = "devices" }; QtGap() }
                     when (route) {
-                        "home" -> InstallHome(state, { sheet = "devices" }, ::homeAction, { dest ->
-                            when {
-                                dest in setOf("mirror", "recordings", "power-menu") -> sheet = dest
-                                state.device == null && dest == "power" -> sheet = "power-menu"
-                                state.device == null && dest == "input" -> { go("connect"); returnControl = "input" }
-                                state.device == null -> { go(dest); go("connect") }
-                                dest == "power" -> if (state.currentPower?.actionable == true) model.togglePower() else sheet = "power-menu"
-                                dest == "input" -> sheet = "input"
-                                else -> go(dest)
-                            }
-                        }, model::readAppOutcomes, ::openOutcomes, ::openPerformance, ::openAd,
-                            upgradeQuietTv = { sheet = "home-plan"; model.prepareRecommended() })
+                        "home" -> InstallHome(
+                            state = state,
+                            menu = { sheet = "devices" },
+                            action = ::homeAction,
+                            guide = { go("adb-guide") },
+                            stop = { confirmation.stopTask(state, model) },
+                            control = { dest ->
+                                when {
+                                    dest in setOf("recordings", "power-menu") -> sheet = dest
+                                    state.device == null && dest == "power" -> sheet = "power-menu"
+                                    state.device == null && dest in setOf("input", "mirror") -> { go("connect"); returnControl = dest }
+                                    state.device == null -> { go("connect") }
+                                    dest == "power" -> if (state.currentPower?.actionable == true) model.togglePower() else sheet = "power-menu"
+                                    dest in setOf("input", "mirror") -> sheet = dest
+                                    else -> go(dest)
+                                }
+                            },
+                            refreshOutcomes = model::readAppOutcomes,
+                            openOutcomes = ::openOutcomes,
+                            performance = ::openPerformance,
+                            observeAd = ::openAd,
+                            upgradeQuietTv = { sheet = "home-plan"; model.prepareRecommended() },
+                            openPersonal = { go("personal") },
+                        )
                         "connect" -> connectionContent()
                         "authorize" -> authorizationContent()
                         "apps" -> AppListScreen(state, { if (appOutcomeFilter != null) model.readAppOutcomes() else model.readApps() },
@@ -464,9 +476,8 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                                     onClick = { model.setFollowSystem(true) })
                                 QtRow("浅色", value = if (!state.preferences.followSystem && !dark) "已选" else null,
                                     onClick = { model.setDark(false) })
-                                QtRow("深色外观", last = true, trailing = {
-                                    QtSwitch(!state.preferences.followSystem && dark, "深色外观", onChange = model::setDark)
-                                })
+                                QtRow("深色", value = if (!state.preferences.followSystem && dark) "已选" else null,
+                                    last = true, onClick = { model.setDark(true) })
                             }
                         }
                         "tv-weather" -> TvWeatherSettingsScreen(state, model, ::go)

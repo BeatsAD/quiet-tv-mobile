@@ -85,7 +85,8 @@ internal fun Personal211Hub(
     val context = LocalContext.current
     val bridge = state.tvBridge
     val frame = bridge.frame
-    val category = route.removePrefix("personal-section-")
+    var activeCategory by rememberSaveable { mutableStateOf("home") }
+    val category = if (route.startsWith("personal-section-")) route.removePrefix("personal-section-") else activeCategory
     var previewTab by rememberSaveable { mutableStateOf("home") }
     var uploadKind by rememberSaveable { mutableStateOf("wallpaper") }
     var uploadTarget by rememberSaveable { mutableStateOf("") }
@@ -93,6 +94,15 @@ internal fun Personal211Hub(
     var renameTargetId by rememberSaveable { mutableStateOf("") }
     var renameOriginal by rememberSaveable { mutableStateOf("") }
     var renameDraft by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(category) {
+        previewTab = when (category) {
+            "saver" -> "saver"
+            "second" -> "second"
+            in setOf("home", "wallpaper", "dock", "quick", "icons") -> "home"
+            else -> previewTab
+        }
+    }
 
     // Auto-connect ADB bridge when device is connected and bridge is idle.
     LaunchedEffect(state.device?.key, bridge.status) {
@@ -119,62 +129,115 @@ internal fun Personal211Hub(
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(LocalPageScroll.current ?: rememberScrollState()).padding(horizontal = QtSpacing.Content).padding(top = QtSpacing.Related, bottom = QtSpacing.Block)) {
-        CurrentTelevision(state, manage)
-        QtGap()
+    val showPinnedPreview = bridge.connected && frame != null && (
+        route == "personal" ||
+            route.startsWith("personal-section-") ||
+            route in setOf("personal-greeting", "personal-moviewall", "personal-icons")
+        )
 
-        if (route == "personal") {
-            QtHeading("桌面")
-            QtGap()
-            QtGroup {
-                personalCategories.forEach { (id, label) -> QtRow(label, onClick = { go("personal-section-$id") }) }
-                QtRow("问候语与头像", onClick = { go("personal-greeting") })
-                QtRow("影视墙设置", onClick = { go("personal-moviewall") })
-                QtRow("图标库", onClick = { go("personal-icons") })
-                QtRow("儿童模式", value = if (frame?.bool("child", "childEnabled") == true) "已开启" else null,
-                    last = true, onClick = { go("personal-child") })
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Content).padding(top = QtSpacing.Related)) {
+            if (route == "personal") {
+                CurrentTelevision(state, manage)
+                Row(
+                    Modifier.fillMaxWidth().padding(top = QtSpacing.Inline),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "桌面",
+                        Modifier.weight(1f),
+                        color = c.ink,
+                        fontSize = if (showPinnedPreview) QtType.Title2.fontSize else QtType.LargeTitle.fontSize,
+                        lineHeight = if (showPinnedPreview) QtType.Title2.lineHeight else QtType.LargeTitle.lineHeight,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (bridge.connected && frame != null) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = !bridge.syncing, role = Role.Button) { model.refreshTvBridge(full = true) }
+                                .padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Inline),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline),
+                        ) {
+                            QtIcon(Glyph.Refresh, color = c.accent, size = 16.dp)
+                            Text(if (bridge.syncing) "刷新中" else "刷新", color = c.accent, fontSize = QtType.Footnote.fontSize)
+                        }
+                    }
+                }
             }
-            QtGap(QtSpacing.Section)
-            QtGroup {
-                QtRow("天气", icon = Glyph.Sun, onClick = { go("tv-weather") })
-                QtRow("信号源与开机", icon = Glyph.Tv, onClick = { go("tv-inputs") })
-                QtRow("备忘录", icon = Glyph.Record, last = true, onClick = { go("tv-memos") })
-            }
-            QtGap(QtSpacing.Section)
-        }
-        if (state.device == null) {
-            QtButton("连接电视", enabled = state.ready && !state.busy) { go("connect") }
-            return@Column
-        }
-
-        if (!bridge.connected || frame == null) {
-            QtGap(QtSpacing.Content)
-            QtNotice(bridge.message, warning = bridge.status in setOf("UNSUPPORTED", "ERROR"))
-            QtGap()
-            QtButton(if (bridge.status == "CONNECTING") "正在通过 ADB 读取…" else "重新通过 ADB 读取设置", enabled = bridge.status != "CONNECTING" && !state.busy) {
-                model.connectTvBridge(silent = false)
-            }
-            if (bridge.status == "UNSUPPORTED") {
-                QtGap(QtSpacing.Related)
-                QtButton("前往首页升级 QuietTV", secondary = true) { go("home") }
-            }
-            return@Column
-        }
-
-        when (route) {
-            "personal" -> {
+            if (showPinnedPreview && frame != null) {
+                QtGap(QtSpacing.Text)
                 LiveTvPreviewCard(frame, model, previewTab) { previewTab = it }
-                QtTextButton("刷新桌面设置", enabled = !bridge.syncing) { model.refreshTvBridge(full = true) }
+                if (route == "personal") {
+                    QtGap(QtSpacing.Text)
+                    val tabs = personalCategories + ("more" to "更多")
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = QtSpacing.Text),
+                        horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
+                    ) {
+                        tabs.forEach { (id, label) ->
+                            val active = activeCategory == id
+                            Box(
+                                Modifier.clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) c.accent else c.surface)
+                                    .clickable(role = Role.Button) { activeCategory = id }
+                                    .padding(horizontal = QtSpacing.Related, vertical = QtSpacing.Text),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (active) Color.White else c.ink,
+                                    fontSize = QtType.Footnote.fontSize,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    QtGap(QtSpacing.Text)
+                }
             }
-            in personalCategories.map { "personal-section-${it.first}" } -> {
-                when (category) {
+        }
+        if (showPinnedPreview) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.line))
+        }
+
+        Column(
+            Modifier.weight(1f).fillMaxWidth()
+                .verticalScroll(LocalPageScroll.current ?: rememberScrollState())
+                .padding(horizontal = QtSpacing.Content)
+                .padding(top = QtSpacing.Related, bottom = QtSpacing.Block),
+        ) {
+            if (state.device == null) {
+                QtEmpty("连接电视后同步桌面预览与设置", illustration = EmptyIllustration.Settings)
+                QtGap(QtSpacing.Section)
+                QtButton("连接电视", enabled = state.ready && !state.busy) { go("connect") }
+                return@Column
+            }
+
+            if (!bridge.connected || frame == null) {
+                QtNotice(bridge.message, warning = bridge.status in setOf("UNSUPPORTED", "ERROR"))
+                QtGap()
+                QtButton(if (bridge.status == "CONNECTING") "正在通过 ADB 读取…" else "重新通过 ADB 读取设置", enabled = bridge.status != "CONNECTING" && !state.busy) {
+                    model.connectTvBridge(silent = false)
+                }
+                if (bridge.status == "UNSUPPORTED") {
+                    QtGap(QtSpacing.Related)
+                    QtButton("前往电视页升级 QuietTV", secondary = true) { go("home") }
+                }
+                return@Column
+            }
+
+            @Composable
+            fun renderCategory(target: String) {
+                when (target) {
                     "home" -> HomeCategorySection(frame, model, go) { subSheet = it }
                     "wallpaper" -> WallpaperCategorySection(
                         frame = frame,
                         model = model,
                         go = go,
-                        onPickWallpaper = { mime, target ->
-                            uploadKind = "wallpaper"; uploadTarget = target
+                        onPickWallpaper = { mime, targetKind ->
+                            uploadKind = "wallpaper"; uploadTarget = targetKind
                             filePicker.launch(arrayOf(mime))
                         },
                         onRenameMedia = { id, name ->
@@ -190,23 +253,36 @@ internal fun Personal211Hub(
                     }
                     "quick" -> QuickControlCategorySection(frame, model) { subSheet = it }
                     "icons" -> IconsAndFeedbackSection(frame, model, go)
+                    "more" -> {
+                        QtGroup {
+                            QtRow("儿童模式", value = if (frame.bool("child", "childEnabled")) "已开启" else null,
+                                icon = Glyph.Lock, onClick = { go("personal-child") })
+                            QtRow("天气", icon = Glyph.Sun, onClick = { go("tv-weather") })
+                            QtRow("信号源与开机", icon = Glyph.Tv, onClick = { go("tv-inputs") })
+                            QtRow("备忘录", icon = Glyph.Record, last = true, onClick = { go("tv-memos") })
+                        }
+                    }
                 }
             }
-            "personal-greeting" -> Greeting211Subpage(frame, model, back) {
-                uploadKind = "avatar"; uploadTarget = ""; filePicker.launch(arrayOf("image/*"))
-            }
-            "personal-moviewall" -> MovieWall211Subpage(frame, model)
-            "personal-icons" -> IconLibrary211Subpage(frame, model) { pkg ->
-                uploadKind = "icon"; uploadTarget = pkg; filePicker.launch(arrayOf("image/*"))
-            }
-            else -> {
-                // Keep route fallback clean
-                QtNotice("已切换到 2.1.1 统一桌面个性化。")
-                QtButton("返回个性化") { go("personal") }
-            }
-        }
 
-        state.error?.let { QtGap(QtSpacing.Related); QtNotice(it, true) }
+            when (route) {
+                "personal" -> renderCategory(activeCategory)
+                in personalCategories.map { "personal-section-${it.first}" } -> renderCategory(category)
+                "personal-greeting" -> Greeting211Subpage(frame, model, back) {
+                    uploadKind = "avatar"; uploadTarget = ""; filePicker.launch(arrayOf("image/*"))
+                }
+                "personal-moviewall" -> MovieWall211Subpage(frame, model)
+                "personal-icons" -> IconLibrary211Subpage(frame, model) { pkg ->
+                    uploadKind = "icon"; uploadTarget = pkg; filePicker.launch(arrayOf("image/*"))
+                }
+                else -> {
+                    QtNotice("已切换到统一桌面设置。")
+                    QtButton("返回桌面") { go("personal") }
+                }
+            }
+
+            state.error?.let { QtGap(QtSpacing.Related); QtNotice(it, true) }
+        }
     }
 
     // Sub-sheets for Dock apps, Home buttons, Quick controls, Media rename

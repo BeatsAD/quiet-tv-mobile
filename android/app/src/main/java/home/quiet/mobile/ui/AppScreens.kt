@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
             QtNotice(state.error ?: if (state.busy) "正在核对应用" else "请重新读取应用")
             if (!state.busy && state.device != null) QtTextButton("重新读取") { model.readApp(pkg) }
         } else {
-            val actions = listOf(AppAction.OPEN, AppAction.DISABLE, AppAction.UNINSTALL, AppAction.EXPORT)
+            val actions = listOf(AppAction.OPEN, AppAction.STOP, AppAction.CLEAR_CACHE, AppAction.DISABLE, AppAction.UNINSTALL, AppAction.EXPORT)
                 .filter { it in detail.eligibility.allowed && (it != AppAction.OPEN || !detail.archive?.launchers.isNullOrEmpty()) }
             if (actions.isEmpty()) QtNotice(detail.eligibility.reasons.joinToString("  ").ifBlank { "当前应用无可用操作" })
             QtGroup { actions.forEach { action ->
@@ -135,7 +135,7 @@ import kotlinx.coroutines.withContext
         QtGap()
         PerformanceBaselinePrompt(state,performance)
         Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-        if (AppAction.OPEN in actions && archive?.launchers?.isNotEmpty() == true) QtButton("打开应用", enabled = enabled) { confirm(AppAction.OPEN) }
+        if (AppAction.OPEN in actions && archive?.launchers?.isNotEmpty() == true) QtButton("打开应用", enabled = enabled) { model.changeApp(AppAction.OPEN) }
         if (AppAction.CLEAR_CACHE in actions) QtButton("清除缓存", secondary = true, enabled = enabled) { confirm(AppAction.CLEAR_CACHE) }
         if (AppAction.STOP in actions) QtButton("结束运行", secondary = true, enabled = enabled) { confirm(AppAction.STOP) }
         if (AppAction.DISABLE in actions) QtButton("停用此应用", secondary = true, enabled = enabled) { confirm(AppAction.DISABLE) }

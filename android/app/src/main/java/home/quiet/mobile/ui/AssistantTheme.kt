@@ -60,4 +60,8 @@ internal object TvPreviewColors {
     val Border = Color(0xFF3B3C40)
     val Glow = Color(0xFF44698E)
     val Text = Color(0xFFE0E6F0)
+    val ScreenMask = Color(0xF2080E18)
+    val ScreenMuted = Color(0xFFBDC6D5)
+    val ScreenAccent = Color(0xFF64B4FF)
+    val Track = Color(0xFF2C384A)
 }

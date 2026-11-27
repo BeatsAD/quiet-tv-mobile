@@ -356,7 +356,7 @@ internal fun TvUpdateAndDiagnosticsScreen(state: AssistantState, model: Assistan
         }
     }
 
-    QtGap(QtSpacing.Section); QtSection("2.1.1 诊断日志"); QtGap(QtSpacing.Text)
+    QtGap(QtSpacing.Section); QtSection("诊断日志"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("记录诊断日志", detail = "复现问题前开启，完成后导出给排查工具", last = true, trailing = {
             QtSwitch(diag.optBoolean("recording", false), "记录诊断日志", !syncing) {
