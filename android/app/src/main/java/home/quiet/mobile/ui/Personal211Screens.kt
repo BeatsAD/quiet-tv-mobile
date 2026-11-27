@@ -239,7 +239,7 @@ internal fun Personal211Hub(
                 }
             }
         }
-        if (showPinnedPreview) {
+        if (showPinnedPreview && route != "personal") {
             Box(Modifier.fillMaxWidth().height(0.5.dp).background(c.line))
         }
 
