@@ -24,7 +24,6 @@ import java.io.OutputStream
 import android.net.Uri
 import android.content.Intent
 import androidx.core.content.FileProvider
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.security.MessageDigest
 import java.util.UUID
@@ -35,7 +34,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import home.quiet.mobile.results.*
 
 data class ListedApp(val packageName: String, val system: Boolean, val label: String? = null, val enabled: Int? = null, val bytes: Long? = null,
@@ -183,7 +184,10 @@ class AssistantViewModel internal constructor(application: Application, private 
     @Volatile private var tvBridgeClient: TvBridgeClient? = null
     private var bridgeAdjustmentJob: Job? = null
     private var bridgeAdjustmentSession: TvBridgeSession? = null
-    private val bridgeImageCache = android.util.LruCache<String, ByteArray>(24 * 1024 * 1024)
+    private val bridgeImageCache = object : android.util.LruCache<String, ByteArray>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
+    private val sceneImageRequests = Semaphore(3)
     @Volatile private var remoteClient: RemoteBindingClient? = null
     @Volatile private var aiClient: AiClient? = null
     private var aiJob: Job? = null
@@ -533,7 +537,12 @@ class AssistantViewModel internal constructor(application: Application, private 
             bridgePolling = true
             viewModelScope.launch {
                 try {
-                    val updated = withContext(Dispatchers.IO) { bridge.poll(currentFrame) }
+                    val updated = withContext(Dispatchers.IO) {
+                        val delta = bridge.poll(currentFrame)
+                        if (delta != null && delta.domainRevision("catalog") != currentFrame.domainRevision("catalog")) {
+                            bridge.bootstrap()
+                        } else delta
+                    }
                     if (updated != null && tvBridgeClient === bridge && mutable.value.device == device) {
                         mutable.update {
                             if (it.tvBridge.syncing || it.tvBridge.frame !== currentFrame) it
@@ -609,6 +618,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     state.copy(tvBridge = state.tvBridge.copy(pendingAdjustments = next))
                 }
                 if (!saved) break
+                delay(150)
             }
             mutable.update { state ->
                 if (state.tvBridge.session == session && !current(state)) {
@@ -630,12 +640,13 @@ class AssistantViewModel internal constructor(application: Application, private 
         return viewModelScope.launch {
             try {
                 val (receipt, refreshed) = withContext(Dispatchers.IO) {
+                    var base = frame
                     val res = try {
-                        bridge.apply(frame, domain, field, value, check = ::requireActive)
+                        bridge.apply(base, domain, field, value, check = ::requireActive)
                     } catch (conflict: TvBridgeHttpException) {
                         if (conflict.status == 409 && domain !in setOf("power", "apps", "dock", "files", "backup", "memos", "icons", "wallpaper")) {
-                            val latest = bridge.bootstrap(::requireActive)
-                            bridge.apply(latest, domain, field, value, check = ::requireActive)
+                            base = bridge.bootstrap(::requireActive)
+                            bridge.apply(base, domain, field, value, check = ::requireActive)
                         } else throw conflict
                     }
                     val taskId = res.optJSONObject("operation")?.optString("taskId").orEmpty()
@@ -657,7 +668,15 @@ class AssistantViewModel internal constructor(application: Application, private 
                         res.optJSONObject("operation")?.put("message", finished.optString("message"))
                         if (domain == "wallpaper") bridgeImageCache.evictAll()
                     }
-                    val next = if (fullRefresh || domain in setOf("catalog", "icons", "wallpaper", "dock", "apps", "backup", "files")) bridge.bootstrap(::requireActive) else (bridge.poll(frame, ::requireActive) ?: bridge.bootstrap(::requireActive))
+                    val needsMetadata = fullRefresh || domain in setOf("catalog", "icons", "wallpaper", "apps", "backup", "files") ||
+                        (domain == "appearance" && field == "showWatchTv") ||
+                        (domain == "screensaver" && field in setOf("saverContent", "saverMedia"))
+                    val immediate = if (!needsMetadata && res.optJSONObject("operation") == null &&
+                        domain in setOf("appearance", "audio", "buttons", "dock", "feedback", "greeting", "quick", "screensaver", "weather")) {
+                        base.mergeCommit(domain, res)
+                    } else null
+                    val next = immediate ?: if (needsMetadata) bridge.bootstrap(::requireActive)
+                        else bridge.poll(base, ::requireActive) ?: bridge.bootstrap(::requireActive)
                     res to next
                 }
                 if (!active()) return@launch
@@ -801,44 +820,32 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         }
     }
-    suspend fun bridgeFetchImage(relativePath: String, revision: String = ""): ByteArray? {
+    suspend fun bridgeFetchImage(relativePath: String, revision: String = "", expected: TvBridgeSession? = null): ByteArray? {
         if (relativePath.isBlank()) return null
         val bridge = tvBridgeClient ?: return null
-        val key = "${bridge.session.token.take(8)}:$relativePath:$revision"
+        if (expected != null && bridge.session != expected) return null
+        val key = "${bridge.session.token}:$relativePath:$revision"
         bridgeImageCache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
-            runCatching { bridge.fetchBytes(relativePath) }
-                .onFailure { android.util.Log.w("QuietTvBridge", "image $relativePath failed: ${it.javaClass.simpleName}: ${it.message}") }
-                .getOrNull()?.also { bytes ->
+            val context = currentCoroutineContext()
+            fun active() {
+                context.ensureActive()
+                if (tvBridgeClient !== bridge) throw CancellationException("目标电视已切换")
+            }
+            try {
+                val bytes = if (expected == null) bridge.fetchBytes(relativePath, ::active)
+                    else sceneImageRequests.withPermit {
+                        bridgeImageCache.get(key) ?: bridge.fetchBytes(relativePath, ::active)
+                    }
+                active()
+                bytes.also {
                     if (bytes.size in 1..4 * 1024 * 1024) bridgeImageCache.put(key, bytes)
                 }
-        }
-    }
-    internal suspend fun captureDesktopPreview(expected: DeviceSnapshot): Bitmap? = withContext(Dispatchers.IO) {
-        val adb = client ?: return@withContext null
-        fun current(): Boolean {
-            val state = mutable.value
-            return uiActive && client === adb && state.device == expected &&
-                !state.busy && !state.deviceListBusy && !state.tvBridge.syncing
-        }
-        try {
-            val bytes = synchronized(adb) {
-                if (!current()) return@withContext null
-                adb.assertCurrentUser(expected.user)
-                adb.screenshot().also { adb.assertCurrentUser(expected.user) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            options.inJustDecodeBounds = false
-            options.inSampleSize = 1
-            while (options.outWidth / options.inSampleSize > 1600 || options.outHeight / options.inSampleSize > 1080) {
-                options.inSampleSize *= 2
-            }
-            if (current()) BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) else null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
         }
     }
     private fun childKey(device: DeviceSnapshot) = "child-binding:${device.key}:${device.user}"

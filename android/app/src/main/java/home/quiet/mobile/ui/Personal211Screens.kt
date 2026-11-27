@@ -18,7 +18,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -35,10 +34,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import home.quiet.mobile.adb.DeviceSnapshot
 import home.quiet.mobile.personal.TvBridgeFrame
 import home.quiet.mobile.task.*
 import kotlinx.coroutines.Dispatchers
@@ -106,6 +101,7 @@ internal fun Personal211Hub(
     val bridge = state.tvBridge
     val frame = bridge.frame
     var activeCategory by rememberSaveable { mutableStateOf("home") }
+    var previewRefresh by remember(bridge.session) { mutableIntStateOf(0) }
     val category = if (route.startsWith("personal-section-")) route.removePrefix("personal-section-") else activeCategory
     var uploadKind by rememberSaveable { mutableStateOf("wallpaper") }
     var uploadTarget by rememberSaveable { mutableStateOf("") }
@@ -161,7 +157,10 @@ internal fun Personal211Hub(
                     if (bridge.connected && frame != null) {
                         Row(
                             Modifier.clip(RoundedCornerShape(99.dp)).background(c.soft)
-                                .clickable(enabled = !bridge.syncing, role = Role.Button) { model.refreshTvBridge(full = true) }
+                                .clickable(enabled = !bridge.syncing, role = Role.Button) {
+                                    previewRefresh++
+                                    model.refreshTvBridge(full = true)
+                                }
                                 .padding(horizontal = QtSpacing.Related, vertical = QtSpacing.Inline),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline),
@@ -172,10 +171,10 @@ internal fun Personal211Hub(
                     }
                 }
             }
-            val device = state.device
             if (showPinnedPreview) {
                 QtGap(QtSpacing.Text)
-                LiveTvPreviewCard(device, model)
+                DesktopScenePreview(desktopPreviewScene(if (route == "personal-moviewall") "saver" else category),
+                    bridge, model, previewRefresh)
                 if (route == "personal" && bridge.connected && frame != null) {
                     QtGap(QtSpacing.Text)
                     Row(
@@ -376,57 +375,6 @@ internal fun Personal211Hub(
                 model.bridgeApply("catalog", "renameMedia", JSONObject().put("id", renameTargetId).put("originalName", renameOriginal).put("name", renameDraft.trim()), fullRefresh = true)
                 subSheet = null
             }
-        }
-    }
-}
-
-@Composable
-private fun LiveTvPreviewCard(device: DeviceSnapshot, model: AssistantViewModel) {
-    val c = LocalPrototypeColors.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var image by remember(device) { mutableStateOf<ImageBitmap?>(null) }
-    var unavailable by remember(device) { mutableStateOf(false) }
-    LaunchedEffect(device, lifecycle, model) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val state = model.state.value
-                if (!state.busy && !state.deviceListBusy && !state.tvBridge.syncing) {
-                    val captured = model.captureDesktopPreview(device)
-                    if (captured != null) {
-                        image = captured.asImageBitmap()
-                        unavailable = false
-                    } else {
-                        unavailable = true
-                    }
-                }
-                delay(if (unavailable) 2500L else 1000L)
-            }
-        }
-    }
-    Box(
-        Modifier.fillMaxWidth().aspectRatio(16f / 9)
-            .clip(RoundedCornerShape(14.dp))
-            .border(0.5.dp, c.line, RoundedCornerShape(14.dp))
-            .background(TvPreviewColors.Night),
-        contentAlignment = Alignment.Center,
-    ) {
-        val frame = image
-        if (frame != null) {
-            Image(frame, "电视当前画面", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        }
-        if (frame == null || unavailable) {
-            Text(
-                if (frame == null) {
-                    if (unavailable) "暂时无法读取电视画面，正在重试…" else "正在读取电视画面…"
-                } else "画面更新中断，正在重试…",
-                color = Color.White,
-                fontSize = QtType.Caption.fontSize,
-                modifier = Modifier.align(if (frame == null) Alignment.Center else Alignment.BottomCenter)
-                    .padding(QtSpacing.Text)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.7f))
-                    .padding(horizontal = QtSpacing.Text, vertical = QtSpacing.Inline),
-            )
         }
     }
 }
@@ -1134,9 +1082,13 @@ private fun QuickControlCategorySection(
                             QtIcon(quickGlyphFor(id), color = c.muted, size = 15.dp)
                             Box(Modifier.weight(1f)) {
                                 QtRangeSlider(meta.title, localVal, meta.min, meta.max, meta.step, onChangeFinished = {
-                                    draft?.let { model.bridgeAdjust(meta.domain, meta.field, it) }
                                     draft = null
-                                }) { draft = it }
+                                }) { next ->
+                                    if (next != (draft ?: localVal)) {
+                                        draft = next
+                                        model.bridgeAdjust(meta.domain, meta.field, next)
+                                    }
+                                }
                             }
                             QtIcon(quickGlyphFor(id), color = c.ink, size = 17.dp)
                         }
@@ -1513,9 +1465,14 @@ private fun BridgeRangeRow(
             QtGap(QtSpacing.Text)
             QtRangeSlider(title, position, if (discrete) 0 else min, if (discrete) choices.lastIndex else max,
                 if (discrete) 1 else step, onChangeFinished = {
-                    draft?.let { model.bridgeAdjust(domain, field, it) }
                     draft = null
-                }) { draft = if (discrete) choices[it] else it }
+                }) {
+                    val next = if (discrete) choices[it] else it
+                    if (next != (draft ?: local)) {
+                        draft = next
+                        model.bridgeAdjust(domain, field, next)
+                    }
+                }
         }
         if (!last) Box(Modifier.fillMaxWidth().padding(start = QtSpacing.Content).height(0.5.dp).background(c.line))
     }

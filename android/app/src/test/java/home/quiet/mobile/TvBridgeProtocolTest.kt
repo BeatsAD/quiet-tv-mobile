@@ -4,6 +4,10 @@ import home.quiet.mobile.adb.AdbPacket
 import home.quiet.mobile.adb.AdbStream
 import home.quiet.mobile.personal.TvBridgeFrame
 import home.quiet.mobile.personal.TvBridgeSession
+import home.quiet.mobile.ui.DesktopPreviewScene
+import home.quiet.mobile.ui.desktopPreviewScene
+import home.quiet.mobile.ui.previewApps
+import home.quiet.mobile.ui.previewWall
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -107,6 +111,47 @@ class TvBridgeProtocolTest {
         assertEquals(10, frame.wallpaperIntervalValue("rotation", 10))
         wallpaper.put("wallMode", "fixed")
         assertNull(frame.wallpaperIntervalValue("rotation", 10))
+    }
+
+    @Test fun confirmedWriteUpdatesOnlyItsDomainAndPreservesThePollingCursor() {
+        val domains = JSONObject().put("appearance", JSONObject().put("homeBlur", 5))
+            .put("audio", JSONObject().put("volume", 12))
+        val revisions = JSONObject().put("appearance", "app-1").put("audio", "audio-1")
+        val frame = TvBridgeFrame("", "generation", "cursor", 3, domains, revisions, JSONObject())
+        val receipt = JSONObject().put("generation", frame.generation).put("requestStatus", "completed")
+            .put("sequence", 4).put("lastSequence", 4).put("committedDomain", "appearance")
+            .put("committedRevision", "app-2").put("committedState", JSONObject().put("homeBlur", 35))
+        val next = requireNotNull(frame.mergeCommit("appearance", receipt))
+        assertEquals("cursor", next.revision)
+        assertEquals(4L, next.lastSequence)
+        assertEquals("app-2", next.domainRevision("appearance"))
+        assertEquals(35, next.int("appearance", "homeBlur"))
+        assertEquals(12, next.int("audio", "volume"))
+        assertEquals(5, frame.int("appearance", "homeBlur"))
+        assertNull(next.mergeCommit("appearance", receipt))
+        assertNull(frame.mergeCommit("audio", receipt))
+        assertNull(frame.mergeCommit("appearance", receipt.put("generation", "different")))
+    }
+
+    @Test fun sceneChoiceKeepsDockGridAndTelevisionPosterCatalogSeparate() {
+        val domains = JSONObject()
+            .put("appearance", JSONObject().put("homeApps", true).put("secondHideHomeApps", true))
+            .put("dock", JSONObject().put("dockApps", JSONArray(listOf("pinned")))
+                .put("gridOrder", JSONArray(listOf("third", "second", "pinned", "missing"))))
+            .put("movieWall", JSONObject().put("movieWall", JSONObject().put("revision", "poster-rev")
+                .put("ids", JSONArray((1..25).map { "poster-$it" }))))
+        val metadata = JSONObject().put("homeApps", JSONArray(listOf("pinned", "second", "third").map {
+            JSONObject().put("id", it)
+        }))
+        val frame = TvBridgeFrame("", "generation", "cursor", 0, domains, JSONObject(), metadata)
+        assertEquals(DesktopPreviewScene.Home, desktopPreviewScene("home"))
+        assertEquals(DesktopPreviewScene.Second, desktopPreviewScene("second"))
+        assertEquals(DesktopPreviewScene.Saver, desktopPreviewScene("saver"))
+        assertEquals(listOf("pinned"), frame.previewApps(false).map { it.optString("id") })
+        assertEquals(listOf("third", "second"), frame.previewApps(true).map { it.optString("id") })
+        assertEquals(8 to 3, frame.previewWall(true).grid())
+        assertEquals("poster-25", frame.previewWall(true).ids.last())
+        assertEquals("poster-rev", frame.previewWall(true).revision)
     }
 
     @Test fun adbStreamIgnoresLargeBurstOfStaleCloseEchoesFromPreviousLargeStream() {

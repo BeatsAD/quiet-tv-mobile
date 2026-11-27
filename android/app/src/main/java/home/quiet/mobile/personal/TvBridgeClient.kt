@@ -105,6 +105,21 @@ data class TvBridgeFrame(
     fun homeButtonCatalog(): List<JSONObject> = arrayObjects(metadata.optJSONArray("homeButtonCatalog"))
     fun tasks(): List<JSONObject> = arrayObjects(domain("tasks").optJSONArray("tasks"))
 
+    internal fun mergeCommit(domain: String, receipt: JSONObject): TvBridgeFrame? {
+        val sequence = receipt.optLong("sequence", -1)
+        val committed = receipt.optJSONObject("committedState") ?: return null
+        val committedRevision = receipt.optString("committedRevision")
+        if (receipt.optString("requestStatus") != "completed" || receipt.optString("generation") != generation ||
+            receipt.optString("committedDomain") != domain || committedRevision.isBlank() ||
+            sequence <= lastSequence || sequence != receipt.optLong("lastSequence", -1)) return null
+        // Preserve the last full-state cursor so polling can still reconcile changes in other domains.
+        return copy(
+            lastSequence = sequence,
+            domains = JSONObject(domains, domains.keys().asSequence().toList().toTypedArray()).put(domain, committed),
+            revisions = JSONObject(revisions, revisions.keys().asSequence().toList().toTypedArray()).put(domain, committedRevision),
+        )
+    }
+
     fun mergeDelta(delta: JSONObject): TvBridgeFrame {
         val nextDomains = JSONObject(domains.toString())
         delta.optJSONObject("domains")?.let { incoming ->
