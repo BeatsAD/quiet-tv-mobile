@@ -96,6 +96,7 @@ data class AssistantState(
     val identityConflict: IdentityConflict? = null,
     val artifact: ApkArtifact? = null,
     val installPlan: InstallPlan? = null,
+    val phoneAppInstallPlan: InstallPlan? = null,
     val artifactPurpose: InstallPurpose = InstallPurpose.GENERAL,
     val installation: InstallationReceipt? = null,
     val setup: DesktopSetup? = null,
@@ -1600,7 +1601,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         childClient?.close();childClient=null
         closeMirror(); stopSearch(); client?.close(); remoteClient?.close(); remoteClient = null; settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null
         mutable.update { it.copy(operationRevision = it.operationRevision + 1, busy = true, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, availableQuietTvUpdate=null, selectedRelease=null, recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, error = null, phase = "正在连接电视",
-            connectionMethod = if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote,
+            phoneAppInstallPlan = null, connectionMethod = if (remote == null) ConnectionMethod.Lan else ConnectionMethod.Remote,
             connectionStatus = if (pairEndpoint == null) ConnectionStatus.Connecting else ConnectionStatus.Pairing,
             childLink=ChildLink(),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "连接后重新核对设置服务")) }
         val bridge = remote?.let { RemoteBindingClient(it, SecretStore(app), RemoteNodeService.core(app)) }; remoteClient = bridge
@@ -1938,6 +1939,17 @@ class AssistantViewModel internal constructor(application: Application, private 
         } } catch (e: Exception) { if (e is CancellationException) throw e; mutable.update { it.copy(error = "助手更新结果暂时无法核对，原记录保留") } }
     } }
     fun apkSelection(purpose: InstallPurpose) = mutable.value.let { ApkSelection(it.device?.key, it.device?.user, it.operationRevision, purpose) }
+    private fun importPhoneApk(uri: Uri, name: String, checkActive: () -> Unit): ApkArtifact {
+        val inspector = ApkInspector(app)
+        val file = inspector.copy(uri, { bytes ->
+            mutable.update { it.copy(phase = "正在读取手机安装包  $bytes 字节") }
+        }, checkActive)
+        val artifact = inspector.inspect(file, displayName = name)
+        checkActive()
+        saveDocument("artifact:${artifact.id}", "ARTIFACT", artifact.json())
+        return artifact
+    }
+
     fun chooseApk(uri: Uri, name: String, selection: ApkSelection? = null) {
         if (selection != null && !selection.matches(mutable.value)) return
         val expected = mutable.value
@@ -1947,16 +1959,46 @@ class AssistantViewModel internal constructor(application: Application, private 
         operation = viewModelScope.launch {
             try {
                 val artifact = withContext(Dispatchers.IO) {
-                    val inspector = ApkInspector(app)
-                    val context = coroutineContext
-                    val file = inspector.copy(uri, { n -> mutable.update { it.copy(phase = "正在准备安装包  $n 字节") } }, context::ensureActive)
-                    inspector.inspect(file, displayName = name).also { saveDocument("artifact:${it.id}", "ARTIFACT", it.json()) }
+                    importPhoneApk(uri, name, coroutineContext::ensureActive)
                 }
                 mutable.update { if (it.operationRevision == expected.operationRevision && it.device === expected.device) it.copy(artifact = artifact, artifactPurpose = purpose, busy = false, phase = "安装包已读取", feedback = "完整签名已核验  连接后核对目标兼容性") else it }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { mutable.update { if (it.operationRevision == expected.operationRevision && it.device === expected.device) it.copy(busy = false, error = errorMessage(e), phase = "安装包读取未完成") else it } }
         }
     }
+    fun preparePhoneAppInstall(uri: Uri, name: String, selection: ApkSelection): Boolean {
+        val current = mutable.value
+        if (selection.purpose != InstallPurpose.GENERAL || !selection.matches(current) ||
+            !current.ready || current.device == null || client == null) return false
+        mutable.update { it.copy(phoneAppInstallPlan = null) }
+        return execute("PREPARE_INSTALL", "正在读取手机安装包",
+            summary = "安装包已核对，等待确认",
+            work = { session, device, task ->
+                val artifact = try {
+                    importPhoneApk(uri, name, task::checkActive)
+                } catch (e: IOException) {
+                    throw TaskPreconditionException(errorMessage(e))
+                } catch (e: IllegalArgumentException) {
+                    throw TaskPreconditionException(errorMessage(e))
+                } catch (e: SecurityException) {
+                    throw TaskPreconditionException("无法读取所选 APK，请重新选择文件")
+                }
+                task.checkActive()
+                mutable.update { it.copy(phase = "正在核对安装条件") }
+                try {
+                    buildInstallPlan(session, device, artifact, task::checkActive)
+                } catch (e: ApkValidationException) {
+                    throw TaskPreconditionException(errorMessage(e))
+                } catch (e: IllegalArgumentException) {
+                    throw TaskPreconditionException(errorMessage(e))
+                }
+            }, apply = { plan -> mutable.update { it.copy(phoneAppInstallPlan = plan) } }) != null
+    }
+
+    fun dismissPhoneAppInstall() {
+        mutable.update { it.copy(phoneAppInstallPlan = null) }
+    }
+
     private fun saveInstallation(receipt: InstallationReceipt, expected:DeviceSnapshot) {
         if(mutable.value.device !== expected)throw CancellationException("已过期的安装读取")
         saveDocument("installation:${receipt.deviceKey}", "INSTALLATION", receipt.json())
@@ -2049,12 +2091,28 @@ class AssistantViewModel internal constructor(application: Application, private 
             if(result.first==null && dao.pendingDesktopWrites(d.key,d.user).isEmpty()) recommendedPlan(s,d,c) else null
         },apply={plan->if(plan!=null)mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
     fun installPrepared() {
-        if(mutable.value.hasPendingDesktopWrite()) { mutable.update{it.copy(error="有结果未知的写入，请先重新核对。不会重复安装。")};return }
-        val plan = mutable.value.installPlan ?: return
-        if (plan.deviceKey != mutable.value.device?.key || plan.user != mutable.value.device?.user || System.currentTimeMillis() - plan.createdAt > 300000) {
-            mutable.update { it.copy(error = "安装计划已过期或目标已变化，请重新核对", installPlan = null) }; return
+        mutable.value.installPlan?.let(::startInstallation)
+    }
+
+    fun installPhoneApp(plan: InstallPlan): Boolean =
+        mutable.value.phoneAppInstallPlan === plan && startInstallation(plan)
+
+    private fun startInstallation(plan: InstallPlan): Boolean {
+        val current = mutable.value
+        if (current.hasPendingDesktopWrite()) {
+            mutable.update { it.copy(error = "有结果未知的写入，请先重新核对。不会重复安装。") }
+            return false
         }
-        execute("INSTALL_APK", "安装并读回应用", write = true, summary = "系统安装成功  包名、版本与签名已读回  未清除旧版数据",
+        val device = current.device
+        if (device == null || plan.deviceKey != device.key || plan.user != device.user || System.currentTimeMillis() - plan.createdAt > 300000) {
+            mutable.update { it.copy(
+                error = "安装计划已过期或目标已变化，请重新核对",
+                installPlan = it.installPlan.takeUnless { candidate -> candidate === plan },
+                phoneAppInstallPlan = it.phoneAppInstallPlan.takeUnless { candidate -> candidate === plan },
+            ) }
+            return false
+        }
+        return execute("INSTALL_APK", "安装并读回应用", write = true, summary = "系统安装成功  包名、版本与签名已读回  未清除旧版数据",
             work = { s, d, c ->
                 val fresh = buildInstallPlan(s, d, plan.artifact, c::checkActive, plan.purpose)
                 require(fresh.existing?.json() == plan.existing?.json() && fresh.existingSigners == plan.existingSigners && sameHome(fresh.originalHome,plan.originalHome)) { "安装前状态已变化，请重新确认计划" }
@@ -2088,10 +2146,12 @@ class AssistantViewModel internal constructor(application: Application, private 
                 } else null
             }, apply = { setup ->
                 if (setup != null) { childClient?.close();childClient=null;settingsClient?.close(); settingsClient = null; personalLiveJob?.cancel(); personalFields.clear(); personalBaseline = null }
-                mutable.update { it.copy(setup = setup ?: it.setup, installRead = if (setup != null) true else it.installRead, deviceInfo = if (setup != null) null else it.deviceInfo, installPlan = null, appsRead = false,
+                mutable.update { it.copy(setup = setup ?: it.setup, installRead = if (setup != null) true else it.installRead, deviceInfo = if (setup != null) null else it.deviceInfo,
+                    installPlan = it.installPlan.takeUnless { candidate -> candidate === plan },
+                    phoneAppInstallPlan = it.phoneAppInstallPlan.takeUnless { candidate -> candidate === plan }, appsRead = false,
                     availableQuietTvUpdate = if (setup != null) null else it.availableQuietTvUpdate,
                     childLink=if(setup!=null)ChildLink(message="QuietTV 已更新，请重新核对儿童模式连接") else it.childLink,personalLink = if (setup != null) PersonalLink(message = "QuietTV 已更新，请重新核对设置服务") else it.personalLink) }
-            })
+            }) != null
     }
     fun openQuietTv() {
         val receipt=mutable.value.installation ?: return
@@ -2682,7 +2742,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         pendingIdentityApproval = null
         stopSearch(); pairingClient?.close(); pairingClient = null; client?.close(); client = null; operation?.cancel()
         mutable.update { it.copy(operationRevision = it.operationRevision + 1, device = null, deviceInfo = null, desktopPlans=emptyList(), desktopJournal=null, desktopService=null, tvGuard=null, availableQuietTvUpdate=null, selectedRelease=null, tvBridge=TvBridgeState(), recommendationProfile=null, retainedFunctions=RetainedFunction.entries.toSet(), appsMessage = null, remoteConnected = false, remoteCheckedAt = 0, busy = false, phase = reason, connectionStatus = disconnectedStatus(intentional), error = null, apps = emptyList(), appsRead = false, files = emptyList(), filesRead = false, fileDirectory = RemotePaths.DOWNLOAD, capture = null, feedback = null, identityConflict = null, installPlan = null, installRead = false, installation = null, homeSupported = false, progress = null, activeTask = null,
-            mobileUpdate = if (it.mobileUpdate.phase == MobileUpdatePhase.DOWNLOADING) it.mobileUpdate.copy(status = MobileUpdatePhase.INTERRUPTED.name, message = "更新下载已停止，未发起安装") else it.mobileUpdate,
+            phoneAppInstallPlan = null, mobileUpdate = if (it.mobileUpdate.phase == MobileUpdatePhase.DOWNLOADING) it.mobileUpdate.copy(status = MobileUpdatePhase.INTERRUPTED.name, message = "更新下载已停止，未发起安装") else it.mobileUpdate,
             childLink = ChildLink(message="未连接  请重新核对儿童模式服务"),personalLink = it.personalLink.copy(status = "OFFLINE", loaded = false, message = "未连接  手机预览与草稿保留")) }
     }
     override fun onCleared() { closeMirror(); childClient?.close();webResearch?.close();aiClient?.close();aiJob?.cancel();personalDraftJob?.cancel(); personalLiveJob?.cancel(); settingsClient?.close(); remoteClient?.close(); pairingClient?.close(); client?.close(); discovery.close(); connectivity.unregisterNetworkCallback(callback) }

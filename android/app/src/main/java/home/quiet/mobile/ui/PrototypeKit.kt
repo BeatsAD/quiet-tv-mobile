@@ -292,7 +292,8 @@ internal val LocalPageScroll = compositionLocalOf<ScrollState?> { null }
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun QtSheet(title: String, description: String, dismiss: () -> Unit, height: Dp? = null,
-    footer: (@Composable ColumnScope.() -> Unit)? = null, protectDraft: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    footer: (@Composable ColumnScope.() -> Unit)? = null, protectDraft: Boolean = false, wrapContent: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPrototypeColors.current
     val dark = c.background == Color.Black
     val shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
@@ -304,13 +305,15 @@ internal val LocalPageScroll = compositionLocalOf<ScrollState?> { null }
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState,
         containerColor = if (dark) c.surface else c.background, contentColor = c.ink, shape = shape, dragHandle = null) {
         // Draw inside the positioned sheet: an outer border precedes Material3's anchor offset.
-        val sheetHeight = height ?: if (footer != null) 480.dp else null
+        val sheetHeight = height ?: if (footer != null && !wrapContent) 480.dp else null
         Column(Modifier.fillMaxWidth().then(if (sheetHeight != null) Modifier.height(sheetHeight) else Modifier)
             .then(if (dark) Modifier.border(1.dp, c.line, shape) else Modifier)) {
             Box(Modifier.align(Alignment.CenterHorizontally).semantics(mergeDescendants = true) {
                 dismiss { dismiss(); true }
             }) { BottomSheetDefaults.DragHandle() }
-            BoxWithConstraints(Modifier.fillMaxWidth().then(if (sheetHeight != null) Modifier.weight(1f) else Modifier)
+            BoxWithConstraints(Modifier.fillMaxWidth().then(
+                if (sheetHeight != null || footer != null) Modifier.weight(1f, fill = sheetHeight != null) else Modifier
+            )
                 .then(if(footer==null)Modifier.navigationBarsPadding().imePadding() else Modifier)) {
             Column(Modifier.fillMaxWidth().then(if(footer!=null)Modifier.testTag("sheet-scroll-body") else Modifier).verticalScroll(rememberScrollState()).heightIn(min = if (height != null) maxHeight else 0.dp)
                 .padding(horizontal = QtSpacing.Content).padding(bottom = QtSpacing.Section)) {

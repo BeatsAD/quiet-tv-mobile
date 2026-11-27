@@ -66,7 +66,7 @@ class QuietInstallationPhoneTest {
         val flow=flow();val before=flow.value
         try {
             ui.runOnUiThread{flow.value=installed(before).copy(installation=null,setup=null)}
-            ui.onNode(hasText("开始安装") and hasClickAction()).performScrollTo().performClick()
+            ui.onNodeWithText("选择本地 APK").assertExists()
             val apk=ApkArtifact("ui","/unused-ui-only.apk","QuietTV.apk","home.quiet.tv","QuietTV","1.3.6",296,21,28,
                 emptyList(),receipt.signers,1024,receipt.sha256,31,listOf(receipt.component!!),false)
             val pkg=PackageState(apk.packageName,true,false,296,"1.3.6",0,false,listOf("/data/app/tv.apk"))

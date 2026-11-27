@@ -82,12 +82,13 @@ import kotlin.math.roundToInt
                 QtIcon(Glyph.Refresh, color = c.accent, size = 16.dp)
             }
         }
-        Box(Modifier.heightIn(min = 48.dp).semantics { contentDescription = "安装应用" }
-            .clickable(role = Role.Button, onClick = add), contentAlignment = Alignment.Center) {
+        val canAdd = !state.busy && !state.deviceListBusy
+        Box(Modifier.heightIn(min = 48.dp).alpha(if (canAdd) 1f else .42f)
+            .clickable(enabled = canAdd, role = Role.Button, onClick = add), contentAlignment = Alignment.Center) {
             Row(Modifier.heightIn(min = 34.dp).clip(CircleShape).background(c.accent).padding(horizontal = QtSpacing.Related),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(QtSpacing.Inline)) {
                 QtIcon(Glyph.Plus, color = Color.White, size = 15.dp)
-                Text("安装", color = Color.White, style = QtType.Footnote, fontWeight = FontWeight.SemiBold)
+                Text("安装到电视", color = Color.White, style = QtType.Footnote, fontWeight = FontWeight.SemiBold)
             }
         }
     }

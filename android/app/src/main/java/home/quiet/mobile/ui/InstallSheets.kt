@@ -1,13 +1,95 @@
 package home.quiet.mobile.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
+
+@Composable internal fun PhoneAppInstallSheet(
+    state: AssistantState,
+    close: () -> Unit,
+    pick: () -> Unit,
+    install: (InstallPlan) -> Unit,
+    reconcile: () -> Unit,
+) {
+    val colors = LocalPrototypeColors.current
+    val device = state.device
+    val plan = state.phoneAppInstallPlan?.takeIf { device != null && it.deviceKey == device.key && it.user == device.user }
+    val pending = state.hasPendingDesktopWrite()
+    val canRetry = device != null && (plan == null || state.error != null)
+    val closeLabel = if (state.busy && state.activeTask == "INSTALL_APK") "收起" else "取消"
+    QtSheet("确认安装", "", close, wrapContent = true, footer = {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+            Box(Modifier.weight(.7f)) { QtButton(closeLabel, secondary = true, onClick = close) }
+            Box(Modifier.weight(1.3f)) {
+                when {
+                    pending -> QtButton("核对安装结果", enabled = !state.busy && device != null, onClick = reconcile)
+                    canRetry && !state.busy -> QtButton("重新选择 APK", onClick = pick)
+                    else -> QtButton("安装到电视", enabled = !state.busy && device?.uniqueIdentity == true && plan != null) {
+                        plan?.let(install)
+                    }
+                }
+            }
+        }
+    }) {
+        if (plan != null && device != null) {
+            val apk = plan.artifact
+            QtGroup {
+                QtRow(apk.label, "版本 ${apk.versionName.ifBlank { apk.versionCode.toString() }}",
+                    minHeight = 60.dp, leading = { ArchiveIcon(apk.path, 35.dp) }, last = true)
+            }
+            QtGap()
+            Text("安装详情", style = QtType.Footnote, color = colors.ink, fontWeight = FontWeight.SemiBold)
+            QtGap(QtSpacing.Text)
+            val details = listOf(
+                "文件" to "${apk.name}  ${formatSize(apk.bytes)}",
+                "来源" to "手机本地文件",
+                "签名校验" to "通过",
+                "电视系统" to "Android ${device.release}",
+            )
+            QtGroup {
+                details.forEachIndexed { index, (label, value) ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                        .padding(horizontal = QtSpacing.Related, vertical = QtSpacing.Text),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
+                        Text(label, style = QtType.Footnote, color = colors.ink)
+                        Text(value, modifier = Modifier.weight(1f), style = QtType.Footnote,
+                            color = colors.muted, textAlign = TextAlign.End)
+                    }
+                    if (index < details.lastIndex) Spacer(Modifier.fillMaxWidth().height(.5.dp).background(colors.line))
+                }
+            }
+        }
+        if (state.busy) {
+            if (plan != null) QtGap(QtSpacing.Related)
+            Text(state.phase, style = QtType.Footnote, color = colors.muted)
+            QtGap(QtSpacing.Text)
+            LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.accent, trackColor = colors.soft)
+        } else {
+            val message = state.error ?: when {
+                pending -> "安装结果待核对。"
+                device == null -> "电视连接已断开，请重新连接。"
+                !device.uniqueIdentity -> "当前电视仅支持读取，无法安装。"
+                plan == null -> "请选择要安装的 APK。"
+                else -> null
+            }
+            if (message != null) {
+                if (plan != null) QtGap(QtSpacing.Related)
+                QtNotice(message, true)
+            }
+        }
+    }
+}
 
 @Composable fun InstallSheets(sheet: String?, state: AssistantState, model: AssistantViewModel, pick: () -> Unit, close: () -> Unit, show: (String) -> Unit, onAgentHandoff:(AiHomeHandoff)->Unit = {}, onRecovery:()->Unit = {}, performance:()->Unit = {}, openPersonal: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
