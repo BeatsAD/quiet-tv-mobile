@@ -124,3 +124,23 @@ git diff --cached --check
 ```
 
 原型运行与验证命令见[原型说明](prototypes/assistant/README.md)，原生构建与真机验证命令见[Android工程说明](android/README.md)。这些命令只作用于手机仓库，不构建或操作父级电视应用。
+
+## 在 Codex 查看 USB 手机画面
+
+这个本机开发工具复用已运行的 ADB 服务和手机的 USB 调试授权。它向浏览器提供实时 H.264 画面，只监听 `127.0.0.1`，一次打开一个投屏标签页。
+
+首次使用时，把官方 scrcpy 服务端放在本仓库的忽略目录。启动脚本会校验固定版本的 SHA-256。
+
+```sh
+mkdir -p output/usb-mirror
+curl -fL https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4 \
+  -o output/usb-mirror/scrcpy-server-v3.3.4.jar
+```
+
+连接并解锁已经授权 USB 调试的手机。用 `adb -P 5037 devices -l` 查看带 `usb:` 的目标序列号，然后在仓库根目录运行下列命令。
+
+```sh
+python3 scripts/usb_mirror.py --serial '替换为 USB 手机序列号'
+```
+
+在 Codex 的内置浏览器中打开终端打印的网址。若处于全屏网页视图，在 Mac 上按 Command+Shift+B 切回聊天分栏。关闭标签页即结束手机画面采集，在终端按 Ctrl+C 可关闭本地服务。必要时用 `--adb` 指定 ADB 路径、`--adb-port` 指定已运行的服务端口。
