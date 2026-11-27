@@ -252,7 +252,7 @@ import kotlinx.coroutines.withContext
         QtButton("从 APK 副本重新安装", enabled = enabled) { model.prepareAppRecovery(last.id); install() }
     }
     if (renameSheet) QtSheet("重命名应用", "留空恢复原名。", { renameSheet = false }) {
-        QtField("显示名称", renameDraft, { renameDraft = it.take(40) }, "输入名称", framed = true)
+        QtField("显示名称", renameDraft, { renameDraft = it.take(40) }, "输入名称")
         QtGap()
         QtButton("保存", enabled = !state.tvBridge.syncing && enabled) {
             model.bridgeApply("apps", "renameApp", org.json.JSONObject().put("package", pkg)

@@ -39,6 +39,7 @@ import home.quiet.mobile.R
 import home.quiet.mobile.task.*
 import home.quiet.mobile.data.TaskEntry
 import home.quiet.mobile.ai.InstallTool
+import home.quiet.mobile.adb.Endpoint
 import home.quiet.mobile.results.*
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -101,6 +102,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var pairing by rememberSaveable { mutableStateOf(false) }
     var pairPort by rememberSaveable { mutableStateOf("") }
     var pairCode by remember { mutableStateOf("") }
+    var connectionSubmitted by rememberSaveable { mutableStateOf(false) }
     var renameDeviceKey by rememberSaveable { mutableStateOf<String?>(null) }
     var deviceNameDraft by rememberSaveable { mutableStateOf("") }
     var allDeviceRecords by rememberSaveable { mutableStateOf(false) }
@@ -132,7 +134,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         connectionSource = source; connectionDirectory = state.fileDirectory
         connectionTarget = state.selectedDevice?.identityKey ?: state.device?.key
         host = state.selectedDevice?.host.orEmpty(); port = state.selectedDevice?.port?.toString() ?: "5555"
-        auto = state.selectedDevice == null; pairing = false
+        auto = state.selectedDevice == null; pairing = false; connectionSubmitted = false
     }
     fun navigate(next: String) {
         if (next == "files" && route == "file-detail" && history.lastOrNull() == "files") { history.removeLast(); route = "files"; return }
@@ -307,6 +309,13 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         } }
         else { pendingConnection = null; model.connectionRejected("局域网访问尚未获准，可在手机设置中允许后重试。") }
     }
+    fun portError(value: String): String? =
+        if ((connectionSubmitted || value.isNotBlank()) && (value.toIntOrNull() ?: 0) !in 1..65535) "请输入 1～65535 的端口" else null
+    val hostError = remember(connectionSubmitted, host) {
+        if (connectionSubmitted && runCatching { Endpoint.parse(host, "5555") }.isFailure)
+            "请输入电视显示的 IP 地址，不含协议或路径" else null
+    }
+    val codeValid = pairCode.length == 6 && pairCode.all { it in '0'..'9' }
     fun networkAction(action: String) {
         focus.clearFocus()
         val command = ConnectionCommand(host, port, if (pairing) pairPort else null, if (pairing) pairCode else null, state)
@@ -457,7 +466,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         val c = LocalPrototypeColors.current
         fun closeConnection() {
             returnControl = null
-            focus.clearFocus(); model.stopSearch(); pairCode = ""
+            focus.clearFocus(); model.stopSearch(); pairCode = ""; connectionSubmitted = false
             if (!state.connectionStatus.inProgress) connectionSource = null
             sheet = null
         }
@@ -467,7 +476,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             if (state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)) QtNotice(state.connectionStatus.hint, true)
             CompositionLocalProvider(LocalPrototypeColors provides c.copy(muted = c.muted)) {
                 ProvideTextStyle(LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold)) {
-                    QtSegments(listOf("自动搜索", "IP 连接"), if (auto) "自动搜索" else "IP 连接") { auto = it == "自动搜索"; pairing = false; pairCode = ""; if (!auto) model.stopSearch() }
+                    QtSegments(listOf("自动搜索", "IP 连接"), if (auto) "自动搜索" else "IP 连接") { auto = it == "自动搜索"; pairing = false; pairCode = ""; connectionSubmitted = false; if (!auto) model.stopSearch() }
                 }
             }
             if (auto) {
@@ -489,22 +498,32 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 }
             } else {
                 QtGap()
-                QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP", framed = true)
+                QtField("电视 IP 地址", host, { host = it }, "输入电视显示的 IP", error = hostError)
                 QtGap()
-                QtField("连接端口", port, { port = it.filter(Char::isDigit).take(5) }, numeric = true, framed = true)
+                QtField("连接端口", port, { port = it.filter { char -> char in '0'..'9' }.take(5) },
+                    numeric = true, error = portError(port))
                 QtGap(QtSpacing.Related)
                 QtTextButton(if (pairing) "收起无线调试配对" else "电视要求输入配对码？") { pairing = !pairing; if (!pairing) pairCode = "" }
                 if (pairing) {
                     QtGap(QtSpacing.Related)
-                    QtField("配对端口", pairPort, { pairPort = it.filter(Char::isDigit).take(5) }, numeric = true, framed = true)
+                    QtField("配对端口", pairPort, { pairPort = it.filter { char -> char in '0'..'9' }.take(5) },
+                        numeric = true, error = portError(pairPort))
                     QtGap()
-                    QtField("六位配对码", pairCode, { pairCode = it.filter(Char::isDigit).take(6) }, "输入电视上显示的配对码", numeric = true, framed = true)
+                    QtField("六位配对码", pairCode, { pairCode = it.filter { char -> char in '0'..'9' }.take(6) },
+                        "输入电视上显示的配对码", numeric = true,
+                        error = if (connectionSubmitted && !codeValid) "请输入电视显示的六位配对码" else null)
                     QtGap(QtSpacing.Text)
                     Text("配对端口与连接端口分别填写，以电视显示为准。", fontSize = QtType.Caption.fontSize, lineHeight = QtType.Caption.lineHeight, color = c.muted)
                 }
                 QtGap()
                 Spacer(Modifier.weight(1f))
-                QtButton(if (pairing) "配对并连接" else "连接电视", enabled = state.ready && !state.busy) { networkAction("connect") }
+                QtButton(if (pairing) "配对并连接" else "连接电视", enabled = state.ready && !state.busy) {
+                    val validHost = runCatching { Endpoint.parse(host, "5555") }.isSuccess
+                    val validPort = (port.toIntOrNull() ?: 0) in 1..65535
+                    val validPair = !pairing || ((pairPort.toIntOrNull() ?: 0) in 1..65535 && codeValid)
+                    connectionSubmitted = !(validHost && validPort && validPair)
+                    if (connectionSubmitted) focus.clearFocus() else networkAction("connect")
+                }
                 if (state.cached != null) QtTextButton("使用上次连接地址") { state.cached?.let { host = it.host; port = it.port.toString() } }
             }
             state.error?.let { QtNotice(it, true) }
@@ -777,7 +796,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             if (state.device != null || state.busy) { QtGap(QtSpacing.Related); QtTextButton("断开手机连接") { confirmation.disconnect(state, model) { sheet = null } } }
         }
         if (sheet == "device-name") QtSheet("备注名称", "", { sheet = "devices" }) {
-            QtField("电视备注", deviceNameDraft, { deviceNameDraft = it.take(40) }, "例如：父母家客厅", framed = true)
+            QtField("电视备注", deviceNameDraft, { deviceNameDraft = it.take(40) }, "例如：父母家客厅")
             QtGap()
             QtButton("保存备注", enabled = deviceNameDraft.isNotBlank() && !state.deviceListBusy) { renameDeviceKey?.let { key -> model.renameDevice(key, deviceNameDraft) { sheet = "devices" } } }
             QtTextButton("取消") { sheet = "devices" }

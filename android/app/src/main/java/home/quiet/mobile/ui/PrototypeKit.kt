@@ -40,7 +40,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -255,24 +257,139 @@ internal val LocalPageScroll = compositionLocalOf<ScrollState?> { null }
         } }
     }
 }
-@Composable fun QtField(label: String, value: String, onValueChange: (String) -> Unit, placeholder: String = "", numeric: Boolean = false,
-    multiline: Boolean = false, transformation: VisualTransformation = VisualTransformation.None, framed: Boolean = false) {
+private data class QtFieldColors(
+    val fill: Color,
+    val outline: Color,
+    val secondaryText: Color,
+    val disabledFill: Color,
+    val disabledOutline: Color,
+    val disabledText: Color,
+    val error: Color,
+)
+
+private val lightField = QtFieldColors(
+    Color.White, Color(0xFF7A808C), Color(0xFF596273), Color(0xFFEBEDF0),
+    Color(0xFFCDD0D7), Color(0xFF656C79), Color(0xFFB42318),
+)
+private val darkField = QtFieldColors(
+    Color(0xFF27282E), Color(0xFF858891), Color(0xFFADB3BF), Color(0xFF1C1C1E),
+    Color(0xFF41454D), Color(0xFF969DAA), Color(0xFFFF7774),
+)
+
+@Composable
+fun QtField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String = "",
+    numeric: Boolean = false,
+    multiline: Boolean = false,
+    transformation: VisualTransformation = VisualTransformation.None,
+    enabled: Boolean = true,
+    supportingText: String? = null,
+    error: String? = null,
+) {
     val c = LocalPrototypeColors.current
+    val field = if (c.background == Color.Black) darkField else lightField
+    val visibleError = error?.takeIf { enabled }
+    Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
+        Text(label, style = QtType.Footnote, color = if (enabled) c.ink else field.disabledText)
+        QtTextInput(
+            label, value, onValueChange, placeholder, Modifier.fillMaxWidth(),
+            enabled = enabled, numeric = numeric, multiline = multiline,
+            transformation = transformation, error = visibleError,
+        )
+        (visibleError ?: supportingText)?.let { message ->
+            Text(message, style = QtType.Footnote, color = when {
+                visibleError != null -> field.error
+                !enabled -> field.disabledText
+                else -> field.secondaryText
+            })
+        }
+    }
+}
+
+@Composable
+internal fun QtTextInput(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    numeric: Boolean = false,
+    multiline: Boolean = false,
+    transformation: VisualTransformation = VisualTransformation.None,
+    error: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val c = LocalPrototypeColors.current
+    val field = if (c.background == Color.Black) darkField else lightField
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(if (multiline) 12.dp else 9.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
-        Text(label, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, color = c.muted)
-        BasicTextField(value, onValueChange, modifier = Modifier.fillMaxWidth().heightIn(min = if (multiline) 124.dp else 49.dp)
-            .clip(shape).background(if (framed) c.soft else c.surface)
-            .then(if (framed) Modifier.border(1.dp, if (focused) c.accent else c.line, shape) else Modifier)
-            .padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Related)
-            .semantics { contentDescription = label },
-            textStyle = TextStyle(fontSize = QtType.Callout.fontSize, color = c.ink, lineHeight = QtType.Callout.lineHeight), cursorBrush = SolidColor(c.accent),
-            singleLine = !multiline, keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
-            visualTransformation = transformation, interactionSource = interaction,
-            decorationBox = { inner -> Box { if (value.isEmpty()) Text(placeholder, color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight); inner() } })
+    val activeBorder = enabled && (error != null || focused)
+    val outline = when {
+        !enabled -> field.disabledOutline
+        error != null -> field.error
+        focused -> c.accent
+        else -> field.outline
     }
+    val shape = RoundedCornerShape(10.dp)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier
+            .heightIn(min = if (multiline) 124.dp else 50.dp)
+            .clip(shape)
+            .background(if (enabled) field.fill else field.disabledFill)
+            .border(if (activeBorder) 2.dp else 1.dp, outline, shape)
+            .semantics {
+                contentDescription = label
+                if (!enabled) disabled()
+                if (enabled && error != null) this.error(error)
+            },
+        enabled = enabled,
+        textStyle = QtType.Callout.copy(color = if (enabled) c.ink else field.disabledText),
+        cursorBrush = SolidColor(if (error != null) field.error else c.accent),
+        singleLine = !multiline,
+        keyboardOptions = KeyboardOptions(keyboardType = when {
+            numeric && transformation is PasswordVisualTransformation -> KeyboardType.NumberPassword
+            numeric -> KeyboardType.Number
+            transformation is PasswordVisualTransformation -> KeyboardType.Password
+            else -> KeyboardType.Text
+        }),
+        visualTransformation = transformation,
+        interactionSource = interaction,
+        decorationBox = { inner ->
+            Row(
+                Modifier.fillMaxWidth().padding(
+                    start = QtSpacing.Content,
+                    end = if (enabled && trailing != null) QtSpacing.Inline else QtSpacing.Content,
+                    top = if (multiline) QtSpacing.Related else 0.dp,
+                    bottom = if (multiline) QtSpacing.Related else 0.dp,
+                ),
+                verticalAlignment = if (multiline) Alignment.Top else Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
+            ) {
+                leading?.invoke()
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty() && placeholder.isNotEmpty()) {
+                        Text(
+                            placeholder,
+                            color = if (enabled) field.secondaryText else field.disabledText,
+                            style = QtType.Callout,
+                            maxLines = if (multiline) Int.MAX_VALUE else 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
+                }
+                if (!enabled) QtIcon(Glyph.Lock, color = field.disabledText, size = 18.dp)
+                else trailing?.invoke()
+            }
+        },
+    )
 }
 @Composable fun QtDisclosure(title: String, expanded: Boolean, onChange: () -> Unit, content: @Composable () -> Unit) {
     val c = LocalPrototypeColors.current

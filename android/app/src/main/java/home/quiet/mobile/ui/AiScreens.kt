@@ -92,7 +92,7 @@ import home.quiet.mobile.task.*
             }
         }
         QtGap()
-        QtField("电视问题", question, { question = it.take(2000) }, "输入你想解决的电视问题…", framed = true)
+        QtField("电视问题", question, { question = it.take(2000) }, "输入你想解决的电视问题…")
         if(state.appDetails!=null) { QtGap(QtSpacing.Related); QtRow("附上当前应用状态","仅含所选包、版本与启用状态",last=true) {QtSwitch(includeApp,"附上当前应用状态"){includeApp=it}} }
         QtGap()
         QtGroup {

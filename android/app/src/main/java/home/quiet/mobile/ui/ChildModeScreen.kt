@@ -206,7 +206,7 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
             if (apps.isEmpty()) QtNotice("暂无可管理应用")
             else {
                 if (apps.size > 6) {
-                    QtField("筛选应用", appQuery, { appQuery = it.take(30) }, "输入应用名称快速定位", framed = true)
+                    QtField("筛选应用", appQuery, { appQuery = it.take(30) }, "输入应用名称快速定位")
                 }
                 val filtered = apps.filter { appQuery.isBlank() || it.optString("name").contains(appQuery.trim(), ignoreCase = true) }
                 if (filtered.isEmpty()) QtNotice("没有匹配的应用")
@@ -311,10 +311,10 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
             val q = JSONObject(edit)
             val choices = q.optJSONArray("choices") ?: JSONArray(listOf("", "", "", ""))
             val answer = q.optInt("answer", 0)
-            QtField("题目", q.optString("prompt"), { q.put("prompt", it.take(160)); edit = q.toString() }, multiline = true, framed = true)
+            QtField("题目", q.optString("prompt"), { q.put("prompt", it.take(160)); edit = q.toString() }, multiline = true)
             QtSection("单选项（勾选正确答案）")
             (0..3).forEach { i ->
-                QtField("${('A' + i)} 选项", choices.getString(i), { choices.put(i, it.take(64)); q.put("choices", choices); edit = q.toString() }, framed = true)
+                QtField("${('A' + i)} 选项", choices.getString(i), { choices.put(i, it.take(64)); q.put("choices", choices); edit = q.toString() })
                 ChildSelection("${('A' + i)} 为正确答案", answer == i, !busyNow, true) { q.put("answer", i); edit = q.toString() }
             }
             QtButton("保存题目", enabled = allowed && q.optString("prompt").isNotBlank() && choices.strings().all { it.isNotBlank() } && choices.strings().map { it.trim() }.distinct().size == 4) {
@@ -329,7 +329,7 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
             QtChoices(listOf("不限制", "单次限时", "循环限时"), listOf("不限制", "单次限时", "循环限时")[mode]) {
                 mode = listOf("不限制", "单次限时", "循环限时").indexOf(it)
             }
-            QtField("使用分钟", minutes, { minutes = it.filter(Char::isDigit).take(4) }, numeric = true, framed = true)
+            QtField("使用分钟", minutes, { minutes = it.filter(Char::isDigit).take(4) }, numeric = true)
             if (mode == 2) {
                 QtSection("循环日期")
                 QtChoices(listOf("每天", "工作日", "周末", "自定义"), when (days) { 127 -> "每天"; 31 -> "工作日"; 96 -> "周末"; else -> "自定义" }) {
@@ -371,11 +371,11 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
     if (auth) QtSheet(if (parentAction == "setup") "设置家长密码" else if (parentAction == "recover") "恢复家长密码" else "家长验证", "", { auth = false; pin = ""; newPin = "" }) {
         state.error?.let { QtNotice(it, true) }
         if (parentAction in listOf("verify", "recover")) {
-            QtField(if (parentAction == "recover") "恢复码" else "家长密码", pin, { pin = it }, numeric = parentAction == "verify", transformation = PasswordVisualTransformation(), framed = true)
+            QtField(if (parentAction == "recover") "恢复码" else "家长密码", pin, { pin = it }, numeric = parentAction == "verify", transformation = PasswordVisualTransformation())
             QtGap(QtSpacing.Related)
         }
         if (parentAction != "verify") {
-            QtField("新的 6 位数字密码", newPin, { newPin = it.filter(Char::isDigit).take(6) }, numeric = true, transformation = PasswordVisualTransformation(), framed = true)
+            QtField("新的 6 位数字密码", newPin, { newPin = it.filter(Char::isDigit).take(6) }, numeric = true, transformation = PasswordVisualTransformation())
             QtGap(QtSpacing.Related)
         }
         QtButton("确认", enabled = !busyNow && (if (parentAction == "verify") pin.length == 6 else newPin.length == 6)) {
@@ -398,7 +398,7 @@ fun ChildModeScreen(state: AssistantState, model: AssistantViewModel, go: (Strin
         QtTextButton("继续编辑") { leave = false }
     }
     if (grant) QtSheet("追加时间", "追加额度按当前应用的限时规则生效。", { grant = false }) {
-        QtField("追加分钟", extra, { extra = it.filter(Char::isDigit).take(4) }, numeric = true, framed = true)
+        QtField("追加分钟", extra, { extra = it.filter(Char::isDigit).take(4) }, numeric = true)
         QtGap()
         QtButton("确认追加", enabled = allowed && (extra.toIntOrNull() ?: 0) in 1..1440) {
             save("child", "grant", JSONObject().put("package", pkg).put("minutes", extra.toInt()))

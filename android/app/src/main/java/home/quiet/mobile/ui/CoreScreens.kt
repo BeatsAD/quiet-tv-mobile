@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -15,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -24,7 +22,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,36 +92,29 @@ import kotlin.math.roundToInt
     QtGap(QtSpacing.Text)
     if (outcomeFilter == null) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text), verticalAlignment = Alignment.CenterVertically) {
+            val canSearch = state.device != null || filter in setOf("已处理", "可恢复")
+            QtTextInput(
+                label = "搜索应用",
+                value = search,
+                onValueChange = { search = it.take(40) },
+                placeholder = when {
+                    !canSearch -> "连接电视后可搜索"
+                    state.appsRead -> "搜索 ${state.apps.size} 个应用或包名"
+                    else -> "搜索应用或包名"
+                },
+                modifier = Modifier.weight(1f),
+                enabled = canSearch,
+                leading = { QtIcon(Glyph.Search, color = c.muted, size = 16.dp) },
+                trailing = if (search.isNotEmpty()) ({
+                    Box(
+                        Modifier.size(48.dp).semantics { contentDescription = "清除搜索" }
+                            .clickable(role = Role.Button) { search = "" },
+                        contentAlignment = Alignment.Center,
+                    ) { QtIcon(Glyph.Close, color = c.muted, size = 14.dp) }
+                }) else null,
+            )
             Row(
-                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(11.dp)).background(c.soft).padding(horizontal = QtSpacing.Related),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
-            ) {
-                QtIcon(Glyph.Search, color = c.muted, size = 16.dp)
-                BasicTextField(
-                    value = search,
-                    onValueChange = { search = it.take(40) },
-                    enabled = state.device != null || filter in setOf("已处理", "可恢复"),
-                    modifier = Modifier.weight(1f).semantics { contentDescription = "搜索应用" },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = QtType.Subhead.fontSize, color = c.ink, lineHeight = QtType.Subhead.lineHeight),
-                    cursorBrush = SolidColor(c.accent),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (search.isEmpty()) Text(if (state.appsRead) "搜索 ${state.apps.size} 个应用或包名" else "搜索应用或包名",
-                                color = c.muted, style = QtType.Footnote, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            inner()
-                        }
-                    },
-                )
-                if (search.isNotEmpty()) {
-                    Box(Modifier.size(24.dp).clickable(role = Role.Button) { search = "" }, contentAlignment = Alignment.Center) {
-                        QtIcon(Glyph.Close, color = c.muted, size = 14.dp)
-                    }
-                }
-            }
-            Row(
-                Modifier.height(40.dp).clip(RoundedCornerShape(11.dp)).background(c.surface)
+                Modifier.heightIn(min = 50.dp).clip(RoundedCornerShape(11.dp)).background(c.surface)
                     .clickable(role = Role.Button) { sortSheet = true }
                     .padding(horizontal = QtSpacing.Related),
                 verticalAlignment = Alignment.CenterVertically,
@@ -581,7 +571,6 @@ private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java
     QtGroup { QtRow("版本", value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"); QtRow("更新通道", value = if (BuildConfig.DEBUG) "开发版" else "正式版"); QtRow("支持平台", value = "Android 8 及以上", last = true) }
 }
 @Composable fun HelpScreen(state: AssistantState, preview: (String) -> Unit) {
-    val c = LocalPrototypeColors.current
     var answer by rememberSaveable { mutableStateOf(-1) }
     var feedback by rememberSaveable { mutableStateOf("") }
     var include by rememberSaveable { mutableStateOf(true) }
@@ -591,8 +580,11 @@ private fun capacity(bytes: Long) = if (bytes >= 1073741824L) String.format(java
     QtGap()
     QtGroup { faq.forEachIndexed { i, item -> QtRow(item.first, detail = if (answer == i) item.second else null, last = i == faq.lastIndex, onClick = { answer = if (answer == i) -1 else i }) } }
     QtGap(QtSpacing.Section); QtSection("问题反馈"); QtGap(QtSpacing.Text)
-    QtField("描述问题与发生步骤", feedback, { feedback = it.take(1200); error = false }, "例如：在哪一步发生，电视出现什么提示", multiline = true)
-    if (error) Text("请至少填写 5 个字，描述问题和发生步骤。", color = c.danger, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, modifier = Modifier.padding(top = QtSpacing.Text))
+    QtField(
+        "描述问题与发生步骤", feedback, { feedback = it.take(1200); error = false },
+        "例如：在哪一步发生，电视出现什么提示", multiline = true,
+        error = if (error) "请至少填写 5 个字，描述问题和发生步骤。" else null,
+    )
     QtGap()
     QtGroup { QtRow("附上设备与系统信息", "不包含地址、密钥、配对码或私有数据", last = true, trailing = { QtSwitch(include, "附上设备与系统信息", onChange = { include = it }) }) }
     QtGap()

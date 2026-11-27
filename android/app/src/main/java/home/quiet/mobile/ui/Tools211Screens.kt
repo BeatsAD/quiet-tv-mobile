@@ -76,7 +76,7 @@ internal fun TvWeatherSettingsScreen(
     if (!cityOnly) {
         QtGap(QtSpacing.Section); QtSection("手动查找城市"); QtGap(QtSpacing.Text)
     }
-    QtField("城市或地区", query, { query = it.take(40) }, "例如：北京、杭州、成都", framed = true)
+    QtField("城市或地区", query, { query = it.take(40) }, "例如：北京、杭州、成都")
     QtGap(QtSpacing.Related)
     QtButton("查找城市", secondary = true, enabled = !syncing && query.isNotBlank()) { model.bridgeSearchPlaces(query) }
     if (bridge.weatherPlaces.isNotEmpty()) {
@@ -359,7 +359,7 @@ internal fun TvMemosScreen(state: AssistantState, model: AssistantViewModel, go:
         fun cancel() { if (draft.isBlank()) editing = false else confirm.ask(ConfirmationContent("放弃备忘录？",
             emptyList(), "尚未保存的内容将丢失。", "放弃修改", "继续编辑")) { editing = false; draft = "" } }
         QtSheet("新建备忘录", "", ::cancel, protectDraft = draft.isNotEmpty()) {
-            QtField("内容", draft, { draft = it.take(200) }, "输入内容", framed = true)
+            QtField("内容", draft, { draft = it.take(200) }, "输入内容")
             QtGap()
             QtButton("保存", enabled = !syncing && draft.isNotBlank()) {
                 model.bridgeApply("memos", "save", JSONObject().put("id", UUID.randomUUID().toString()).put("text", draft.trim()), fullRefresh = true) {
