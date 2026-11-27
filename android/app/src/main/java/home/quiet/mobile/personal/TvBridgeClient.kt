@@ -84,15 +84,16 @@ data class TvBridgeFrame(
         }
     }
     fun wallpaperIntervalValue(field: String, chosen: Int): Any? {
-        if (str("wallpaper", "wallMode") != "rotation" || fieldDisabledReason(field) != null ||
-            fieldOptions(field).none { (value, _) -> value == chosen }) return null
+        val metadata = fieldMeta(field) ?: return null
+        if (str("wallpaper", "wallMode") != "rotation" || fieldDisabledReason(field) != null) return null
         return when (field) {
             "rotationSeconds" -> {
+                if (chosen !in metadata.optInt("min", 3)..metadata.optInt("max", 86400)) return null
                 val current = value("wallpaper", field) as? Int ?: return null
                 val video = value("wallpaper", "wallVideo") as? Boolean ?: return null
                 JSONObject().put("seconds", chosen).put("expectedSeconds", current).put("video", video)
             }
-            "rotation" -> chosen
+            "rotation" -> chosen.takeIf { it in 1..1440 }
             else -> null
         }
     }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import home.quiet.mobile.task.*
@@ -17,7 +18,10 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
-internal fun TvWeatherSettingsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
+internal fun TvWeatherSettingsScreen(
+    state: AssistantState, model: AssistantViewModel, go: (String) -> Unit,
+    section: String = "tv-weather", back: () -> Unit = {},
+) {
     val bridge = state.tvBridge
     val frame = bridge.frame
     var query by rememberSaveable { mutableStateOf("") }
@@ -39,17 +43,39 @@ internal fun TvWeatherSettingsScreen(state: AssistantState, model: AssistantView
     val cityLabel = w.optString("city").ifBlank { info.optString("locatedCity") }.ifBlank { "自动定位" }
     val weatherLabel = info.optString("weatherText").ifBlank { info.optString("weatherSceneLabel") }.ifBlank { "未读取" }
     val sourceDetail = info.optString("weatherSource").takeIf(String::isNotBlank)?.let { "来源  $it" }
-    QtGroup {
-        QtRow("当前位置", value = cityLabel)
-        QtRow("当前天气", detail = sourceDetail, value = weatherLabel)
-        QtRow("自动定位", last = true, trailing = {
-            QtSwitch(w.optBoolean("autoLocation", true), "自动定位", !syncing) { model.bridgeApply("weather", "autoLocation", it) }
-        })
+    if (section == "tv-weather-sources") {
+        WallpaperWeatherSources(frame, model, syncing)
+        return
     }
-    QtGap(QtSpacing.Related)
-    QtButton("立即刷新电视天气", secondary = true, enabled = !syncing) { model.bridgeApply("weather", "refresh", true, fullRefresh = true) }
+    if (section == "tv-weather-location") {
+        val title = frame.fieldTitle("autoLocation", "自动定位")
+        QtGroup {
+            QtRow(title, enabled = !syncing, trailing = {
+                QtSwitch(w.optBoolean("autoLocation", true), title, !syncing) {
+                    model.bridgeApply("weather", "autoLocation", it)
+                }
+            })
+            QtRow("手动选择位置", value = w.optString("city").ifBlank { "尚未选择" },
+                last = true, onClick = { go("tv-weather-city") })
+        }
+        return
+    }
+    val cityOnly = section == "tv-weather-city"
+    if (!cityOnly) {
+        QtGroup {
+            QtRow("当前位置", value = cityLabel)
+            QtRow("当前天气", detail = sourceDetail, value = weatherLabel)
+            QtRow("自动定位", last = true, trailing = {
+                QtSwitch(w.optBoolean("autoLocation", true), "自动定位", !syncing) { model.bridgeApply("weather", "autoLocation", it) }
+            })
+        }
+        QtGap(QtSpacing.Related)
+        QtButton("立即刷新电视天气", secondary = true, enabled = !syncing) { model.bridgeApply("weather", "refresh", true, fullRefresh = true) }
+    }
 
-    QtGap(QtSpacing.Section); QtSection("手动查找城市"); QtGap(QtSpacing.Text)
+    if (!cityOnly) {
+        QtGap(QtSpacing.Section); QtSection("手动查找城市"); QtGap(QtSpacing.Text)
+    }
     QtField("城市或地区", query, { query = it.take(40) }, "例如：北京、杭州、成都", framed = true)
     QtGap(QtSpacing.Related)
     QtButton("查找城市", secondary = true, enabled = !syncing && query.isNotBlank()) { model.bridgeSearchPlaces(query) }
@@ -58,23 +84,71 @@ internal fun TvWeatherSettingsScreen(state: AssistantState, model: AssistantView
         QtGroup {
             bridge.weatherPlaces.take(12).forEachIndexed { idx, place ->
                 QtRow(place.optString("name"), detail = place.optString("area"), last = idx == minOf(bridge.weatherPlaces.size, 12) - 1, enabled = !syncing, onClick = {
-                    model.bridgeApply("weather", "cityCode", place.optString("code"), fullRefresh = true)
+                    model.bridgeApply("weather", "cityCode", place.optString("code"), fullRefresh = true) { if (cityOnly) back() }
                 })
             }
         }
     }
+    if (cityOnly) return
 
     val providerOpts = frame.fieldOptions("provider")
     if (providerOpts.isNotEmpty()) {
         val current = w.optString("provider", "auto")
-        QtGap(QtSpacing.Section); QtSection("天气数据源"); QtGap(QtSpacing.Text)
+        QtGap(QtSpacing.Section)
+        QtSection("天气来源"); QtGap(QtSpacing.Text)
         QtChoices(providerOpts.map { it.second }, providerOpts.firstOrNull { it.first.toString() == current }?.second ?: current) { chosen ->
             providerOpts.firstOrNull { it.second == chosen }?.let { model.bridgeApply("weather", "provider", it.first, fullRefresh = true) }
         }
     }
     QtGap(QtSpacing.Section)
     QtGroup {
-        QtRow("动态天气资源", icon = Glyph.Sun, last = true, onClick = { go("general-components") })
+        QtRow("动态天气壁纸组件", icon = Glyph.Sun, last = true, onClick = { go("general-components") })
+    }
+}
+
+@Composable
+private fun WallpaperWeatherSources(frame: home.quiet.mobile.personal.TvBridgeFrame, model: AssistantViewModel, syncing: Boolean) {
+    val handler = LocalUriHandler.current
+    val info = frame.domain("weatherInfo")
+    val weather = frame.domain("weather")
+    val observed = info.optLong("weatherObservedAt")
+    val observedLabel = if (observed > 0) {
+        SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.CHINA).apply {
+            timeZone = TimeZone.getTimeZone(frame.metadata.optString("timeZone", "UTC"))
+        }.format(Date(observed))
+    } else "尚未更新"
+    val candidates = listOf("auto" to "自动切换", "qweather" to "和风天气", "uapi" to "UAPI",
+        "openweather" to "OpenWeather", "openmeteo" to "Open-Meteo")
+    val available = frame.fieldOptions("provider").map { it.first }.toSet()
+    var services by rememberSaveable { mutableStateOf(false) }
+    QtGroup {
+        QtRow("当前来源", value = info.optString("weatherSource").ifBlank { "尚未读取" })
+        QtRow("数据时间", value = observedLabel, last = true)
+    }
+    QtGap(QtSpacing.Section); QtSection("天气来源"); QtGap(QtSpacing.Text)
+    QtGroup {
+        candidates.forEachIndexed { index, (id, title) ->
+            val selected = weather.optString("provider") == id
+            val enabled = !syncing && id in available
+            val status = when {
+                selected -> "已选"
+                id !in available && id != "auto" -> "未配置"
+                else -> null
+            }
+            QtRow(title, value = status, enabled = enabled, last = index == candidates.lastIndex, onClick = {
+                if (!selected) model.bridgeApply("weather", "provider", id, fullRefresh = true)
+            })
+        }
+    }
+    QtGap()
+    QtGroup { QtRow("服务说明", last = true, onClick = { services = true }) }
+    if (services) QtSheet("服务说明", "天气请求会向所选来源发送地点或坐标。", { services = false }) {
+        QtGroup {
+            listOf("weatherWebsite" to "天气服务官网", "weatherTerms" to "隐私与条款").forEach { (field, title) ->
+                val address = info.optString(field)
+                if (address.startsWith("https://")) QtRow(title, onClick = { handler.openUri(address) })
+            }
+        }
     }
 }
 
@@ -192,6 +266,19 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
     val bootAds = frame.domain("bootAds")
     val sysSettings = frame.domain("systemSettings")
 
+    if (frame.fieldMeta("secondHideHomeApps") != null) {
+        QtSection("桌面与启动"); QtGap(QtSpacing.Text)
+        val title = frame.fieldTitle("secondHideHomeApps", "第二屏隐藏首屏应用")
+        QtGroup {
+            QtRow(title, last = true, enabled = !syncing, trailing = {
+                QtSwitch(frame.bool("appearance", "secondHideHomeApps"), title, !syncing) {
+                    model.bridgeApply("appearance", "secondHideHomeApps", it)
+                }
+            })
+        }
+        QtGap(QtSpacing.Section)
+    }
+
     QtSection("开机去向"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("当前开机进入", value = boot.optString("bootLabel", "QuietTV 首页"), icon = Glyph.Home)
@@ -203,6 +290,14 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
     QtGap(QtSpacing.Section); QtSection("信号源配置"); QtGap(QtSpacing.Text)
     QtGroup {
         QtRow("默认信号源", value = inputs.optString("watchLabel", inputs.optString("watchTarget", "尚未配置")))
+        if (frame.fieldMeta("showWatchTv") != null) {
+            val title = frame.fieldTitle("showWatchTv", "在桌面显示「看电视」")
+            QtRow(title, enabled = !syncing, trailing = {
+                QtSwitch(frame.bool("appearance", "showWatchTv"), title, !syncing) {
+                    model.bridgeApply("appearance", "showWatchTv", it)
+                }
+            })
+        }
         QtRow("开机自动进入信号源", trailing = {
             QtSwitch(inputs.optBoolean("autoBootSource", false), "开机自动进入信号源", !syncing) {
                 model.bridgeApply("inputs", "autoBoot", it)

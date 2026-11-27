@@ -8,6 +8,8 @@ import home.quiet.mobile.ui.DesktopPreviewScene
 import home.quiet.mobile.ui.desktopPreviewScene
 import home.quiet.mobile.ui.previewApps
 import home.quiet.mobile.ui.previewWall
+import home.quiet.mobile.ui.selectableDesktopMedia
+import home.quiet.mobile.ui.desktopCategoriesFor
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -101,7 +103,8 @@ class TvBridgeProtocolTest {
         assertEquals(10, request.getInt("seconds"))
         assertEquals(300, request.getInt("expectedSeconds"))
         assertTrue(request.getBoolean("video"))
-        assertNull(frame.wallpaperIntervalValue("rotationSeconds", 11))
+        assertEquals(11, (frame.wallpaperIntervalValue("rotationSeconds", 11) as JSONObject).getInt("seconds"))
+        assertNull(frame.wallpaperIntervalValue("rotationSeconds", 2))
 
         fields.getJSONObject("rotationSeconds").put("disabledReason", "不可调整")
         assertEquals("不可调整", frame.fieldDisabledReason("rotationSeconds"))
@@ -152,6 +155,23 @@ class TvBridgeProtocolTest {
         assertEquals(8 to 3, frame.previewWall(true).grid())
         assertEquals("poster-25", frame.previewWall(true).ids.last())
         assertEquals("poster-rev", frame.previewWall(true).revision)
+    }
+
+    @Test fun desktopTabsAndMaterialLibrariesRespectTelevisionCapabilities() {
+        val pictures = JSONArray()
+        listOf("default" to "color", "daily" to "daily", "yosemite-valley" to "image",
+            "user-picture" to "image", "user-video" to "video").forEach { (id, kind) ->
+            pictures.put(JSONObject().put("id", id).put("kind", kind))
+        }
+        val frame = TvBridgeFrame("", "g", "r", 0,
+            JSONObject().put("screensaver", JSONObject().put("saverBuiltinHidden", true)),
+            JSONObject(), JSONObject().put("wallpapers", pictures)
+                .put("fields", JSONObject().put("idle", JSONObject()).put("keySoundTheme", JSONObject())))
+        fun ids(items: List<JSONObject>) = items.map { it.getString("id") }
+        assertEquals(listOf("yosemite-valley", "user-picture"), ids(frame.selectableDesktopMedia(false, false)))
+        assertEquals(listOf("user-picture"), ids(frame.selectableDesktopMedia(true, false)))
+        assertEquals(listOf("user-video"), ids(frame.selectableDesktopMedia(true, true)))
+        assertEquals(listOf("首屏", "壁纸", "菜单栏", "屏保", "操作反馈"), desktopCategoriesFor(frame).map { it.second })
     }
 
     @Test fun adbStreamIgnoresLargeBurstOfStaleCloseEchoesFromPreviousLargeStream() {

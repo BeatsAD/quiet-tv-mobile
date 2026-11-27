@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -41,19 +40,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 
 private val quickRanges = setOf("brightness", "volume", "homeBlur", "dockScale", "dockMagnification")
-private const val builtinWallpaper = "yosemite-valley"
 internal val personalCategories = listOf(
     "home" to "首屏",
     "wallpaper" to "壁纸",
     "dock" to "菜单栏",
     "second" to "第二屏",
     "saver" to "屏保",
-    "quick" to "快捷控制",
     "feedback" to "操作反馈",
 )
+
+internal fun desktopCategoriesFor(frame: TvBridgeFrame?) = personalCategories.filter { (id, _) ->
+    when (id) {
+        "second" -> frame?.fieldMeta("secondBlur") != null
+        "saver" -> frame?.fieldMeta("idle") != null
+        "feedback" -> frame?.fieldMeta("keySounds") != null || frame?.fieldMeta("keySoundTheme") != null
+        else -> true
+    }
+}
 
 private data class PickerRequest(
     val title: String,
@@ -102,11 +107,21 @@ internal fun Personal211Hub(
     val frame = bridge.frame
     var activeCategory by rememberSaveable { mutableStateOf("home") }
     var previewRefresh by remember(bridge.session) { mutableIntStateOf(0) }
-    val category = if (route.startsWith("personal-section-")) route.removePrefix("personal-section-") else activeCategory
+    val tabs = desktopCategoriesFor(frame)
+    val category = when {
+        route.startsWith("personal-section-") -> route.removePrefix("personal-section-")
+        route.startsWith("personal-saver") || route.startsWith("personal-moviewall") -> "saver"
+        tabs.any { it.first == activeCategory } -> activeCategory
+        else -> "home"
+    }
     var uploadKind by rememberSaveable { mutableStateOf("wallpaper") }
     var uploadTarget by rememberSaveable { mutableStateOf("") }
-    var subSheet by rememberSaveable { mutableStateOf<String?>(null) }
-    var picker by remember { mutableStateOf<PickerRequest?>(null) }
+    var subSheet by remember(bridge.session) { mutableStateOf<String?>(null) }
+    var picker by remember(bridge.session) { mutableStateOf<PickerRequest?>(null) }
+    var uploadSession by remember { mutableStateOf<home.quiet.mobile.personal.TvBridgeSession?>(null) }
+    var uploadRevision by remember { mutableStateOf("") }
+    var uploadUri by remember(bridge.session) { mutableStateOf<android.net.Uri?>(null) }
+    var uploadName by remember(bridge.session) { mutableStateOf("") }
     var renameTargetId by rememberSaveable { mutableStateOf("") }
     var renameOriginal by rememberSaveable { mutableStateOf("") }
     var renameDraft by rememberSaveable { mutableStateOf("") }
@@ -122,27 +137,43 @@ internal fun Personal211Hub(
     LaunchedEffect(state.device?.key, bridge.connected, route) {
         if (bridge.connected && route.startsWith("personal")) {
             while (true) {
-                delay(4000)
+                delay(if (route.startsWith("personal-moviewall")) 1000 else 4000)
                 if (!model.state.value.tvBridge.syncing) model.refreshTvBridge(full = false, silent = true)
             }
         }
     }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+        val current = model.state.value.tvBridge
+        if (uri != null && uploadSession != null && current.session == uploadSession &&
+            (uploadTarget != "screensaver" || current.frame?.domainRevision("screensaver") == uploadRevision)) {
             val name = runCatching {
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                     if (it.moveToFirst()) it.getString(0) else null
                 }
             }.getOrNull() ?: "upload.bin"
-            model.bridgeUpload(uri, uploadKind, name, uploadTarget, apply = true)
+            if (uploadKind == "avatar") {
+                model.bridgeUpload(uri, uploadKind, name)
+            } else {
+                uploadUri = uri
+                uploadName = name
+                subSheet = "upload-media"
+            }
         }
+    }
+    fun pickMedia(mime: String, target: String = "", kind: String = "wallpaper") {
+        uploadKind = kind
+        uploadTarget = target
+        uploadSession = bridge.session
+        uploadRevision = frame?.domainRevision("screensaver").orEmpty()
+        filePicker.launch(arrayOf(mime))
     }
 
     val showPinnedPreview = state.device != null && (
         route == "personal" ||
             route.startsWith("personal-section-") ||
-            route in setOf("personal-greeting", "personal-moviewall")
+            route.startsWith("personal-moviewall") ||
+            route in setOf("personal-greeting", "personal-wallpaper", "personal-home-background", "personal-second-background")
         )
 
     Column(Modifier.fillMaxSize()) {
@@ -173,7 +204,11 @@ internal fun Personal211Hub(
             }
             if (showPinnedPreview) {
                 QtGap(QtSpacing.Text)
-                DesktopScenePreview(desktopPreviewScene(if (route == "personal-moviewall") "saver" else category),
+                DesktopScenePreview(desktopPreviewScene(when (route) {
+                    "personal-wallpaper", "personal-home-background", "personal-greeting" -> "home"
+                    "personal-second-background" -> "second"
+                    else -> category
+                }),
                     bridge, model, previewRefresh)
                 if (route == "personal" && bridge.connected && frame != null) {
                     QtGap(QtSpacing.Text)
@@ -181,8 +216,8 @@ internal fun Personal211Hub(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = QtSpacing.Text),
                         horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text),
                     ) {
-                        personalCategories.forEach { (id, label) ->
-                            val active = activeCategory == id
+                        tabs.forEach { (id, label) ->
+                            val active = category == id
                             Box(
                                 Modifier.clip(RoundedCornerShape(99.dp))
                                     .background(if (active) c.accent else c.surface)
@@ -209,9 +244,11 @@ internal fun Personal211Hub(
         }
 
         CompositionLocalProvider(LocalSettingsRoot provides false) {
+            val scroll = LocalPageScroll.current ?: rememberScrollState()
+            val mediaRoute = route == "personal-wallpaper-media" || route == "personal-saver-media"
             Column(
                 Modifier.weight(1f).fillMaxWidth()
-                    .verticalScroll(LocalPageScroll.current ?: rememberScrollState())
+                    .then(if (mediaRoute) Modifier else Modifier.verticalScroll(scroll))
                     .padding(horizontal = QtSpacing.Content)
                     .padding(top = QtSpacing.Related, bottom = QtSpacing.Block),
             ) {
@@ -245,7 +282,7 @@ internal fun Personal211Hub(
                         val latest = current.frame
                         if (current.session == bridge.session && latest != null &&
                             latest.fieldDisabledReason(key) == null && latest.fieldOptions(key).any { it.first == chosen } &&
-                            (key != "clockStyle" || latest.str("appearance", "layout") == "gallery")) {
+                            (key != "clockStyle" || latest.str("appearance", "layout") == "gallery" && latest.bool("appearance", "showTime"))) {
                             model.bridgeApply(domain, key, chosen, fullRefresh = fullRefresh)
                         }
                     }
@@ -261,38 +298,10 @@ internal fun Personal211Hub(
                             onOpenSheet = { subSheet = it },
                             onOpenPicker = ::openFieldPicker,
                         )
-                        "wallpaper" -> WallpaperCategorySection(
-                            frame = frame,
-                            model = model,
-                            go = go,
-                            onPickWallpaper = { mime, targetKind ->
-                                uploadKind = "wallpaper"; uploadTarget = targetKind
-                                filePicker.launch(arrayOf(mime))
-                            },
-                            onRenameMedia = { id, name ->
-                                renameTargetId = id; renameOriginal = name; renameDraft = name; subSheet = "rename-media"
-                            },
-                            onOpenSheet = { subSheet = it },
-                            onOpenPicker = ::openFieldPicker,
-                            onOpenCustomPicker = { req -> picker = req },
-                        )
-                        "dock" -> DockCategorySection(
-                            frame = frame,
-                            model = model,
-                            go = go,
-                            onOpenSheet = { subSheet = it },
-                            onOpenPicker = ::openFieldPicker,
-                        )
-                        "second" -> SecondScreenCategorySection(frame, model)
-                        "saver" -> ScreensaverCategorySection(
-                            frame = frame,
-                            model = model,
-                            onPickMedia = { mime ->
-                                uploadKind = "wallpaper"; uploadTarget = "screensaver"
-                                filePicker.launch(arrayOf(mime))
-                            },
-                            onOpenPicker = ::openFieldPicker,
-                        )
+                        "wallpaper" -> WallpaperCategorySection(frame, model, go) { subSheet = "topshelf-support" }
+                        "dock" -> DockCategorySection(frame, model, { subSheet = it }, ::openFieldPicker)
+                        "second" -> SecondScreenCategorySection(frame, model, go)
+                        "saver" -> ScreensaverCategorySection(frame, model, go, { pickMedia("image/*", "wall") }, ::openFieldPicker)
                         "quick" -> QuickControlCategorySection(
                             frame = frame,
                             model = model,
@@ -313,12 +322,22 @@ internal fun Personal211Hub(
                 }
 
                 when (route) {
-                    "personal" -> renderCategory(activeCategory)
+                    "personal" -> renderCategory(category)
+                    "personal-section-quick" -> renderCategory("quick")
                     in personalCategories.map { "personal-section-${it.first}" } -> renderCategory(category)
-                    "personal-greeting" -> Greeting211Subpage(frame, model, back) {
-                        uploadKind = "avatar"; uploadTarget = ""; filePicker.launch(arrayOf("image/*"))
-                    }
-                    "personal-moviewall" -> MovieWall211Subpage(frame, model) { req -> picker = req }
+                    "personal-wallpaper" -> WallpaperSettings(frame, model, go, { subSheet = it }, ::openFieldPicker)
+                    "personal-home-background", "personal-second-background" ->
+                        BackgroundSettings(frame, model, route == "personal-second-background", ::openFieldPicker)
+                    "personal-wallpaper-media", "personal-saver-media" -> MediaLibraryScreen(
+                        frame, model, route == "personal-saver-media", back, { mime, target -> pickMedia(mime, target) },
+                        onRename = { id, name ->
+                            renameTargetId = id; renameOriginal = name; renameDraft = name; subSheet = "rename-media"
+                        },
+                    )
+                    "personal-greeting" -> Greeting211Subpage(frame, model) { pickMedia("image/*", kind = "avatar") }
+                    "personal-moviewall" -> MovieWallSources(frame, go)
+                    in movieWallProviders.keys.map { "personal-moviewall-$it" } ->
+                        MovieWallSourceScreen(frame, model, route.removePrefix("personal-moviewall-"))
                     else -> {
                         QtNotice("已切换到统一桌面设置。")
                         QtButton("返回桌面") { go("personal") }
@@ -350,7 +369,32 @@ internal fun Personal211Hub(
         }
     }
 
-    if (frame != null) when (subSheet) {
+    if (bridge.connected && frame != null) when (subSheet) {
+        "topshelf-support" -> QtSheet("顶部内容预览支持的应用", "", { subSheet = null }) {
+            val apps = frame.fieldMeta("topShelf")?.optJSONArray("supportedApps")
+            if (apps != null) QtGroup {
+                for (i in 0 until apps.length()) QtRow(apps.optString(i), last = i == apps.length() - 1)
+            }
+        }
+        "rotation-interval" -> RotationIntervalSheet(frame, model) { subSheet = null }
+        "upload-media" -> uploadUri?.let { uri ->
+            val close = { uploadUri = null; subSheet = null }
+            fun submit(apply: Boolean) {
+                val current = model.state.value.tvBridge
+                if (current.session == uploadSession && !current.syncing &&
+                    (uploadTarget != "screensaver" || current.frame?.domainRevision("screensaver") == uploadRevision)) {
+                    model.bridgeUpload(uri, "wallpaper", uploadName, if (uploadTarget == "wall") "" else uploadTarget, apply)
+                    close()
+                }
+            }
+            QtSheet("上传素材", uploadName, close) {
+                QtButton("保存到素材库", enabled = !bridge.syncing) { submit(false) }
+                if (uploadTarget != "wall") {
+                    QtGap(QtSpacing.Related)
+                    QtButton("保存并应用", secondary = true, enabled = !bridge.syncing) { submit(true) }
+                }
+            }
+        }
         "home-buttons" -> HomeButtonsSheet(frame, model) { subSheet = null }
         "dock-apps" -> DockAppsSheet(frame, model) { subSheet = null }
         "quick-picker" -> QuickPickerSheet(frame, model, quickPickerRange, quickPickerAnchor, quickPickerMode) { subSheet = null }
@@ -368,12 +412,12 @@ internal fun Personal211Hub(
         )
         "quick-reset" -> QuickResetSheet(model) { subSheet = null }
         "daily-details" -> DailyWallpaperSheet(frame, model) { subSheet = null }
-        "rename-media" -> QtSheet("重命名素材", "", { subSheet = null }) {
-            QtField("素材名称", renameDraft, { renameDraft = it.take(60) }, "输入新名称", framed = true)
+        "rename-media" -> QtSheet("重命名", "", { subSheet = null }) {
+            QtField("素材名称", renameDraft, { renameDraft = it.take(48) }, "输入新名称", framed = true)
             QtGap()
             QtButton("保存名称", enabled = renameDraft.isNotBlank() && !bridge.syncing) {
-                model.bridgeApply("catalog", "renameMedia", JSONObject().put("id", renameTargetId).put("originalName", renameOriginal).put("name", renameDraft.trim()), fullRefresh = true)
-                subSheet = null
+                model.bridgeApply("catalog", "renameMedia", JSONObject().put("id", renameTargetId)
+                    .put("originalName", renameOriginal).put("name", renameDraft.trim()), fullRefresh = true) { subSheet = null }
             }
         }
     }
@@ -432,409 +476,265 @@ private fun HomeCategorySection(
     onOpenPicker: (String, String, String, Boolean) -> Unit,
 ) {
     val syncing = model.state.collectAsState().value.tvBridge.syncing
-    val showGreeting = frame.bool("greeting", "showGreeting", true)
-    val showTime = frame.bool("appearance", "showTime", true)
-    val showDate = frame.bool("appearance", "showDate", true)
-
-    QtSection("布局"); QtGap(QtSpacing.Text)
+    val timeEnabled = frame.bool("appearance", "showTime")
+    val dateEnabled = frame.bool("appearance", "showDate")
     QtGroup {
-        if (frame.fieldOptions("layout").isNotEmpty()) {
-            FieldPickerRow(frame, "layout", "appearance", "布局方式", !syncing) {
-                onOpenPicker("布局方式", "layout", "appearance", false)
-            }
+        SettingsChoice(frame, "appearance", "layout", "桌面布局", !syncing, onOpenPicker)
+        SettingsToggle(frame, model, "greeting", "showGreeting", "问候语", !syncing)
+        if (frame.fieldMeta("showTime") == null) {
+            QtRow("问候语", value = frame.str("greeting", "greeting").takeIf(String::isNotBlank),
+                last = true, onClick = { go("personal-greeting") })
+            return@QtGroup
         }
-        if (frame.fieldMeta("topShelf") != null) {
-            BridgeToggle("TopShelf 推荐栏", frame.bool("appearance", "topShelf"), !syncing) { model.bridgeApply("appearance", "topShelf", it) }
+        QtRow("问候语与头像", value = frame.str("greeting", "greeting").takeIf(String::isNotBlank),
+            onClick = { go("personal-greeting") })
+        SettingsToggle(frame, model, "appearance", "showTime", "时间", !syncing)
+        if (frame.str("appearance", "layout") == "gallery") {
+            SettingsChoice(frame, "appearance", "clockStyle", "时钟样式", !syncing && timeEnabled, onOpenPicker)
         }
-        if (frame.fieldMeta("globalGlass") != null) {
-            BridgeToggle("全局毛玻璃", frame.bool("dock", "globalGlass"), !syncing) { model.bridgeApply("dock", "globalGlass", it) }
-        }
-        BridgeToggle("“看电视”入口", frame.bool("appearance", "showWatchTv"), !syncing, last = true) { model.bridgeApply("appearance", "showWatchTv", it) }
-    }
-
-    QtGap(QtSpacing.Section); QtSection("显示元素"); QtGap(QtSpacing.Text)
-    QtGroup {
-        BridgeToggle("问候语", showGreeting, !syncing) { model.bridgeApply("greeting", "showGreeting", it) }
-        if (showGreeting) {
-            QtRow("问候语与头像", value = frame.str("greeting", "greeting").ifBlank { "自动问候" }, onClick = { go("personal-greeting") })
-        }
-        BridgeToggle("时间", showTime, !syncing) { model.bridgeApply("appearance", "showTime", it) }
-        if (showTime) {
-            if (frame.str("appearance", "layout") == "gallery" && frame.fieldOptions("clockStyle").isNotEmpty()) {
-                FieldPickerRow(frame, "clockStyle", "appearance", "时钟样式", !syncing) {
-                    onOpenPicker("时钟样式", "clockStyle", "appearance", false)
-                }
-            }
-            BridgeToggle("秒", frame.bool("appearance", "showSeconds"), !syncing) { model.bridgeApply("appearance", "showSeconds", it) }
-        }
-        BridgeToggle("日期", showDate, !syncing) { model.bridgeApply("appearance", "showDate", it) }
-        if (showDate) {
-            BridgeToggle("农历", frame.bool("appearance", "showLunarDate"), !syncing) { model.bridgeApply("appearance", "showLunarDate", it) }
-        }
-        BridgeToggle("天气", frame.bool("weather", "weatherEnabled", true), !syncing) { model.bridgeApply("weather", "weatherEnabled", it) }
-        BridgeToggle("每日一句", frame.bool("appearance", "showHomeQuote"), !syncing) { model.bridgeApply("appearance", "showHomeQuote", it) }
-        BridgeToggle("电影信息", frame.bool("appearance", "showMovieInfo"), !syncing, last = true) { model.bridgeApply("appearance", "showMovieInfo", it) }
-    }
-
-    QtGap(QtSpacing.Section); QtSection("快捷入口"); QtGap(QtSpacing.Text)
-    val buttons = frame.list("buttons", "homeButtons")
-    val hasQuickEntry = frame.fieldOptions("quickControlVisibility").isNotEmpty()
-    QtGroup {
-        QtRow("首页按钮", value = if (buttons.isEmpty()) "未添加" else "${buttons.size} 个", last = !hasQuickEntry, onClick = { onOpenSheet("home-buttons") })
-        if (hasQuickEntry) {
-            FieldPickerRow(frame, "quickControlVisibility", "buttons", "快捷控制入口", !syncing, last = true) {
-                onOpenPicker("快捷控制入口", "quickControlVisibility", "buttons", false)
-            }
-        }
+        SettingsToggle(frame, model, "appearance", "showSeconds", "显示秒数", !syncing && timeEnabled)
+        SettingsToggle(frame, model, "appearance", "showDate", "日期", !syncing)
+        SettingsToggle(frame, model, "appearance", "showLunarDate", "显示农历", !syncing && dateEnabled)
+        SettingsToggle(frame, model, "weather", "weatherEnabled", "天气", !syncing)
+        val buttons = frame.list("buttons", "homeButtons")
+        val hasQuickEntry = frame.fieldOptions("quickControlVisibility").isNotEmpty()
+        QtRow("首页按钮", value = if (buttons.isEmpty()) "未添加" else "${buttons.size} 个按钮",
+            last = !hasQuickEntry, onClick = { onOpenSheet("home-buttons") })
+        SettingsChoice(frame, "buttons", "quickControlVisibility", "快捷控制按钮", !syncing, onOpenPicker, last = true)
     }
 }
 
 @Composable
-private fun WallpaperCategorySection(
-    frame: TvBridgeFrame,
-    model: AssistantViewModel,
-    go: (String) -> Unit,
-    onPickWallpaper: (String, String) -> Unit,
-    onRenameMedia: (String, String) -> Unit,
-    onOpenSheet: (String) -> Unit,
-    onOpenPicker: (String, String, String, Boolean) -> Unit,
-    onOpenCustomPicker: (PickerRequest) -> Unit,
+private fun WallpaperCategorySection(frame: TvBridgeFrame, model: AssistantViewModel, go: (String) -> Unit, showSupport: () -> Unit) {
+    val syncing = model.state.collectAsState().value.tvBridge.syncing
+    val supported = frame.fieldMeta("topShelf")?.optJSONArray("supportedApps")
+    val hasSupportedApps = (supported?.length() ?: 0) > 0
+    val title = frame.fieldTitle("topShelf", "顶部内容预览")
+    QtGroup {
+        QtRow("切换方式", value = frame.optionLabel("wallpaper", "wallMode"), onClick = { go("personal-wallpaper") })
+        if (frame.fieldMeta("topShelf") != null) {
+            QtRow(title, onClick = if (hasSupportedApps) showSupport else null, trailing = {
+                QtSwitch(frame.bool("appearance", "topShelf"), title, !syncing) {
+                    model.bridgeApply("appearance", "topShelf", it)
+                }
+            })
+        }
+        SettingsToggle(frame, model, "dock", "globalGlass", "全局玻璃效果", !syncing)
+        QtRow("首页背景", value = "${frame.optionLabel("appearance", "homeBlurMode")}  ${frame.int("appearance", "homeBlur")}%",
+            last = true, onClick = { go("personal-home-background") })
+    }
+}
+
+@Composable
+private fun WallpaperSettings(
+    frame: TvBridgeFrame, model: AssistantViewModel, go: (String) -> Unit,
+    openSheet: (String) -> Unit, onOpenPicker: (String, String, String, Boolean) -> Unit,
 ) {
-    val c = LocalPrototypeColors.current
-    val state = model.state.collectAsState().value
-    val syncing = state.tvBridge.syncing
-    val confirmation = LocalConfirmation.current
-    val wallMode = frame.str("wallpaper", "wallMode", "fixed")
-    val currentWall = frame.str("wallpaper", "wallpaper")
-    val modeOpts = frame.fieldOptions("wallMode").ifEmpty {
-        listOf("fixed" to "固定", "rotation" to "轮换", "daily" to "每日", "weather" to "天气")
-    }
-    val modeLabels = modeOpts.map { (v, label) ->
-        v to when (v.toString()) {
-            "fixed" -> "固定"
-            "rotation" -> "轮换"
-            "daily" -> "每日"
-            "weather" -> "天气"
-            else -> label
-        }
-    }
-    val selectedModeLabel = modeLabels.firstOrNull { it.first.toString() == wallMode }?.second ?: modeLabels.first().second
-
-    QtSegments(modeLabels.map { it.second }, selectedModeLabel) { chosen ->
-        if (!syncing) {
-            modeLabels.firstOrNull { it.second == chosen }?.let { (target, _) ->
-                model.bridgeApply("wallpaper", "wallMode", target, fullRefresh = true)
-            }
-        }
-    }
-
-    when (wallMode) {
-        "rotation" -> {
-            val field = if (frame.fieldMeta("rotationSeconds") != null) "rotationSeconds" else "rotation"
-            val interval = frame.int("wallpaper", field, if (field == "rotationSeconds") 300 else 5)
-            val presets = frame.fieldOptions(field).filter { it.first is Int }
-            val reason = frame.fieldDisabledReason(field)
-            val unit = if (field == "rotationSeconds") "秒" else "分钟"
-            val curLabel = presets.firstOrNull { it.first == interval }?.second ?: "$interval $unit"
-            QtGap(QtSpacing.Related)
-            QtGroup {
-                QtRow("轮换间隔", detail = reason, value = curLabel, last = true,
-                    enabled = !syncing && reason == null && presets.isNotEmpty(), onClick = {
-                    onOpenCustomPicker(PickerRequest("轮换间隔", presets, interval.toString()) { chosen ->
-                        if (model.state.value.tvBridge.session == state.tvBridge.session) {
-                            frame.wallpaperIntervalValue(field, chosen as Int)?.let { model.bridgeApply("wallpaper", field, it) }
-                        }
-                    })
-                })
-            }
-        }
-        "daily" -> {
-            QtGap(QtSpacing.Related)
-            QtGroup {
-                if (frame.fieldOptions("dailySource").isNotEmpty()) {
-                    FieldPickerRow(frame, "dailySource", "wallpaper", "图片来源", !syncing) {
-                        onOpenPicker("图片来源", "dailySource", "wallpaper", true)
-                    }
-                }
-                QtRow(
-                    "今日壁纸",
-                    value = frame.domain("wallpaper").optJSONObject("dailyWallpaper")?.optString("title").orEmpty().ifBlank { "查看" },
-                    onClick = { onOpenSheet("daily-details") },
-                )
-                QtRow("立即刷新", last = true, enabled = !syncing, onClick = { model.bridgeApply("wallpaper", "dailyRefresh", true, fullRefresh = true) })
-            }
-        }
-        "weather" -> {
-            QtGap(QtSpacing.Related)
-            QtGroup {
-                BridgeToggle("昼夜光影变化", frame.bool("wallpaper", "dayNight", true), !syncing) { model.bridgeApply("wallpaper", "dayNight", it) }
-                QtRow("动态天气资源", last = true, onClick = { go("general-components") })
-            }
-        }
-    }
-
-    QtGap(QtSpacing.Section); QtSection("影视墙"); QtGap(QtSpacing.Text)
-    val mw = frame.domain("movieWall").optJSONObject("movieWall") ?: JSONObject()
-    val mwCount = mw.optInt("posterCount", mw.optInt("count", 0))
-    val mwStatus = if (mwCount > 0) "已同步 $mwCount 张" else mw.optString("status", "").ifBlank { "未连接" }
+    val syncing = model.state.collectAsState().value.tvBridge.syncing
+    val mode = frame.str("wallpaper", "wallMode")
+    val daily = mode == "daily"
+    val movie = daily && frame.str("wallpaper", "dailySource") == "movie-daily"
+    val quote = frame.bool("appearance", "showHomeQuote")
+    val movieInfo = frame.bool("appearance", "showMovieInfo")
     QtGroup {
-        QtRow("影视墙", value = mwStatus, last = true, onClick = { go("personal-moviewall") })
-    }
-
-    QtGap(QtSpacing.Section); QtSection("壁纸库"); QtGap(QtSpacing.Text)
-    val wallpapers = frame.wallpapers()
-    if (wallpapers.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-            wallpapers.forEach { w ->
-                val id = w.optString("id")
-                val name = w.optString("name", id)
-                val selected = id == currentWall
-                val canRename = w.optBoolean("canRename", false)
-                val canDelete = w.optBoolean("canDelete", false)
-                val builtIn = id == builtinWallpaper
-                Column(
-                    Modifier.width(148.dp).clip(RoundedCornerShape(12.dp))
-                        .background(c.surface)
-                        .border(2.dp, if (selected) c.accent else Color.Transparent, RoundedCornerShape(12.dp))
-                        .clickable(enabled = !syncing) { model.bridgeApply("wallpaper", "wallpaper", id, fullRefresh = true) }
-                        .padding(QtSpacing.Text),
-                ) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).clip(RoundedCornerShape(8.dp))) {
-                        BridgeImage("/wallpaper/${URLEncoder.encode(id, "UTF-8")}", model, Modifier.fillMaxSize(),
-                            revision = if (id == "daily") frame.dailyImageRevision() else "")
-                        if (selected) QtIcon(Glyph.Success, Modifier.align(Alignment.BottomEnd).padding(QtSpacing.Inline), Color.White, 18.dp)
-                    }
-                    Text(name, fontSize = QtType.Footnote.fontSize, maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.ink, modifier = Modifier.padding(top = QtSpacing.Inline))
-                    Row(Modifier.fillMaxWidth().padding(top = QtSpacing.Inline), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Text)) {
-                        if (canRename) Text("改名", fontSize = QtType.Caption.fontSize, color = c.accent,
-                            modifier = Modifier.clickable(enabled = !syncing) { onRenameMedia(id, name) })
-                        if (canDelete) {
-                            val action = if (builtIn) "隐藏" else "删除"
-                            Text(action, fontSize = QtType.Caption.fontSize, color = if (builtIn) c.accent else c.danger,
-                                modifier = Modifier.clickable(enabled = !syncing) {
-                                    confirmation.ask(
-                                        ConfirmationContent("${action}「$name」？", confirmationDevice(state),
-                                            if (builtIn) "壁纸将从电视壁纸库隐藏，可在这里重新显示。"
-                                            else "电视上的素材将被删除。正在使用该素材的桌面或屏保会切换背景。",
-                                            action, tone = if (builtIn) ConfirmationTone.Normal else ConfirmationTone.Danger, icon = Glyph.Trash),
-                                        {
-                                            it.matchesConfirmation(state) && !it.tvBridge.syncing && it.tvBridge.session == state.tvBridge.session &&
-                                                it.tvBridge.frame?.let { latest ->
-                                                    latest.domainRevision("wallpaper") == frame.domainRevision("wallpaper") &&
-                                                        latest.wallpapers().any { media -> media.optString("id") == id && media.optBoolean("canDelete") }
-                                                } == true
-                                        },
-                                    ) {
-                                        if (builtIn) model.bridgeApply("wallpaper", "builtinMediaVisible", false, fullRefresh = true)
-                                        else model.bridgeApply("wallpaper", "removeMedia", id, fullRefresh = true)
-                                    }
-                                })
-                        }
-                        if (!canRename && !canDelete) Text(if (w.optBoolean("video")) "视频" else "内置", fontSize = QtType.Caption.fontSize, color = c.muted)
-                    }
-                }
-            }
+        SettingsChoice(frame, "wallpaper", "wallMode", "切换方式", !syncing, onOpenPicker, refresh = true)
+        QtRow("动态天气壁纸组件", onClick = { go("general-components") })
+        if (mode == "fixed" || mode == "rotation") {
+            QtRow("选择壁纸", value = frame.mediaName(frame.str("wallpaper", "wallpaper")),
+                onClick = { go("personal-wallpaper-media") })
         }
-    }
-    if (frame.bool("wallpaper", "wallpaperBuiltinHidden")) {
-        QtGap(QtSpacing.Related)
-        QtButton("显示内置壁纸", secondary = true, enabled = !syncing) {
-            model.bridgeApply("wallpaper", "builtinMediaVisible", true, fullRefresh = true)
+        if (mode == "rotation" && (frame.fieldMeta("rotationSeconds") != null || frame.fieldMeta("rotation") != null)) {
+            val seconds = frame.int("wallpaper", "rotationSeconds", frame.int("wallpaper", "rotation") * 60)
+            val label = if (seconds >= 60 && seconds % 60 == 0) "${seconds / 60} 分钟" else "$seconds 秒"
+            QtRow("轮换间隔", value = label, enabled = !syncing && seconds > 0, onClick = { openSheet("rotation-interval") })
         }
+        SettingsToggle(frame, model, "wallpaper", "wallSound", "背景声音", !syncing)
+        if (daily) {
+            SettingsChoice(frame, "wallpaper", "dailySource", "图片来源", !syncing, onOpenPicker, refresh = true)
+            if (movie) SettingsToggle(frame, model, "appearance", "showMovieInfo", "显示影片信息", !syncing,
+                reason = if (quote) "请先关闭每日格言" else null)
+            QtRow("当前图片详情", value = frame.domain("wallpaper").optJSONObject("dailyWallpaper")?.optString("title"),
+                onClick = { openSheet("daily-details") })
+        }
+        SettingsToggle(frame, model, "appearance", "showHomeQuote", "显示每日格言", !syncing, last = true,
+            reason = if (movie && movieInfo) "请先关闭影片信息" else null)
     }
-    QtGap(QtSpacing.Related)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-        Box(Modifier.weight(1f)) { QtButton("上传图片", secondary = true, enabled = !syncing) { onPickWallpaper("image/*", "") } }
-        Box(Modifier.weight(1f)) { QtButton("上传视频", secondary = true, enabled = !syncing) { onPickWallpaper("video/*", "") } }
-    }
-    if (frame.bool("wallpaper", "wallVideo")) {
-        QtGap(QtSpacing.Related)
+    if (mode == "weather") {
+        QtGap()
         QtGroup {
-            BridgeToggle("动态壁纸声音", frame.bool("wallpaper", "wallSound"), !syncing,
-                last = true, disabledReason = frame.fieldDisabledReason("wallSound")) { model.bridgeApply("wallpaper", "wallSound", it) }
+            SettingsToggle(frame, model, "wallpaper", "dayNight", "随昼夜变化", !syncing)
+            QtRow("天气位置", value = frame.str("weather", "city").takeIf(String::isNotBlank), onClick = { go("tv-weather-location") })
+            QtRow("来源与服务", last = true, onClick = { go("tv-weather-sources") })
         }
-    }
-
-    QtGap(QtSpacing.Section); QtSection("背景效果"); QtGap(QtSpacing.Text)
-    QtGroup {
-        if (frame.fieldOptions("homeBlurMode").isNotEmpty()) {
-            FieldPickerRow(frame, "homeBlurMode", "appearance", "模糊方式", !syncing) {
-                onOpenPicker("模糊方式", "homeBlurMode", "appearance", false)
-            }
-        }
-        BridgeRangeRow("背景模糊", model, "appearance", "homeBlur", frame.int("appearance", "homeBlur", 0), 0, 100, 5, "%")
-        BridgeRangeRow("背景明暗", model, "appearance", "homeBrightness", frame.int("appearance", "homeBrightness", 100), 20, 100, 5, "%")
-        BridgeRangeRow("淡入时间", model, "appearance", "homeFade", frame.int("appearance", "homeFade", 600), 0, 1200, 100, "ms", last = true)
     }
 }
 
 @Composable
 private fun DockCategorySection(
-    frame: TvBridgeFrame,
-    model: AssistantViewModel,
-    go: (String) -> Unit,
-    onOpenSheet: (String) -> Unit,
-    onOpenPicker: (String, String, String, Boolean) -> Unit,
+    frame: TvBridgeFrame, model: AssistantViewModel,
+    onOpenSheet: (String) -> Unit, onOpenPicker: (String, String, String, Boolean) -> Unit,
 ) {
     val syncing = model.state.collectAsState().value.tvBridge.syncing
-    val homeApps = frame.bool("appearance", "homeApps", true)
-    val dockApps = frame.list("dock", "dockApps")
-    val iconTargets = frame.metadata.optJSONObject("iconLibrary")?.optJSONArray("targets")?.length() ?: 0
-
-    QtSection("Dock"); QtGap(QtSpacing.Text)
     QtGroup {
-        BridgeToggle("首屏应用", homeApps, !syncing, last = !homeApps) { model.bridgeApply("appearance", "homeApps", it) }
-        if (homeApps) {
-            QtRow("应用编排", value = "${dockApps.size} 个", onClick = { onOpenSheet("dock-apps") })
-            BridgeToggle("Dock 背景", frame.bool("dock", "dockBackground", true), !syncing) { model.bridgeApply("dock", "dockBackground", it) }
-            BridgeToggle("聚焦放大", frame.bool("dock", "dockMagnify"), !syncing, last = true) { model.bridgeApply("dock", "dockMagnify", it) }
-        }
-    }
-
-    if (homeApps) {
-        QtGap(QtSpacing.Section); QtSection("图标"); QtGap(QtSpacing.Text)
-        val hasShape = frame.fieldOptions("iconShape").isNotEmpty()
-        val hasSize = frame.fieldOptions("iconSize").isNotEmpty()
-        val hasNames = frame.fieldOptions("appNames").isNotEmpty()
-        QtGroup {
-            QtRow("应用图标库", value = if (iconTargets > 0) "$iconTargets 个" else null, last = !hasNames && !hasSize && !hasShape, onClick = { go("personal-icons") })
-            if (hasNames) {
-                FieldPickerRow(frame, "appNames", "appearance", "名称位置", !syncing, last = !hasSize && !hasShape) {
-                    onOpenPicker("名称位置", "appNames", "appearance", false)
-                }
+        SettingsToggle(frame, model, "appearance", "homeApps", "首页应用区域", !syncing)
+        SettingsChoice(frame, "appearance", "appNames", "首页应用名称", !syncing, onOpenPicker)
+        SettingsChoice(frame, "appearance", "iconSize", "图标大小", !syncing, onOpenPicker)
+        SettingsChoice(frame, "appearance", "iconShape", "图标外形", !syncing, onOpenPicker)
+        SettingsChoice(frame, "dock", "dockLimit", "显示应用上限", !syncing, onOpenPicker)
+        if (frame.fieldMeta("dockScale") != null) {
+            QtRow("Dock 应用", value = "${frame.list("dock", "dockApps").size} 个应用", onClick = { onOpenSheet("dock-apps") })
+            val maximum = dockScaleLimit(frame)
+            if (maximum > 70) {
+                BridgeRangeRow(frame.fieldTitle("dockScale", "Dock 栏大小"), model, "dock", "dockScale",
+                    frame.int("dock", "dockScale", 100).coerceAtMost(maximum), 70, maximum, 5, "%")
+            } else {
+                QtRow(frame.fieldTitle("dockScale", "Dock 栏大小"), value = "70%")
             }
-            if (hasSize) {
-                FieldPickerRow(frame, "iconSize", "appearance", "图标大小", !syncing, last = !hasShape) {
-                    onOpenPicker("图标大小", "iconSize", "appearance", false)
-                }
+            SettingsToggle(frame, model, "dock", "dockMagnify", "聚焦放大", !syncing)
+            if (frame.bool("dock", "dockMagnify")) {
+                BridgeRangeRow(frame.fieldTitle("dockMagnification", "放大幅度"), model, "dock", "dockMagnification",
+                    frame.int("dock", "dockMagnification", 120), 100, 160, 5, "%")
             }
-            if (hasShape) {
-                FieldPickerRow(frame, "iconShape", "appearance", "图标形状", !syncing, last = true) {
-                    onOpenPicker("图标形状", "iconShape", "appearance", false)
-                }
-            }
-        }
-
-        QtGap(QtSpacing.Section); QtSection("尺寸"); QtGap(QtSpacing.Text)
-        val magnify = frame.bool("dock", "dockMagnify")
-        QtGroup {
-            BridgeRangeRow("应用上限", model, "dock", "dockLimit", frame.int("dock", "dockLimit", 5), 5, 12, 1, " 个", choices = frame.fieldOptions("dockLimit").mapNotNull { it.first as? Int }.ifEmpty { listOf(5, 7, 10, 12) })
-            BridgeRangeRow("Dock 缩放", model, "dock", "dockScale", frame.int("dock", "dockScale", 100), 70, 130, 5, "%", last = !magnify)
-            if (magnify) {
-                BridgeRangeRow("放大倍率", model, "dock", "dockMagnification", frame.int("dock", "dockMagnification", 120), 100, 160, 5, "%", last = true)
-            }
+            SettingsToggle(frame, model, "dock", "dockBackground", "Dock 背景", !syncing, last = true)
         }
     }
 }
 
+private fun dockScaleLimit(frame: TvBridgeFrame): Int {
+    val visible = frame.homeApps().filterNot { it.optBoolean("hidden") || it.optBoolean("disabled") || it.optBoolean("removed") }
+        .map { it.optString("id") }.toSet()
+    val count = frame.list("dock", "dockApps").count(visible::contains).coerceAtMost(frame.int("dock", "dockLimit", 5))
+    if (count < 1) return 130
+    val aspect = if (frame.str("appearance", "iconShape", "rectangle") == "rectangle") 16.0 / 9 else 1.0
+    val capacity = (864 - 2 * 16.75 - 8 * (count - 1)) / count
+    val base = when (frame.str("appearance", "iconSize")) {
+        "small" -> 112
+        "large" -> 168
+        else -> 144
+    } * minOf(1.0, capacity / 144)
+    val names = frame.str("appearance", "appNames")
+    val heightLimit = (540 - 32.4 - (if (names == "top-left") 344 else 280) - 2 * 16.75 -
+        (if (names == "below") 25.6 else 0.0)) * aspect
+    return (5 * kotlin.math.floor((minOf(capacity, heightLimit) / base * 100 + .001) / 5)).toInt().coerceIn(70, 130)
+}
+
 @Composable
-private fun SecondScreenCategorySection(frame: TvBridgeFrame, model: AssistantViewModel) {
+private fun SecondScreenCategorySection(frame: TvBridgeFrame, model: AssistantViewModel, go: (String) -> Unit) {
     val syncing = model.state.collectAsState().value.tvBridge.syncing
-    QtSection("应用列表"); QtGap(QtSpacing.Text)
     QtGroup {
-        BridgeToggle("应用名称", frame.bool("appearance", "secondNames", true), !syncing) { model.bridgeApply("appearance", "secondNames", it) }
-        BridgeToggle("隐藏首页应用", frame.bool("appearance", "secondHideHomeApps"), !syncing, last = true) { model.bridgeApply("appearance", "secondHideHomeApps", it) }
+        SettingsToggle(frame, model, "appearance", "secondNames", "第二屏应用名称", !syncing)
+        QtRow("第二屏背景", value = "模糊 ${frame.int("appearance", "secondBlur")}%  亮度 ${frame.int("appearance", "secondBrightness")}%",
+            last = true, onClick = { go("personal-second-background") })
     }
-    QtGap(QtSpacing.Section); QtSection("背景效果"); QtGap(QtSpacing.Text)
+}
+
+@Composable
+private fun BackgroundSettings(
+    frame: TvBridgeFrame, model: AssistantViewModel, second: Boolean,
+    onOpenPicker: (String, String, String, Boolean) -> Unit,
+) {
+    val syncing = model.state.collectAsState().value.tvBridge.syncing
+    val prefix = if (second) "second" else "home"
     QtGroup {
-        BridgeRangeRow("背景模糊", model, "appearance", "secondBlur", frame.int("appearance", "secondBlur", 35), 0, 100, 5, "%")
-        BridgeRangeRow("背景明暗", model, "appearance", "secondBrightness", frame.int("appearance", "secondBrightness", 80), 20, 100, 5, "%")
-        BridgeRangeRow("淡入时间", model, "appearance", "secondFade", frame.int("appearance", "secondFade", 600), 0, 1200, 100, "ms", last = true)
+        if (!second) SettingsChoice(frame, "appearance", "homeBlurMode", "首页模糊方式", !syncing, onOpenPicker)
+        BridgeRangeRow("模糊度", model, "appearance", "${prefix}Blur", frame.int("appearance", "${prefix}Blur"), 0, 100, 5, "%")
+        BridgeRangeRow("亮度", model, "appearance", "${prefix}Brightness", frame.int("appearance", "${prefix}Brightness", 100), 20, 100, 5, "%")
+        BridgeRangeRow("淡入时间", model, "appearance", "${prefix}Fade", frame.int("appearance", "${prefix}Fade", 600),
+            0, 1200, 100, "秒", last = true, divisor = 1000)
     }
 }
 
 @Composable
 private fun ScreensaverCategorySection(
-    frame: TvBridgeFrame,
-    model: AssistantViewModel,
-    onPickMedia: (String) -> Unit,
+    frame: TvBridgeFrame, model: AssistantViewModel, go: (String) -> Unit, pickWall: () -> Unit,
     onOpenPicker: (String, String, String, Boolean) -> Unit,
 ) {
     val syncing = model.state.collectAsState().value.tvBridge.syncing
-    val saverMode = frame.str("screensaver", "saverContent", "follow")
-    val showClock = frame.bool("screensaver", "saverClock", true)
-    val showWeather = frame.bool("screensaver", "saverWeather", true)
-
-    QtSection("触发与模式"); QtGap(QtSpacing.Text)
+    val mode = frame.str("screensaver", "saverContent", "follow")
+    val digital = mode == "clock"
+    val flip = mode == "flip-clock"
+    val analog = digital && frame.bool("screensaver", "saverAnalogClock")
+    val largeDate = digital && !analog && frame.str("screensaver", "saverDigitalLayout") == "large-date"
+    val calendar = digital && frame.bool("screensaver", "saverCalendar")
+    val composed = analog || largeDate || calendar
     QtGroup {
-        if (frame.fieldOptions("idle").isNotEmpty()) {
-            FieldPickerRow(frame, "idle", "screensaver", "闲置进入", !syncing) {
-                onOpenPicker("闲置进入", "idle", "screensaver", false)
+        SettingsChoice(frame, "screensaver", "idle", "闲置等待时间", !syncing, onOpenPicker)
+        SettingsToggle(frame, model, "screensaver", "saverDoubleOk", "双击 OK 进屏保", !syncing)
+        SettingsChoice(frame, "screensaver", "saverContent", "屏保内容", !syncing, onOpenPicker)
+        if (digital) {
+            SettingsToggle(frame, model, "screensaver", "saverAnalogClock", "模拟时钟", !syncing)
+            if (analog) SettingsChoice(frame, "screensaver", "saverAnalogStyle", "表盘样式", !syncing, onOpenPicker)
+            else SettingsChoice(frame, "screensaver", "saverDigitalLayout", "数字排版", !syncing, onOpenPicker)
+            SettingsToggle(frame, model, "screensaver", "saverCalendar", "日历", !syncing)
+            if (calendar || largeDate) SettingsToggle(frame, model, "screensaver", "saverLunarDate", "显示农历", !syncing)
+            if (!largeDate) SettingsToggle(frame, model, "screensaver", "saverSeconds", "显示秒", !syncing)
+        }
+        if (flip) {
+            SettingsToggle(frame, model, "screensaver", "saverFlipSeconds", "显示秒", !syncing)
+            SettingsToggle(frame, model, "screensaver", "saverFlipSound", "翻页声音", !syncing)
+        }
+        when (mode) {
+            "custom" -> {
+                val id = frame.str("screensaver", "saverMedia")
+                QtRow("屏保素材", value = if (id == "blank") "空白背景" else frame.mediaName(id),
+                    onClick = { go("personal-saver-media") })
+            }
+            "movie-wall" -> QtRow("电影海报来源", value = frame.movieWallSummary(), onClick = { go("personal-moviewall") })
+            "wall" -> {
+                val wall = frame.previewWall(false)
+                val (columns, rows) = wall.grid()
+                QtRow("壁纸素材", value = if (wall.ids.isEmpty()) "上传静态壁纸" else "${wall.ids.size} 张  $columns × $rows",
+                    enabled = !syncing, onClick = pickWall)
             }
         }
-        if (frame.fieldMeta("saverDoubleOk") != null) {
-            BridgeToggle("双击确认键进入", frame.bool("screensaver", "saverDoubleOk"), !syncing) {
-                model.bridgeApply("screensaver", "saverDoubleOk", it)
-            }
+        val showClock = frame.bool("screensaver", "saverClock")
+        val showWeather = frame.bool("screensaver", "saverWeather")
+        if (!digital && !flip) SettingsToggle(frame, model, "screensaver", "saverClock", "显示时钟", !syncing)
+        if (!flip && !composed && (showClock || digital)) {
+            SettingsChoice(frame, "screensaver", "saverClockPosition", "时钟位置", !syncing, onOpenPicker)
         }
-        if (frame.fieldOptions("saverContent").isNotEmpty()) {
-            FieldPickerRow(frame, "saverContent", "screensaver", "内容模式", !syncing) {
-                onOpenPicker("内容模式", "saverContent", "screensaver", false)
-            }
+        SettingsToggle(frame, model, "screensaver", "saverWeather", "显示天气", !syncing)
+        if (showWeather) SettingsChoice(frame, "screensaver", "saverWeatherPosition", "天气位置", !syncing, onOpenPicker)
+        if (frame.fieldDisabledReason("saverSound") == null) {
+            SettingsToggle(frame, model, "screensaver", "saverSound", "屏保声音", !syncing, last = digital)
         }
-        QtRow("在电视立即预览", last = true, enabled = !syncing, onClick = { model.bridgeApply("quick", "run", "screensaver") })
+        if (!digital) SettingsToggle(frame, model, "appearance", "showScreensaverQuote", "显示每日格言", !syncing, last = true)
     }
-
-    if (saverMode == "custom") {
-        QtGap(QtSpacing.Related)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-            Box(Modifier.weight(1f)) { QtButton("上传图片", secondary = true, enabled = !syncing) { onPickMedia("image/*") } }
-            Box(Modifier.weight(1f)) { QtButton("上传视频", secondary = true, enabled = !syncing) { onPickMedia("video/*") } }
-        }
-    }
-
-    QtGap(QtSpacing.Section); QtSection("显示元素"); QtGap(QtSpacing.Text)
-    QtGroup {
-        BridgeToggle("时钟", showClock, !syncing) { model.bridgeApply("screensaver", "saverClock", it) }
-        BridgeToggle("天气", showWeather, !syncing) { model.bridgeApply("screensaver", "saverWeather", it) }
-        BridgeToggle("每日一句", frame.bool("appearance", "showScreensaverQuote"), !syncing) { model.bridgeApply("appearance", "showScreensaverQuote", it) }
-        if (saverMode == "clock") {
-            val analog = frame.bool("screensaver", "saverAnalogClock")
-            BridgeToggle("模拟时钟", analog, !syncing) { model.bridgeApply("screensaver", "saverAnalogClock", it) }
-            if (analog && frame.fieldOptions("saverAnalogStyle").isNotEmpty()) {
-                FieldPickerRow(frame, "saverAnalogStyle", "screensaver", "表盘样式", !syncing) {
-                    onOpenPicker("表盘样式", "saverAnalogStyle", "screensaver", false)
-                }
-            } else if (!analog && frame.fieldOptions("saverDigitalLayout").isNotEmpty()) {
-                FieldPickerRow(frame, "saverDigitalLayout", "screensaver", "数字排版", !syncing) {
-                    onOpenPicker("数字排版", "saverDigitalLayout", "screensaver", false)
-                }
-            }
-            BridgeToggle("日历", frame.bool("screensaver", "saverCalendar"), !syncing) { model.bridgeApply("screensaver", "saverCalendar", it) }
-            BridgeToggle("农历", frame.bool("screensaver", "saverLunarDate"), !syncing) { model.bridgeApply("screensaver", "saverLunarDate", it) }
-            BridgeToggle("秒", frame.bool("screensaver", "saverSeconds"), !syncing, last = true) { model.bridgeApply("screensaver", "saverSeconds", it) }
-        } else if (saverMode == "flip-clock") {
-            BridgeToggle("翻页显示秒", frame.bool("screensaver", "saverFlipSeconds"), !syncing) { model.bridgeApply("screensaver", "saverFlipSeconds", it) }
-            BridgeToggle("翻页声音", frame.bool("screensaver", "saverFlipSound"), !syncing, last = true) { model.bridgeApply("screensaver", "saverFlipSound", it) }
-        } else {
-            BridgeToggle("视频声音", frame.bool("screensaver", "saverSound"), !syncing,
-                last = true, disabledReason = frame.fieldDisabledReason("saverSound")) { model.bridgeApply("screensaver", "saverSound", it) }
-        }
-    }
-
-    val hasClockPos = showClock && frame.fieldOptions("saverClockPosition").isNotEmpty()
-    val hasWeatherPos = showWeather && frame.fieldOptions("saverWeatherPosition").isNotEmpty()
-    if (hasClockPos || hasWeatherPos) {
-        QtGap(QtSpacing.Section); QtSection("位置"); QtGap(QtSpacing.Text)
-        QtGroup {
-            if (hasClockPos) {
-                FieldPickerRow(frame, "saverClockPosition", "screensaver", "时钟位置", !syncing, last = !hasWeatherPos) {
-                    onOpenPicker("时钟位置", "saverClockPosition", "screensaver", false)
-                }
-            }
-            if (hasWeatherPos) {
-                FieldPickerRow(frame, "saverWeatherPosition", "screensaver", "天气位置", !syncing, last = true) {
-                    onOpenPicker("天气位置", "saverWeatherPosition", "screensaver", false)
-                }
-            }
-        }
+    if (frame.metadata.optJSONObject("actions")?.optBoolean("quick.run") == true) {
+        QtGap()
+        QtButton("电视预览", enabled = !syncing) { model.bridgeApply("quick", "run", "screensaver") }
     }
 }
 
-private val defaultQuickControls = listOf(
-    "desktopSettings", "network", "bluetooth", "keySounds", "source",
-    "wallpaper", "screensaver", "mute", "transfer", "brightness", "volume",
-)
+private fun TvBridgeFrame.mediaName(id: String) = wallpapers().firstOrNull { it.optString("id") == id }?.optString("name")
+
+internal fun TvBridgeFrame.fieldTitle(key: String, fallback: String): String =
+    fieldMeta(key)?.optString("title")?.takeIf(String::isNotBlank) ?: fallback
+
+private fun TvBridgeFrame.optionLabel(domain: String, field: String): String {
+    val value = value(domain, field)
+    return fieldOptions(field).firstOrNull { it.first == value }?.second ?: value?.toString().orEmpty()
+}
+
+@Composable
+private fun SettingsToggle(
+    frame: TvBridgeFrame, model: AssistantViewModel, domain: String, field: String, fallback: String,
+    enabled: Boolean, last: Boolean = false, reason: String? = null,
+) {
+    if (frame.fieldMeta(field) == null || frame.value(domain, field) == null) return
+    BridgeToggle(frame.fieldTitle(field, fallback), frame.bool(domain, field), enabled, last,
+        disabledReason = frame.fieldDisabledReason(field) ?: reason) { model.bridgeApply(domain, field, it) }
+}
+
+@Composable
+private fun SettingsChoice(
+    frame: TvBridgeFrame, domain: String, field: String, fallback: String,
+    enabled: Boolean, open: (String, String, String, Boolean) -> Unit, last: Boolean = false, refresh: Boolean = false,
+) {
+    if (frame.fieldOptions(field).isEmpty()) return
+    val title = frame.fieldTitle(field, fallback)
+    FieldPickerRow(frame, field, domain, title, enabled, last) { open(title, field, domain, refresh) }
+}
 
 @Composable
 private fun QuickControlCategorySection(
@@ -1112,93 +1012,34 @@ private fun QuickControlCategorySection(
 
 @Composable
 private fun FeedbackCategorySection(
-    frame: TvBridgeFrame,
-    model: AssistantViewModel,
+    frame: TvBridgeFrame, model: AssistantViewModel,
     onOpenPicker: (String, String, String, Boolean) -> Unit,
 ) {
     val syncing = model.state.collectAsState().value.tvBridge.syncing
-    val keySounds = frame.bool("feedback", "keySounds")
-    val hasTheme = keySounds && frame.fieldOptions("keySoundTheme").isNotEmpty()
-    QtSection("操作反馈"); QtGap(QtSpacing.Text)
     QtGroup {
-        BridgeToggle("遥控器按键音", keySounds, !syncing, last = !hasTheme) { model.bridgeApply("feedback", "keySounds", it) }
-        if (hasTheme) {
-            FieldPickerRow(frame, "keySoundTheme", "feedback", "按键音色", !syncing, last = true) {
-                onOpenPicker("按键音色", "keySoundTheme", "feedback", false)
-            }
-        }
+        SettingsToggle(frame, model, "feedback", "keySounds", "按键音", !syncing)
+        SettingsChoice(frame, "feedback", "keySoundTheme", "按键音色", !syncing, onOpenPicker, last = true)
     }
 }
 
 @Composable
-private fun Greeting211Subpage(frame: TvBridgeFrame, model: AssistantViewModel, back: () -> Unit, onPickAvatar: () -> Unit) {
+private fun Greeting211Subpage(frame: TvBridgeFrame, model: AssistantViewModel, onPickAvatar: () -> Unit) {
     val syncing = model.state.collectAsState().value.tvBridge.syncing
+    var editGreeting by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable(frame.str("greeting", "greeting")) { mutableStateOf(frame.str("greeting", "greeting")) }
     QtGroup {
-        BridgeToggle("问候语", frame.bool("greeting", "showGreeting", true), !syncing) { model.bridgeApply("greeting", "showGreeting", it) }
-        BridgeToggle("头像", frame.bool("greeting", "showAvatar"), !syncing,
-            last = true, disabledReason = frame.fieldDisabledReason("showAvatar")) { model.bridgeApply("greeting", "showAvatar", it) }
+        SettingsToggle(frame, model, "greeting", "showGreeting", "问候语", !syncing)
+        SettingsToggle(frame, model, "greeting", "showAvatar", "显示头像", !syncing)
+        QtRow("头像", value = if (frame.str("greeting", "avatar").isBlank()) "未设置" else "已设置",
+            enabled = !syncing, onClick = onPickAvatar)
+        QtRow("问候语内容", value = frame.str("greeting", "greeting").takeIf(String::isNotBlank),
+            last = true, enabled = !syncing, onClick = { editGreeting = true })
     }
-    QtGap()
-    QtField("问候语", text, { text = it.take(80) }, frame.str("greeting", "automaticGreeting", "留空按时段自动问候"), framed = true)
-    QtGap()
-    QtButton("保存", enabled = !syncing) { model.bridgeApply("greeting", "greeting", text.trim()) { back() } }
-    QtGap(QtSpacing.Related)
-    QtButton("上传头像", secondary = true, enabled = !syncing, onClick = onPickAvatar)
-}
-
-@Composable
-private fun MovieWall211Subpage(
-    frame: TvBridgeFrame,
-    model: AssistantViewModel,
-    onOpenPicker: (PickerRequest) -> Unit,
-) {
-    val syncing = model.state.collectAsState().value.tvBridge.syncing
-    val mw = frame.domain("movieWall").optJSONObject("movieWall") ?: JSONObject()
-    var provider by rememberSaveable { mutableStateOf(mw.optString("provider", "media").ifBlank { "media" }) }
-    var address by rememberSaveable { mutableStateOf(mw.optString("address", "")) }
-    var username by rememberSaveable { mutableStateOf(mw.optString("username", "")) }
-    var password by rememberSaveable { mutableStateOf("") }
-
-    val statusText = mw.optString("statusMessage", mw.optString("message", ""))
-    if (statusText.isNotBlank()) { QtNotice(statusText); QtGap(QtSpacing.Related) }
-    val synced = mw.optInt("posterCount", mw.optInt("count", 0))
-    val syncErr = mw.optString("error", "")
-    QtGroup {
-        QtRow("当前状态", value = mw.optString("status", "未连接"))
-        QtRow("已同步海报", value = "$synced 张", last = syncErr.isBlank())
-        if (syncErr.isNotBlank()) QtRow("最近提示", detail = syncErr, last = true)
-    }
-    QtGap(QtSpacing.Section); QtSection("海报来源"); QtGap(QtSpacing.Text)
-    val providers = listOf<Pair<Any, String>>("media" to "飞牛 / Emby", "plex" to "Plex", "smb" to "SMB 共享")
-    val providerLabel = providers.firstOrNull { it.first == provider }?.second ?: "飞牛 / Emby"
-    QtGroup {
-        QtRow("服务类型", value = providerLabel, last = true, onClick = {
-            onOpenPicker(PickerRequest("服务类型", providers, provider) { chosen -> provider = chosen.toString() })
-        })
-    }
-    QtGap(QtSpacing.Related)
-    QtField("服务器地址", address, { address = it }, if (provider == "smb") "smb://192.168.0.10/movies" else "http://192.168.0.10:8096", framed = true)
-    QtGap(QtSpacing.Related)
-    if (provider != "plex") {
-        QtField("账号", username, { username = it }, if (provider == "smb") "可留空匿名" else "媒体服务账号", framed = true)
-        QtGap(QtSpacing.Related)
-    }
-    QtField(if (provider == "plex") "Plex 访问令牌" else "密码", password, { password = it }, "输入连接凭据", transformation = PasswordVisualTransformation(), framed = true)
-    QtGap()
-    QtButton("连接并同步海报", enabled = !syncing && address.isNotBlank()) {
-        model.bridgeConnectMovieWall(provider, address.trim(), username.trim(), password)
-    }
-    QtGap(QtSpacing.Related)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-        Box(Modifier.weight(1f)) {
-            QtButton("刷新片库", secondary = true, enabled = !syncing) {
-                if (provider == "smb") model.bridgeApply("movieWall", "syncSmb", "smb", fullRefresh = true)
-                else model.bridgeApply("movieWall", "sync", provider, fullRefresh = true)
-            }
-        }
-        Box(Modifier.weight(1f)) {
-            QtButton("刷新进度", secondary = true, enabled = !syncing) { model.refreshTvBridge(full = true) }
+    if (editGreeting) QtSheet("问候语", "", { editGreeting = false }) {
+        QtField("问候语内容", text, { text = it.take(80) }, frame.str("greeting", "automaticGreeting", "留空按时段自动问候"), framed = true)
+        QtGap()
+        QtButton("保存", enabled = !syncing) {
+            model.bridgeApply("greeting", "greeting", text.trim()) { editGreeting = false }
         }
     }
 }
@@ -1208,6 +1049,8 @@ private fun HomeButtonsSheet(frame: TvBridgeFrame, model: AssistantViewModel, cl
     val syncing = model.state.collectAsState().value.tvBridge.syncing
     val ids = frame.list("buttons", "homeButtons")
     val catalog = frame.homeButtonCatalog()
+    val available = catalog.filter { it.optString("id") !in ids }
+    var replacement by remember { mutableStateOf<String?>(null) }
     QtSheet("首页按钮", "最多 3 个", close) {
         if (ids.isNotEmpty()) {
             QtGroup {
@@ -1219,6 +1062,8 @@ private fun HomeButtonsSheet(frame: TvBridgeFrame, model: AssistantViewModel, cl
                                 val next = ids.toMutableList().apply { val x = removeAt(idx); add(idx - 1, x) }
                                 model.bridgeApply("buttons", "homeButtons", JSONArray(next))
                             })
+                            if (available.isNotEmpty()) Text("替换", fontSize = QtType.Caption.fontSize,
+                                color = LocalPrototypeColors.current.accent, modifier = Modifier.clickable(enabled = !syncing) { replacement = id })
                             Text("移除", fontSize = QtType.Caption.fontSize, color = LocalPrototypeColors.current.danger, modifier = Modifier.clickable(enabled = !syncing) {
                                 model.bridgeApply("buttons", "homeButtons", JSONArray(ids.filter { it != id }))
                             })
@@ -1228,14 +1073,17 @@ private fun HomeButtonsSheet(frame: TvBridgeFrame, model: AssistantViewModel, cl
             }
             QtGap()
         }
-        val available = catalog.filter { it.optString("id") !in ids }
-        if (ids.size < 3 && available.isNotEmpty()) {
-            QtSection("可添加"); QtGap(QtSpacing.Text)
+        val currentReplacement = replacement?.takeIf(ids::contains)
+        if ((ids.size < 3 || currentReplacement != null) && available.isNotEmpty()) {
+            QtSection(if (currentReplacement == null) "添加首页按钮" else "替换首页按钮")
+            QtGap(QtSpacing.Text)
             QtGroup {
                 available.forEachIndexed { idx, item ->
                     val id = item.optString("id")
                     QtRow(item.optString("title", id), icon = Glyph.Plus, last = idx == available.lastIndex, enabled = !syncing, onClick = {
-                        model.bridgeApply("buttons", "homeButtons", JSONArray(ids + id))
+                        val next = if (currentReplacement == null) ids + id
+                            else ids.map { existing -> if (existing == currentReplacement) id else existing }
+                        model.bridgeApply("buttons", "homeButtons", JSONArray(next)) { replacement = null }
                     })
                 }
             }
@@ -1250,7 +1098,7 @@ private fun DockAppsSheet(frame: TvBridgeFrame, model: AssistantViewModel, close
     val limit = frame.int("dock", "dockLimit", 5)
     val all = frame.homeApps()
     val byId = all.associateBy { it.optString("id") }
-    QtSheet("应用编排", "${dockIds.size} / $limit", close) {
+    QtSheet("Dock 应用", "${dockIds.size} / $limit", close) {
         if (dockIds.isNotEmpty()) {
             QtGroup {
                 dockIds.forEachIndexed { idx, id ->
@@ -1261,7 +1109,7 @@ private fun DockAppsSheet(frame: TvBridgeFrame, model: AssistantViewModel, close
                                 val next = dockIds.toMutableList().apply { val x = removeAt(idx); add(idx - 1, x) }
                                 model.bridgeApply("dock", "dockApps", JSONArray(next), fullRefresh = true)
                             })
-                            Text("移出", fontSize = QtType.Caption.fontSize, color = LocalPrototypeColors.current.danger, modifier = Modifier.clickable(enabled = !syncing) {
+                            Text("移除", fontSize = QtType.Caption.fontSize, color = LocalPrototypeColors.current.danger, modifier = Modifier.clickable(enabled = !syncing) {
                                 model.bridgeApply("dock", "dockApps", JSONArray(dockIds.filter { it != id }), fullRefresh = true)
                             })
                         }
@@ -1272,11 +1120,11 @@ private fun DockAppsSheet(frame: TvBridgeFrame, model: AssistantViewModel, close
         }
         val available = all.filter { it.optString("id") !in dockIds }
         if (dockIds.size < limit && available.isNotEmpty()) {
-            QtSection("添加到首页"); QtGap(QtSpacing.Text)
+            QtSection("添加 Dock 应用"); QtGap(QtSpacing.Text)
             QtGroup {
-                available.take(30).forEachIndexed { idx, app ->
+                available.forEachIndexed { idx, app ->
                     val id = app.optString("id")
-                    QtRow(app.optString("name", id), icon = Glyph.Plus, last = idx == minOf(available.size, 30) - 1, enabled = !syncing, onClick = {
+                    QtRow(app.optString("name", id), icon = Glyph.Plus, last = idx == available.lastIndex, enabled = !syncing, onClick = {
                         model.bridgeApply("dock", "dockApps", JSONArray(dockIds + id), fullRefresh = true)
                     })
                 }
@@ -1388,8 +1236,7 @@ private fun QuickResetSheet(model: AssistantViewModel, close: () -> Unit) {
             Box(Modifier.weight(1f)) { QtButton("取消", secondary = true, onClick = close) }
             Box(Modifier.weight(1f)) {
                 QtButton("恢复默认", enabled = !syncing) {
-                    model.bridgeApply("quick", "quickControls", JSONArray(defaultQuickControls), fullRefresh = true)
-                    close()
+                    model.bridgeApply("quick", "reset", true, fullRefresh = true) { close() }
                 }
             }
         }
@@ -1399,7 +1246,11 @@ private fun QuickResetSheet(model: AssistantViewModel, close: () -> Unit) {
 @Composable
 private fun DailyWallpaperSheet(frame: TvBridgeFrame, model: AssistantViewModel, close: () -> Unit) {
     val info = frame.domain("wallpaper").optJSONObject("dailyWallpaper") ?: frame.metadata.optJSONObject("dailyWallpaper") ?: JSONObject()
-    QtSheet(info.optString("title", "今日壁纸"), info.optString("copyright", ""), close) {
+    QtSheet("当前图片详情", info.optString("copyright", ""), close) {
+        info.optString("title").takeIf(String::isNotBlank)?.let { title ->
+            Text(title, color = LocalPrototypeColors.current.ink, fontWeight = FontWeight.SemiBold)
+            QtGap(QtSpacing.Related)
+        }
         BridgeImage("/wallpaper/daily", model, Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(10.dp)),
             revision = frame.dailyImageRevision())
         val desc = info.optString("description", info.optString("summary", ""))
@@ -1448,26 +1299,23 @@ private fun BridgeRangeRow(
     step: Int,
     unit: String,
     last: Boolean = false,
-    choices: List<Int> = emptyList(),
+    divisor: Int = 1,
 ) {
     val c = LocalPrototypeColors.current
     val bridge = model.state.collectAsState().value.tvBridge
     var draft by remember(bridge.session, domain, field) { mutableStateOf<Int?>(null) }
     val local = draft ?: bridge.pendingAdjustments[domain to field] ?: value
-    val discrete = choices.size > 1
-    val position = if (discrete) choices.indices.minBy { kotlin.math.abs(choices[it] - local) } else local
+    val display = if (divisor == 1 || local % divisor == 0) (local / divisor).toString() else (local.toDouble() / divisor).toString()
     Column {
         Column(Modifier.padding(horizontal = QtSpacing.Content, vertical = QtSpacing.Text)) {
             Row {
                 Text(title, Modifier.weight(1f), color = c.ink, fontSize = QtType.Subhead.fontSize, lineHeight = QtType.Subhead.lineHeight)
-                Text("$local$unit", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
+                Text("$display$unit", color = c.muted, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight)
             }
             QtGap(QtSpacing.Text)
-            QtRangeSlider(title, position, if (discrete) 0 else min, if (discrete) choices.lastIndex else max,
-                if (discrete) 1 else step, onChangeFinished = {
-                    draft = null
-                }) {
-                    val next = if (discrete) choices[it] else it
+            QtRangeSlider(title, local.coerceIn(min, max), min, max, step, onChangeFinished = {
+                draft = null
+            }) { next ->
                     if (next != (draft ?: local)) {
                         draft = next
                         model.bridgeAdjust(domain, field, next)

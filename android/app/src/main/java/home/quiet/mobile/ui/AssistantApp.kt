@@ -528,7 +528,8 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                                 })
                             }
                         }
-                        "tv-weather" -> TvWeatherSettingsScreen(state, model, ::go)
+                        "tv-weather", "tv-weather-location", "tv-weather-city", "tv-weather-sources" ->
+                            TvWeatherSettingsScreen(state, model, ::go, section = route, back = ::back)
                         "tv-backup" -> TvBackupScreen(state, model, ::go)
                         "tv-inputs" -> TvInputsAndBootScreen(state, model, ::go)
                         "tv-memos" -> TvMemosScreen(state, model, ::go)
@@ -718,6 +719,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
 
     QtGap(QtSpacing.Section); QtSection("电视模块"); QtGap(QtSpacing.Text)
     QtGroup {
+        QtRow("快捷控制", icon = Glyph.Tools, onClick = { go("personal-section-quick") })
         QtRow("儿童模式", value = if (frame?.bool("child", "childEnabled") == true) "已开启" else null, icon = Glyph.Child, color = QtTint.Orange, onClick = { go("personal-child") })
         QtRow("天气与定位", value = weatherVal, icon = Glyph.Sun, color = QtTint.Blue, onClick = { go("tv-weather") })
         QtRow("备忘录", value = if (memoCount > 0) "$memoCount 条" else null, icon = Glyph.Record, color = QtTint.Green, onClick = { go("tv-memos") })
@@ -755,7 +757,9 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     }
 }
 internal fun pageTitle(route: String) = personalCategories.firstOrNull { route == "personal-section-${it.first}" }?.second ?: mapOf("files" to "文件", "assistant-support" to "助手更新与反馈", "appearance" to "外观", "general-components" to "动态天气资源", "general-remote" to "组网组件", "connect" to "连接电视", "authorize" to "连接进度", "device" to "设备信息", "app-detail" to "应用详情", "file-detail" to "文件详情", "file-transfers" to "传输记录",
-    "personal-child" to "儿童模式", "personal-wallpaper" to "壁纸", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "问候语与头像", "personal-moviewall" to "影视墙设置", "personal-icons" to "一键换图标", "app-icon-picker" to "更换图标", "tv-weather" to "天气设置", "tv-backup" to "桌面备份与恢复", "tv-inputs" to "启动与信号源", "tv-memos" to "电视备忘录", "tv-update" to "电视软件更新与诊断", "adb" to "ADB 与守护", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
+    "personal-child" to "儿童模式", "personal-wallpaper" to "桌面背景", "personal-wallpaper-media" to "壁纸素材", "personal-saver-media" to "屏保素材",
+    "personal-home-background" to "首页背景", "personal-second-background" to "第二屏背景", "personal-section-quick" to "快捷控制", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "问候语与头像", "personal-moviewall" to "电影海报来源", "personal-moviewall-feiniu" to "媒体服务器",
+    "personal-moviewall-plex" to "Plex", "personal-moviewall-smb" to "NAS 共享文件夹（SMB）", "personal-icons" to "一键换图标", "app-icon-picker" to "更换图标", "tv-weather" to "天气设置", "tv-weather-location" to "天气位置", "tv-weather-city" to "手动选择位置", "tv-weather-sources" to "来源与服务", "tv-backup" to "桌面备份与恢复", "tv-inputs" to "启动与信号源", "tv-memos" to "电视备忘录", "tv-update" to "电视软件更新与诊断", "adb" to "ADB 与守护", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
     "app-recommendations" to "停用建议", "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
 internal fun recordObject(record: TaskEntry): String? {
