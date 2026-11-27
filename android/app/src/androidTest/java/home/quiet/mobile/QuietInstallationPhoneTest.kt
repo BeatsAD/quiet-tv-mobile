@@ -28,7 +28,7 @@ class QuietInstallationPhoneTest {
     private val receipt=InstallationReceipt(device.key,0,device.fingerprintHash,"home.quiet.tv",296,"1.3.6",listOf("a".repeat(64)),"b".repeat(64),0,"home.quiet.tv/.HomeActivity",42,1)
     private fun installed(before:AssistantState)=before.copy(device=device,connectionStatus=ConnectionStatus.Connected,installRead=true,
         installation=receipt,setup=DesktopSetup(device.key,receipt.packageName,296,"ui-only",null,receipt.component,null,false))
-    private fun openUpdate() = ui.onNode(hasText("更新 QuietTV") and hasClickAction()).performScrollTo().performClick()
+    private fun openUpdateProgress() = ui.onNodeWithText("查看更新进度").performScrollTo().performClick()
     private fun openConfiguration() {
         ui.onNodeWithText("我的").performClick()
         ui.onNode(hasText("配置 QuietTV") and hasClickAction()).performScrollTo().performClick()
@@ -136,19 +136,75 @@ class QuietInstallationPhoneTest {
             ui.onNodeWithText("打开 QuietTV").assertDoesNotExist()
         } finally { ui.runOnUiThread { flow.value = before } }
     }
+    @Test fun updateSheetShowsEachResultWithoutRepeatingTheTarget() {
+        val flow = flow()
+        val before = flow.value
+        val baseline = QuietTvUpdate(device, QuietTvUpdatePhase.Checking, receipt.versionName)
+        val apk = ApkArtifact("update-ui", "/unused-update.apk", "QuietTV.apk", receipt.packageName, "QuietTV",
+            "1.3.7", 297, 21, 28, emptyList(), receipt.signers, 1024, "c".repeat(64), 31, listOf(receipt.component!!), false)
+        val existing = PackageState(receipt.packageName, true, false, 296, "1.3.6", 0, false, listOf("/data/app/tv.apk"))
+        val plan = InstallPlan(apk, device.key, 0, existing, receipt.signers, null, false, 100000000,
+            emptyList(), System.currentTimeMillis(), InstallPurpose.QUIET_TV)
+        try {
+            ui.runOnUiThread { flow.value = installed(before).copy(quietTvUpdate = baseline) }
+            openUpdateProgress()
+            ui.onNodeWithText("软件更新").assertIsDisplayed()
+            ui.onNodeWithText("正在检查更新").assertIsDisplayed()
+            ui.onNodeWithText("目标电视", substring = true).assertDoesNotExist()
+            capture("update-checking.png")
+            ui.runOnUiThread { flow.value = flow.value.copy(quietTvUpdate = baseline.copy(phase = QuietTvUpdatePhase.Ready), installPlan = plan) }
+            ui.onNodeWithText("当前版本").assertIsDisplayed()
+            ui.onNodeWithText("1.3.7").assertIsDisplayed()
+            ui.onNodeWithText("确认更新").assertIsEnabled()
+            ui.onNodeWithText("目标电视", substring = true).assertDoesNotExist()
+            capture("update-confirmation.png")
+            ui.runOnUiThread { flow.value = flow.value.copy(quietTvUpdate = baseline.copy(phase = QuietTvUpdatePhase.Updating),
+                busy = true, activeTask = "INSTALL_APK", phase = "正在传输安装包", progress = TransferProgress(64, 100)) }
+            ui.onNodeWithText("64%").assertIsDisplayed()
+            ui.onNodeWithText("收起").performClick()
+            ui.onNodeWithText("查看更新进度").performClick()
+            ui.onNodeWithText("软件更新").assertIsDisplayed()
+            ui.onNodeWithText("64%").assertIsDisplayed()
+            capture("update-transfer.png")
+            ui.runOnUiThread { flow.value = flow.value.copy(quietTvUpdate = baseline.copy(phase = QuietTvUpdatePhase.Pending),
+                device = null, selectedDevice = null, busy = false, activeTask = null, connectionStatus = ConnectionStatus.Pending) }
+            ui.onNode(hasText("重新连接并核对") and hasAnyAncestor(hasTestTag("sheet-footer"))).assertIsEnabled()
+            ui.onNodeWithText("确认更新").assertDoesNotExist()
+            ui.onNodeWithText("目标电视", substring = true).assertDoesNotExist()
+            capture("update-pending.png")
+            ui.runOnUiThread { flow.value = installed(before).copy(quietTvUpdate = baseline.copy(phase = QuietTvUpdatePhase.Complete, version = "1.3.7"),
+                installation = receipt.copy(versionCode = 297, versionName = "1.3.7")) }
+            ui.onNodeWithText("更新完成").assertIsDisplayed()
+            ui.onNode(hasText("版本 1.3.7") and hasAnyAncestor(hasTestTag("sheet-scroll-body")), useUnmergedTree = true).assertIsDisplayed()
+            capture("update-completion.png")
+            ui.onNodeWithText("完成").performClick()
+            ui.onNodeWithText("软件更新").assertDoesNotExist()
+            ui.onNodeWithText("版本 1.3.7").assertIsDisplayed()
+        } finally { ui.runOnUiThread { flow.value = before } }
+    }
+
     @Test fun failedUpdateKeepsLocalApkFallbackAndExistingInstallation() {
         val flow = flow()
         val before = flow.value
+        val update = QuietTvUpdate(device, QuietTvUpdatePhase.Checking, receipt.versionName)
         try {
-            ui.runOnUiThread { flow.value = installed(before) }
-            openUpdate()
-            ui.runOnUiThread { flow.value = flow.value.copy(error = "安装包来源超时，可重试或选择本地 APK。电视连接保留。") }
-            ui.onNodeWithText("选择本地 APK").performScrollTo().assertIsEnabled()
-            ui.onNodeWithText("检查更新").performScrollTo().assertIsEnabled()
+            ui.runOnUiThread { flow.value = installed(before).copy(quietTvUpdate = update) }
+            openUpdateProgress()
+            ui.runOnUiThread { flow.value = flow.value.copy(quietTvUpdate = update.copy(phase = QuietTvUpdatePhase.CheckFailed,
+                message = "安装包来源超时，可重试或选择本地 APK。电视连接保留。")) }
+            ui.onNodeWithText("无法检查更新").assertIsDisplayed()
+            ui.onNodeWithText("选择本地 APK").assertIsEnabled()
+            ui.onNodeWithText("重试").assertIsEnabled()
+            ui.onNodeWithText("目标电视", substring = true).assertDoesNotExist()
             assertEquals(receipt, flow.value.installation)
             assertEquals(before.records, flow.value.records)
-            ui.onNodeWithText("取消").performScrollTo().performClick()
-            ui.onNodeWithText("版本 1.3.6").assertExists()
+            capture("update-check-failed.png")
+            ui.runOnUiThread { flow.value = flow.value.copy(quietTvUpdate = update.copy(phase = QuietTvUpdatePhase.AheadOfRelease)) }
+            ui.onNodeWithText("当前版本高于发布版").assertIsDisplayed()
+            ui.onNodeWithText("选择本地 APK").assertIsEnabled()
+            ui.onNodeWithText("确认更新").assertDoesNotExist()
+            capture("update-ahead.png")
+            ui.onNodeWithText("完成").performClick()
         } finally { ui.runOnUiThread { flow.value = before } }
     }
     @Test fun pendingWritesKeepUpdateAndConfigurationActionsBlocked() {

@@ -116,6 +116,7 @@ data class AssistantState(
     val desktopService: DesktopServiceStatus? = null,
     val tvGuard: TvGuardStatus? = null,
     val selectedRelease: ReleaseArtifact? = null,
+    val quietTvUpdate: QuietTvUpdate? = null,
     val retainedFunctions: Set<RetainedFunction> = RetainedFunction.entries.toSet(),
     val recommendationProfile: FirmwareProfile? = null,
     val mobileUpdate: MobileUpdateState = MobileUpdateState(),
@@ -143,6 +144,10 @@ data class AssistantState(
     val appRecommendations get() = apps.map { a -> AppRecommendations.evaluate(RecommendationInput(a.packageName,a.system,a.versionCode,a.enabled),recommendationProfile,retainedFunctions,
         appDetails?.takeIf { it.deviceKey==device?.key && it.user==device?.user }) }
     fun deviceLabel(key: String, fallback: String): String = deviceNames[key]?.takeIf { it.isNotBlank() } ?: fallback
+    val currentQuietTvUpdate get() = quietTvUpdate?.takeIf { update ->
+        device?.let(update::matches)
+            ?: (selectedDevice?.let { it.identityKey == update.target.key && it.androidUser.toIntOrNull() == update.target.user } != false)
+    }
     val currentPower get() = screenPower.takeIf { device != null }
     val targetName: String get() = device?.let { deviceLabel(it.key, it.model) }
         ?: selectedDevice?.let { deviceLabel(it.identityKey, it.model) } ?: "尚未连接电视"
@@ -277,7 +282,7 @@ class AssistantViewModel internal constructor(application: Application, private 
         if (mutable.value.device?.key == key && key != null) { after(); return }
         val previous = mutable.value.selectedDevice?.identityKey ?: mutable.value.device?.key
         val draft = mutable.value.preferences.let { it.copy(personalDirty = it.personalDirty || pendingPersonal != null) }
-        mutable.update { it.copy(deviceListBusy = true) }
+        mutable.update { it.copy(deviceListBusy = true, quietTvUpdate = null) }
         disconnect()
         personalDraftJob?.cancel(); previewJob?.cancel(); pendingPersonal = null; stopAi()
         viewModelScope.launch {
@@ -1973,26 +1978,63 @@ class AssistantViewModel internal constructor(application: Application, private 
         return execute("PREPARE_INSTALL", "正在读取手机安装包",
             summary = "安装包已核对，等待确认",
             work = { session, device, task ->
-                val artifact = try {
-                    importPhoneApk(uri, name, task::checkActive)
-                } catch (e: IOException) {
-                    throw TaskPreconditionException(errorMessage(e))
-                } catch (e: IllegalArgumentException) {
-                    throw TaskPreconditionException(errorMessage(e))
-                } catch (e: SecurityException) {
-                    throw TaskPreconditionException("无法读取所选 APK，请重新选择文件")
-                }
-                task.checkActive()
-                mutable.update { it.copy(phase = "正在核对安装条件") }
-                try {
-                    buildInstallPlan(session, device, artifact, task::checkActive)
-                } catch (e: ApkValidationException) {
-                    throw TaskPreconditionException(errorMessage(e))
-                } catch (e: IllegalArgumentException) {
-                    throw TaskPreconditionException(errorMessage(e))
-                }
+                phoneInstallPlan(session, device, task, uri, name, InstallPurpose.GENERAL)
             }, apply = { plan -> mutable.update { it.copy(phoneAppInstallPlan = plan) } }) != null
     }
+
+    private fun phoneInstallPlan(
+        session: AdbClient, device: DeviceSnapshot, task: TaskExecution, uri: Uri, name: String,
+        purpose: InstallPurpose,
+    ): InstallPlan {
+        val artifact = try {
+            importPhoneApk(uri, name, task::checkActive)
+        } catch (e: IOException) {
+            throw TaskPreconditionException(errorMessage(e))
+        } catch (e: IllegalArgumentException) {
+            throw TaskPreconditionException(errorMessage(e))
+        } catch (_: SecurityException) {
+            throw TaskPreconditionException("无法读取所选 APK，请重新选择文件")
+        }
+        task.checkActive()
+        mutable.update { it.copy(phase = "正在核对安装条件") }
+        return try {
+            buildInstallPlan(session, device, artifact, task::checkActive, purpose)
+        } catch (e: ApkValidationException) {
+            throw TaskPreconditionException(errorMessage(e))
+        } catch (e: IllegalArgumentException) {
+            throw TaskPreconditionException(errorMessage(e))
+        }
+    }
+
+    fun prepareQuietTvUpdateApk(uri: Uri, name: String, selection: ApkSelection) {
+        val current = mutable.value
+        val existing = current.currentQuietTvUpdate ?: return
+        val device = current.device ?: return
+        if (!existing.matches(device) || selection.purpose != InstallPurpose.QUIET_TV ||
+            !selection.matches(current) || !current.ready || client == null || current.hasPendingDesktopWrite()) return
+        val update = existing.copy(phase = QuietTvUpdatePhase.ReadingApk, message = null)
+        mutable.update { it.copy(quietTvUpdate = update, installPlan = null, artifact = null, selectedRelease = null) }
+        execute(
+            "PREPARE_INSTALL", "正在校验本地 APK", summary = "本地安装包已核对，等待确认",
+            work = { s, d, c ->
+                phoneInstallPlan(s, d, c, uri, name, InstallPurpose.QUIET_TV).also {
+                    if (!it.isQuietTvUpdate) throw TaskPreconditionException("请选择高于当前版本的 QuietTV 安装包")
+                }
+            },
+            apply = { plan ->
+                mutable.update { if (it.quietTvUpdate !== update) it else it.copy(
+                    quietTvUpdate = update.copy(phase = QuietTvUpdatePhase.Ready, version = plan.existing?.versionName),
+                    artifact = plan.artifact, artifactPurpose = plan.purpose, installPlan = plan, homeSupported = plan.homeSupported,
+                ) }
+            },
+            settle = { state, _ -> updateFailure(state, update, QuietTvUpdatePhase.InvalidApk) },
+        )
+    }
+
+    private fun updateFailure(state: AssistantState, expected: QuietTvUpdate, phase: QuietTvUpdatePhase): AssistantState =
+        if (state.quietTvUpdate !== expected) state else state.copy(
+            quietTvUpdate = expected.copy(phase = phase, message = state.error),
+        )
 
     fun dismissPhoneAppInstall() {
         mutable.update { it.copy(phoneAppInstallPlan = null) }
@@ -2052,7 +2094,13 @@ class AssistantViewModel internal constructor(application: Application, private 
             is SocketTimeoutException -> "安装包来源超时，可重试或选择本地 APK。电视连接保留。"
             else -> "安装包获取失败，请检查网络与手机空间，或选择本地 APK。电视连接保留。"
         })}
-    private fun recommendedPlan(s:AdbClient,d:DeviceSnapshot,c:TaskExecution,updateOnly:Boolean = false):InstallPlan {
+    private data class InstallRecommendation(
+        val plan: InstallPlan?,
+        val status: ReleaseStatus,
+        val version: String? = null,
+    )
+
+    private fun recommendedPlan(s:AdbClient,d:DeviceSnapshot,c:TaskExecution,updateOnly:Boolean = false):InstallRecommendation {
         if(dao.pendingDesktopWrites(d.key,d.user).isNotEmpty())throw TaskPreconditionException("存在结果未知的写入，请先核对安装与桌面")
         val revision=dao.item("catalog:revision")?.json?.toLongOrNull() ?: 12L
         val repository=ReleaseRepository(app)
@@ -2068,6 +2116,9 @@ class AssistantViewModel internal constructor(application: Application, private 
         saveDocument("catalog:revision","CATALOG",catalog.revision.toString())
         val installed=existing?.let{installedArtifact(s,it,d,c::checkActive)}
         val decision=catalog.select(d.api,s.supportedAbis(),installed)
+        if (updateOnly && decision.status in setOf(ReleaseStatus.CURRENT, ReleaseStatus.NEWER_LOCAL)) {
+            return InstallRecommendation(null, decision.status, installed?.versionName)
+        }
         val selected=decision.artifact ?: throw TaskPreconditionException(decision.message)
         mutable.update { if (it.device === d) it.copy(selectedRelease = selected) else it }
         val artifact=fromInstallSource {
@@ -2078,13 +2129,41 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         }
         saveDocument("artifact:${artifact.id}","ARTIFACT",artifact.json())
-        return buildInstallPlan(s,d,artifact,c::checkActive,InstallPurpose.QUIET_TV)
+        return InstallRecommendation(buildInstallPlan(s,d,artifact,c::checkActive,InstallPurpose.QUIET_TV), decision.status, installed?.versionName)
     }
     fun prepareRecommended(updateOnly: Boolean = false): Job? {
-        if(mutable.value.busy)return null
-        mutable.update{it.copy(artifact=null,installPlan=null,selectedRelease=null)}
-        return execute("DOWNLOAD_QUIETTV",if(updateOnly) "检查 QuietTV 更新" else "获取 QuietTV 适配安装包",summary="官方签名清单、文件摘要和安装条件已核对  尚未安装",
-        work={s,d,c->recommendedPlan(s,d,c,updateOnly)},apply={plan->mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
+        val current = mutable.value
+        val device = current.device ?: return null
+        if (current.busy || current.deviceListBusy || !current.ready || client == null) return null
+        val update = if (updateOnly) QuietTvUpdate(device, QuietTvUpdatePhase.Checking,
+            current.installation?.takeIf { it.belongsTo(device) }?.versionName) else null
+        mutable.update { it.copy(artifact = null, installPlan = null, selectedRelease = null,
+            quietTvUpdate = update ?: it.quietTvUpdate) }
+        return execute(
+            "DOWNLOAD_QUIETTV", if (updateOnly) "检查 QuietTV 更新" else "获取 QuietTV 适配安装包",
+            summary = if (updateOnly) "已核对发布清单和当前版本" else "官方签名清单、文件摘要和安装条件已核对  尚未安装",
+            work = { s, d, c -> recommendedPlan(s, d, c, updateOnly) },
+            apply = { result ->
+                mutable.update {
+                    val next = if (update == null || it.quietTvUpdate !== update) it.quietTvUpdate else update.copy(
+                        version = result.version ?: update.version,
+                        phase = when (result.status) {
+                            ReleaseStatus.CURRENT -> QuietTvUpdatePhase.Current
+                            ReleaseStatus.NEWER_LOCAL -> QuietTvUpdatePhase.AheadOfRelease
+                            else -> QuietTvUpdatePhase.Ready
+                        },
+                    )
+                    val plan = result.plan
+                    it.copy(quietTvUpdate = next, artifact = plan?.artifact, installPlan = plan,
+                        artifactPurpose = plan?.purpose ?: it.artifactPurpose, homeSupported = plan?.homeSupported ?: it.homeSupported)
+                }
+            },
+            settle = update?.let { expected -> { state, _ -> updateFailure(state, expected, QuietTvUpdatePhase.CheckFailed) } },
+        )
+    }
+
+    fun dismissQuietTvUpdate() {
+        mutable.update { if (it.quietTvUpdate?.phase == QuietTvUpdatePhase.Complete) it.copy(quietTvUpdate = null) else it }
     }
     fun prepareHomeInstallation() = execute("PREPARE_HOME","核对并准备安装",summary="首页安装条件已读取  安装与桌面写入仍需确认",
         work={s,d,c->
@@ -2092,11 +2171,14 @@ class AssistantViewModel internal constructor(application: Application, private 
             // Keep the successful read if downloading fails afterwards.
             c.checkActive()
             mutable.update{if(it.device===d)it.copy(setup=result.first,installRead=true,homeSupported=result.second,installPlan=null,artifact=null) else it}
-            if(result.first==null && dao.pendingDesktopWrites(d.key,d.user).isEmpty()) recommendedPlan(s,d,c) else null
+            if(result.first==null && dao.pendingDesktopWrites(d.key,d.user).isEmpty()) recommendedPlan(s,d,c).plan else null
         },apply={plan->if(plan!=null)mutable.update{it.copy(artifact=plan.artifact,artifactPurpose=plan.purpose,installPlan=plan,homeSupported=plan.homeSupported)}})
     fun installPrepared(updateOnly: Boolean = false) {
         val plan = mutable.value.installPlan ?: return
-        startInstallation(plan, updateOnly)
+        val update = if (updateOnly) mutable.value.currentQuietTvUpdate?.takeIf { it.phase == QuietTvUpdatePhase.Ready } ?: return else null
+        if (!startInstallation(plan, updateOnly) && update != null) {
+            mutable.update { updateFailure(it, update, QuietTvUpdatePhase.InstallFailed) }
+        }
     }
 
     fun installPhoneApp(plan: InstallPlan): Boolean =
@@ -2121,9 +2203,16 @@ class AssistantViewModel internal constructor(application: Application, private 
             ) }
             return false
         }
+        val update = if (updateOnly) current.currentQuietTvUpdate?.takeIf { it.matches(device) }
+            ?.copy(phase = QuietTvUpdatePhase.Updating, message = null) ?: return false else null
+        if (update != null) {
+            if (!current.ready || current.busy || current.deviceListBusy || client == null || !device.uniqueIdentity) return false
+            mutable.update { it.copy(quietTvUpdate = update) }
+        }
         val openAfterInstall = plan.purpose == InstallPurpose.QUIET_TV && plan.existing?.installed != true
         return execute("INSTALL_APK", "安装并读回应用", write = true, summary = "系统安装成功  包名、版本与签名已读回  未清除旧版数据",
             afterSuccess = if (openAfterInstall) ({ openQuietTv()?.join() }) else null,
+            settle = update?.let { expected -> { state, task -> settleQuietTvInstallation(state, expected, task) } },
             work = { s, d, c ->
                 val fresh = buildInstallPlan(s, d, plan.artifact, c::checkActive, plan.purpose)
                 require(fresh.existing?.json() == plan.existing?.json() && fresh.existingSigners == plan.existingSigners && sameHome(fresh.originalHome,plan.originalHome)) { "安装前状态已变化，请重新确认计划" }
@@ -2163,6 +2252,42 @@ class AssistantViewModel internal constructor(application: Application, private 
                     childLink=if(setup!=null)ChildLink(message="QuietTV 已更新，请重新核对儿童模式连接") else it.childLink,personalLink = if (setup != null) PersonalLink(message = "QuietTV 已更新，请重新核对设置服务") else it.personalLink) }
             }) != null
     }
+    private fun settleQuietTvInstallation(state: AssistantState, update: QuietTvUpdate, task: TaskEntry?): AssistantState {
+        if (state.quietTvUpdate !== update) return state
+        val receipt = state.installation?.takeIf { receipt -> state.device?.let { update.matches(it) && receipt.belongsTo(it) } == true }
+        val verified = task?.state == "COMPLETED" && receipt != null &&
+            task.target == "${receipt.packageName}  ${receipt.sha256}" &&
+            task.expected == "versionCode=${receipt.versionCode}  signer=${receipt.signers.joinToString(",")}"
+        val next = when {
+            verified -> update.copy(phase = QuietTvUpdatePhase.Complete, version = receipt?.versionName, message = null)
+            task != null && (task.executionSnapshot().needsReadback || task.state == "COMPLETED" && state.device == null) ->
+                update.copy(phase = QuietTvUpdatePhase.Pending, installTaskId = task.id, message = null)
+            update.phase == QuietTvUpdatePhase.Reconciling && task == null -> update.copy(phase = QuietTvUpdatePhase.Pending, message = null)
+            else -> update.copy(phase = QuietTvUpdatePhase.InstallFailed, message = state.error)
+        }
+        return state.copy(quietTvUpdate = next)
+    }
+
+    fun reconcileQuietTvUpdate() {
+        val state = mutable.value
+        val update = state.currentQuietTvUpdate?.takeIf { it.phase == QuietTvUpdatePhase.Pending } ?: return
+        val target = state.device?.takeIf(update::matches) ?: return
+        if (!state.ready || state.busy || state.deviceListBusy || client == null || update.installTaskId == null) return
+        val reading = update.copy(phase = QuietTvUpdatePhase.Reconciling)
+        mutable.update { it.copy(quietTvUpdate = reading) }
+        execute(
+            "READ_SETUP", "正在核对更新结果", summary = "已读取当前用户的安装与桌面  未重发未知写入",
+            work = { s, d, c -> readDesktopSetup(s, d, c) },
+            apply = { (setup, supported) ->
+                mutable.update { if (it.device === target) it.copy(setup = setup, homeSupported = supported, installRead = true) else it }
+            },
+            settle = { current, _ ->
+                val recorded = current.records.firstOrNull { it.id == reading.installTaskId }
+                settleQuietTvInstallation(current, reading, recorded)
+            },
+        )
+    }
+
     fun openQuietTv(): Job? {
         val receipt=mutable.value.installation ?: return null
         if(mutable.value.hasPendingDesktopWrite() || !receipt.canOpen)return null
@@ -2408,6 +2533,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     }
     private fun <T> execute(kind: String, title: String, write: Boolean = false,
         summary: String, afterSuccess: (suspend () -> Unit)? = null,
+        settle: ((AssistantState, TaskEntry?) -> AssistantState)? = null,
         work: (AdbClient, DeviceSnapshot, TaskExecution) -> T, apply: (T) -> Unit = {}): Job? {
         val device = mutable.value.device ?: return null
         val session = client ?: return null
@@ -2491,12 +2617,15 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val target = mutable.value.let { it.outcomeDeviceKey to it.outcomeUser }
                     val evidence = target.first?.let { key -> target.second?.let { user -> outcomeStore.load(key, user) } }
                     val performance = target.first?.let { key -> target.second?.let { user -> performanceStore.load(key,user) } }
-                    mutable.update { it.copy(records = records,pendingDesktopTasks=if(it.device==null || it.device.key==device.key)pending else it.pendingDesktopTasks,
+                    mutable.update {
+                        val snapshot = it.copy(records = records,pendingDesktopTasks=if(it.device==null || it.device.key==device.key)pending else it.pendingDesktopTasks,
                         appChanges = changes.changes, appChangesIncomplete = changes.incomplete,
                         appOutcomeEvidence = if (it.outcomeDeviceKey == target.first && it.outcomeUser == target.second) evidence else it.appOutcomeEvidence,
                         performanceReport = if (it.outcomeDeviceKey == target.first && it.outcomeUser == target.second) performance else it.performanceReport,
                         performanceProgress = if(kind=="MEASURE_PERFORMANCE" && it.performanceProgress?.reportId==performance?.id) null else it.performanceProgress,
-                        connectionStatus = if (sent && !finished && it.device == null && it.connectionStatus in setOf(ConnectionStatus.Disconnected, ConnectionStatus.Interrupted)) ConnectionStatus.Pending else it.connectionStatus) }
+                        connectionStatus = if (sent && !finished && it.device == null && it.connectionStatus in setOf(ConnectionStatus.Disconnected, ConnectionStatus.Interrupted)) ConnectionStatus.Pending else it.connectionStatus)
+                        settle?.invoke(snapshot, records.firstOrNull { task -> task.id == id }) ?: snapshot
+                    }
                 }
                 if(agent!=null && id!=null)viewModelScope.launch { finishAgentNative(agent,id!!) }
             }

@@ -192,14 +192,17 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     }
     var apkSelectionData by rememberSaveable { mutableStateOf<String?>(null) }
     var pickingForAppList by rememberSaveable { mutableStateOf(false) }
+    var pickingForQuietTvUpdate by rememberSaveable { mutableStateOf(false) }
     var phoneInstallSubmitted by rememberSaveable { mutableStateOf(false) }
     val apkDocument = remember { ActivityResultContracts.OpenDocument() }
     val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uri = apkDocument.parseResult(result.resultCode, result.data)
         val selection = apkSelectionData?.let { runCatching { ApkSelection.parse(it) }.getOrNull() }
         val fromAppList = pickingForAppList
+        val fromQuietTvUpdate = pickingForQuietTvUpdate
         apkSelectionData = null
         pickingForAppList = false
+        pickingForQuietTvUpdate = false
         if (uri != null && selection != null) scope.launch {
             val name = withContext(Dispatchers.IO) { runCatching {
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
@@ -209,6 +212,8 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                     if (model.preparePhoneAppInstall(uri, name, selection)) sheet = "app-install"
                     else notice = "电视连接或任务已变化，请重新选择 APK。"
                 }
+            } else if (fromQuietTvUpdate) {
+                if (sheet == "home-update") model.prepareQuietTvUpdateApk(uri, name, selection)
             } else model.chooseApk(uri, name, selection)
         }
     }
@@ -216,6 +221,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         if (apkSelectionData != null || model.state.value.busy || model.state.value.deviceListBusy) return
         apkSelectionData = model.apkSelection(purpose).json()
         pickingForAppList = forAppList
+        pickingForQuietTvUpdate = sheet == "home-update" && purpose == InstallPurpose.QUIET_TV
         try {
             val intent = apkDocument.createIntent(context, arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
             if (forAppList) intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true)
@@ -223,6 +229,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         } catch (_: android.content.ActivityNotFoundException) {
             apkSelectionData = null
             pickingForAppList = false
+            pickingForQuietTvUpdate = false
             notice = "手机没有可用的系统文件选择器。"
         }
     }
@@ -252,7 +259,25 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             model.readInstallation()
         }
     }
+    fun openQuietTvUpdate() {
+        val phase = model.state.value.currentQuietTvUpdate?.phase
+        if (phase?.inProgress == true || phase in setOf(QuietTvUpdatePhase.Pending, QuietTvUpdatePhase.Complete) ||
+            model.prepareRecommended(updateOnly = true) != null) sheet = "home-update"
+    }
+    fun reconnectForQuietTvUpdate() {
+        val update = model.state.value.currentQuietTvUpdate ?: return
+        go("connect")
+        host = update.target.endpoint.host
+        port = update.target.endpoint.port.toString()
+        auto = false
+        returnControl = "home-update"
+    }
     fun homeAction() {
+        val update = state.currentQuietTvUpdate
+        if (update != null && (update.phase.inProgress || update.phase == QuietTvUpdatePhase.Pending)) {
+            sheet = "home-update"
+            return
+        }
         if (state.busy) { sheet = if (state.device == null && state.connectionStatus.inProgress) "home-authorize" else "home-progress"; return }
         if (state.device == null) { go("connect"); return }
         go("home")
@@ -349,7 +374,17 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
             returnControl = null
             if (flowVisible && route == source && requestedControl != null) {
                 sheet = requestedControl
-                if (requestedControl == "home-configure") model.readInstallation()
+                when (requestedControl) {
+                    "home-configure" -> model.readInstallation()
+                    "home-update" -> {
+                        val update = state.currentQuietTvUpdate
+                        if (update == null) {
+                            sheet = null
+                            model.readInstallation()
+                        } else if (update.phase == QuietTvUpdatePhase.Pending) model.reconcileQuietTvUpdate()
+                        else model.prepareRecommended(updateOnly = true)
+                    }
+                }
                 return@LaunchedEffect
             }
             if (source == "performance") { if(flowVisible)sheet="performance"; return@LaunchedEffect }
@@ -542,7 +577,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                             },
                             openOutcomes = { sheet = "home-outcomes" },
                             observeAds = { sheet = "home-ad-observations" },
-                            updateQuietTv = { sheet = "home-update"; model.prepareRecommended(updateOnly = true) },
+                            updateQuietTv = ::openQuietTvUpdate,
                             viewVerification = { sheet = "home-verify" },
                         )
                         "connect" -> connectionContent()
@@ -620,18 +655,19 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "remote-control" -> RemoteControlScreen(state, model, { go("connect") }) { go("screenshot"); model.screenshot() }
                         "screenshot" -> ScreenshotScreen(state, model) { go("connect") }
                     }
-                    state.error?.takeIf { sheet == null && route == errorPage && route !in setOf("connect", "authorize", "appearance", "about") }?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
+                    state.error?.takeIf { it != state.currentQuietTvUpdate?.message && sheet == null && route == errorPage && route !in setOf("connect", "authorize", "appearance", "about") }?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
                         fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, modifier = Modifier.padding(top = QtSpacing.Related).semantics { liveRegion = LiveRegionMode.Polite }) }
                 }
             }
         }
         }
         val transfer = state.activeTask in setOf("PUSH_FILE", "PULL_FILE", "EXPORT_APK")
-        if (state.busy && (transfer || state.activeTask in installTasks) && sheet == null) {
+        val updateInProgress = state.currentQuietTvUpdate?.phase?.inProgress == true
+        if (state.busy && (transfer || state.activeTask in installTasks && !(route == "home" && updateInProgress)) && sheet == null) {
             Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp)) {
                 Button(shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = c.accent), onClick = {
                     if (transfer) { if (route != "file-transfers") go("file-transfers") }
-                    else sheet = "home-progress"
+                    else sheet = if (updateInProgress) "home-update" else "home-progress"
                 }) {
                     val percent = state.progress?.takeIf { it.total > 0 }?.let { "  ${(it.fraction * 100).toInt()}%" }.orEmpty()
                     Text(state.phase.ifBlank { "查看进度" } + percent, style = QtType.Footnote, maxLines = 2)
@@ -661,8 +697,20 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                 }
             }
         }
+        if (sheet == "home-update") {
+            val update = state.currentQuietTvUpdate
+            if (update != null) QuietTvUpdateSheet(
+                state, update,
+                close = { sheet = null; model.dismissQuietTvUpdate() },
+                check = { if (state.device == null) reconnectForQuietTvUpdate() else model.prepareRecommended(updateOnly = true) },
+                pick = { openApkPicker(InstallPurpose.QUIET_TV) },
+                confirm = { model.installPrepared(updateOnly = true) },
+                reconcile = { if (state.device == null) reconnectForQuietTvUpdate() else model.reconcileQuietTvUpdate() },
+                openPerformance = ::openPerformance,
+            ) else LaunchedEffect(state.ready) { if (state.ready) sheet = null }
+        }
         InstallSheets(sheet, state, model, {
-            openApkPicker(if (sheet in setOf("home-plan", "home-update")) InstallPurpose.QUIET_TV else InstallPurpose.GENERAL)
+            openApkPicker(if (sheet == "home-plan") InstallPurpose.QUIET_TV else InstallPurpose.GENERAL)
         }, { sheet = null }, { next ->
             if (next == "home-connect" && sheet in setOf("home-configure", "home-configuring")) openQuietTvConfiguration()
             else sheet = next

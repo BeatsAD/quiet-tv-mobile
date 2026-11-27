@@ -40,10 +40,11 @@ import home.quiet.mobile.task.*
     val c = LocalPrototypeColors.current
     val receipt = state.installation?.takeIf { r -> state.device?.let(r::belongsTo) == true }
     val connected = state.device != null
-    val installing = state.busy && state.activeTask in installTasks
+    val updating = state.currentQuietTvUpdate?.phase?.inProgress == true
+    val installing = state.busy && state.activeTask in installTasks && !updating
     val installed = connected && state.installRead && (state.setup?.deviceKey == state.device?.key || receipt != null)
     val step = state.homeStep()
-    val complete = !installing && step == HomeStep.Complete
+    val complete = !installing && !updating && step == HomeStep.Complete
     val pending = step == HomeStep.Reconcile ||
         !connected && state.connectionStatus in setOf(ConnectionStatus.Interrupted, ConnectionStatus.Pending)
     val title = when {
@@ -55,6 +56,7 @@ import home.quiet.mobile.task.*
         else -> "QuietTV 已安装"
     }
     val button = when {
+        updating -> "查看更新进度"
         installing -> "查看安装进度"
         state.connectionStatus.inProgress -> state.connectionStatus.label
         else -> when (step) {
@@ -63,7 +65,7 @@ import home.quiet.mobile.task.*
                 state.connectionStatus == ConnectionStatus.Failed -> "重新连接"
                 else -> "连接电视"
             }
-            HomeStep.Reconcile -> "核对安装与桌面结果"
+            HomeStep.Reconcile -> if (state.currentQuietTvUpdate?.phase == QuietTvUpdatePhase.Pending) "核对更新结果" else "核对安装与桌面结果"
             HomeStep.Inspect -> "核对安装状态"
             HomeStep.Install -> "安装 QuietTV"
             else -> null
@@ -85,7 +87,7 @@ import home.quiet.mobile.task.*
         QtGap(QtSpacing.Related)
     }
     when {
-        button != null -> QtButton(button, enabled = state.ready && (!state.busy || installing || state.connectionStatus.inProgress), onClick = action)
+        button != null -> QtButton(button, enabled = state.ready && (!state.busy || installing || updating || state.connectionStatus.inProgress), onClick = action)
         installed -> QtButton("更新 QuietTV", enabled = enabled && state.device?.uniqueIdentity == true, onClick = updateQuietTv)
     }
     if (installing) {

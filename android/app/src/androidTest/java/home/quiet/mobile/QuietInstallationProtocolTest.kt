@@ -100,6 +100,41 @@ class QuietInstallationProtocolTest {
             assertFalse(h.model.state.value.setup!!.configured)
         }
     }
+    @Test fun localUpgradeRequiresConfirmationAndReconcilesWithoutResending() {
+        Harness(old).use { h ->
+            h.read()
+            val initial = QuietTvUpdate(h.device, QuietTvUpdatePhase.CheckFailed, old.versionName)
+            onMain { h.flow.value = h.flow.value.copy(quietTvUpdate = initial) }
+            fun select(apk: ApkArtifact) {
+                val source = File(app.filesDir, "mobile_updates").apply { mkdirs() }
+                val copy = File(source, "qa-quiettv-update-${UUID.randomUUID()}.apk")
+                File(apk.path).copyTo(copy)
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, app.packageName + ".apkfiles", copy)
+                val selection = h.model.apkSelection(InstallPurpose.QUIET_TV)
+                h.task { h.model.prepareQuietTvUpdateApk(uri, apk.name, selection) }
+            }
+            select(old)
+            assertEquals(QuietTvUpdatePhase.InvalidApk, h.model.state.value.quietTvUpdate?.phase)
+            assertEquals(0, h.peer.installs.get())
+            select(next)
+            assertEquals(h.model.state.value.error, QuietTvUpdatePhase.Ready, h.model.state.value.quietTvUpdate?.phase)
+            assertEquals(0, h.peer.installs.get())
+            h.peer.mode = Mode.CUT_READBACK
+            h.task { h.model.installPrepared(updateOnly = true) }
+            assertEquals(1, h.peer.installs.get())
+            assertEquals(QuietTvUpdatePhase.Pending, h.model.state.value.quietTvUpdate?.phase)
+            h.peer.mode = Mode.NORMAL
+            h.attach()
+            h.task { h.model.reconcileQuietTvUpdate() }
+            assertEquals(QuietTvUpdatePhase.Complete, h.model.state.value.quietTvUpdate?.phase)
+            assertEquals(next.versionName, h.model.state.value.quietTvUpdate?.version)
+            assertEquals(next.versionName, h.model.state.value.installation?.versionName)
+            assertEquals(1, h.peer.installs.get())
+            assertEquals(0, h.peer.opens.get())
+            assertEquals(0, h.peer.homeWrites.get())
+        }
+    }
+
     @Test fun damagedTransferNeverReachesPackageInstallerAndRecheckDoesNotRetry() {
         Harness(old).use{h ->
             h.prepare();h.peer.mode=Mode.CORRUPT_TRANSFER;h.install()

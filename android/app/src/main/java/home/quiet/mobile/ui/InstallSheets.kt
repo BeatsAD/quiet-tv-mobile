@@ -98,10 +98,9 @@ import home.quiet.mobile.task.*
     var checking by rememberSaveable(stage) { mutableStateOf<Int?>(null) }
     var checkingColdBoot by rememberSaveable(stage) { mutableStateOf(false) }
     var details by rememberSaveable(stage) { mutableStateOf(false) }
-    val updating = sheet == "home-update"
-    val quietTvPlan = updating || sheet == "home-plan"
+    val quietTvPlan = sheet == "home-plan"
     if (quietTvPlan || sheet == "package") QtSheet(
-        when { updating -> "更新 QuietTV"; quietTvPlan -> "安装 QuietTV"; else -> "安装包确认" },
+        if (quietTvPlan) "安装 QuietTV" else "安装包确认",
         "", close, height = if (quietTvPlan) fullSheetHeight() else null,
     ) {
         val device = state.device; val artifact = state.artifact; val plan = state.installPlan
@@ -144,11 +143,9 @@ import home.quiet.mobile.task.*
         PerformanceBaselinePrompt(state,performance)
         if (plan != null) {
             QtGap()
-            if (updating && !plan.isQuietTvUpdate) QtNotice("请选择高于当前版本的 QuietTV 安装包。", true)
-            QtButton(if (updating) "确认更新" else "确认安装", enabled = !state.busy && device?.uniqueIdentity == true &&
-                !state.hasPendingDesktopWrite() && (!quietTvPlan || plan.purpose == InstallPurpose.QUIET_TV) &&
-                (!updating || plan.isQuietTvUpdate)) {
-                model.installPrepared(updateOnly = updating)
+            QtButton("确认安装", enabled = !state.busy && device?.uniqueIdentity == true &&
+                !state.hasPendingDesktopWrite() && (!quietTvPlan || plan.purpose == InstallPurpose.QUIET_TV)) {
+                model.installPrepared()
                 if (quietTvPlan) show("home-progress") else close()
             }
         } else {
@@ -156,9 +153,7 @@ import home.quiet.mobile.task.*
                 onClick = { model.prepareInstall(if (quietTvPlan) InstallPurpose.QUIET_TV else InstallPurpose.GENERAL) }) }
             if (quietTvPlan && artifact == null) {
                 QtGap()
-                QtButton(if (updating) "检查更新" else "获取官方适配包", enabled = !state.busy && device != null) {
-                    model.prepareRecommended(updateOnly = updating)
-                }
+                QtButton("获取官方适配包", enabled = !state.busy && device != null) { model.prepareRecommended() }
             }
         }
         if(state.hasPendingDesktopWrite()) {

@@ -293,10 +293,11 @@ internal val LocalPageScroll = compositionLocalOf<ScrollState?> { null }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun QtSheet(title: String, description: String, dismiss: () -> Unit, height: Dp? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null, protectDraft: Boolean = false, wrapContent: Boolean = false,
+    centerTitle: Boolean = false, cornerRadius: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit) {
     val c = LocalPrototypeColors.current
     val dark = c.background == Color.Black
-    val shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+    val shape = RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius)
     val protected by rememberUpdatedState(protectDraft)
     val requestDismiss by rememberUpdatedState(dismiss)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { next ->
@@ -317,7 +318,9 @@ internal val LocalPageScroll = compositionLocalOf<ScrollState?> { null }
                 .then(if(footer==null)Modifier.navigationBarsPadding().imePadding() else Modifier)) {
             Column(Modifier.fillMaxWidth().then(if(footer!=null)Modifier.testTag("sheet-scroll-body") else Modifier).verticalScroll(rememberScrollState()).heightIn(min = if (height != null) maxHeight else 0.dp)
                 .padding(horizontal = QtSpacing.Content).padding(bottom = QtSpacing.Section)) {
-                Text(title, fontSize = QtType.Title2.fontSize, lineHeight = QtType.Title2.lineHeight, fontWeight = FontWeight.SemiBold, color = c.ink)
+                Text(title, fontSize = QtType.Title2.fontSize, lineHeight = QtType.Title2.lineHeight, fontWeight = FontWeight.SemiBold, color = c.ink,
+                    modifier = if (centerTitle) Modifier.fillMaxWidth() else Modifier,
+                    textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start)
                 if (description.isNotBlank()) Text(description, fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, color = c.muted, modifier = Modifier.padding(top = QtSpacing.Text))
                 QtGap()
                 content()
