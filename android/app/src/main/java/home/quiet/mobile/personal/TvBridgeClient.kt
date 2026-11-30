@@ -1,6 +1,7 @@
 package home.quiet.mobile.personal
 
 import home.quiet.mobile.adb.AdbClient
+import home.quiet.mobile.adb.AdbServiceUnavailable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -165,6 +166,9 @@ data class TvBridgeFrame(
 
 class TvBridgeHttpException(val status: Int, message: String) : IOException(message)
 
+internal fun Exception.isTvBridgeSessionLost(): Boolean =
+    this is AdbServiceUnavailable || this is TvBridgeHttpException && (status == 403 || status == 410)
+
 /**
  * HTTP client for QuietTV 2.1.1 PhoneSettingsServer v2.
  * Supports direct LAN HTTP and automatic ADB TCP tunnel fallback (for emulators / NAT / Tailscale).
@@ -323,9 +327,27 @@ class TvBridgeClient(
         val started = apply(frame, "uploads", "begin", beginPayload, check = check)
         val uploadId = started.optJSONObject("operation")?.optString("uploadId").orEmpty()
         require(uploadId.isNotBlank()) { "电视未返回上传凭据" }
-        val reply = uploadStream("/api/uploads/$uploadId", file, onProgress, check)
-        if (reply.status !in setOf(200, 202)) throw TvBridgeHttpException(reply.status, parseError(reply, "上传未完成"))
-        return task(uploadId, check)
+        val reply = try {
+            uploadStream("/api/uploads/$uploadId", file, onProgress, check)
+        } catch (failure: IOException) {
+            if (kind != "backup") throw failure
+            // QuietTV 2.1.4 can close the request stream before sending the ZIP import receipt.
+            // Read the already-issued task; sending the file again would create another draft.
+            return readBackupUploadTask(uploadId, check)
+        }
+        if (reply.status !in setOf(200, 202) && !(kind == "backup" && reply.status == 500)) {
+            throw TvBridgeHttpException(reply.status, parseError(reply, "上传未完成"))
+        }
+        return if (kind == "backup") readBackupUploadTask(uploadId, check) else task(uploadId, check)
+    }
+
+    private fun readBackupUploadTask(uploadId: String, check: () -> Unit): JSONObject {
+        try {
+            return task(uploadId, check)
+        } catch (failure: IOException) {
+            if (failure.isTvBridgeSessionLost()) throw failure
+            throw IOException("备份上传结果待核对，请重新读取电视备份", failure)
+        }
     }
 
     fun fetchBytes(relativePath: String, check: () -> Unit = {}): ByteArray {

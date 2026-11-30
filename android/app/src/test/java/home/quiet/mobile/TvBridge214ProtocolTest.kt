@@ -7,6 +7,7 @@ import home.quiet.mobile.adb.AdbPacket
 import home.quiet.mobile.adb.Endpoint
 import home.quiet.mobile.personal.TvBridgeClient
 import home.quiet.mobile.personal.TvBridgeExport
+import home.quiet.mobile.personal.TvBridgeFrame
 import home.quiet.mobile.personal.TvBridgeSession
 import home.quiet.mobile.ui.inputCandidates
 import org.json.JSONObject
@@ -25,6 +26,7 @@ import java.net.ServerSocket
 import java.security.KeyPairGenerator
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class TvBridge214ProtocolTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -123,6 +125,54 @@ class TvBridge214ProtocolTest {
             } finally {
                 executor.shutdownNow()
             }
+        }
+    }
+
+    @Test fun backupUploadReadsTheSameTaskWhenTheServerClosesBeforeSendingTheReceipt() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val uploadId = "33333333-3333-4333-8333-333333333333"
+        val payload = byteArrayOf(0x50, 0x4b, 3, 4, 42)
+        val beginCalls = AtomicInteger()
+        val uploadCalls = AtomicInteger()
+        val taskCalls = AtomicInteger()
+        var uploadedBytes = byteArrayOf()
+        server.createContext("/api/settings") { request ->
+            request.use {
+                beginCalls.incrementAndGet()
+                it.requestBody.readBytes()
+                val reply = """{"operation":{"uploadId":"$uploadId"}}""".toByteArray()
+                it.sendResponseHeaders(200, reply.size.toLong())
+                it.responseBody.write(reply)
+            }
+        }
+        server.createContext("/api/uploads/$uploadId") { request ->
+            request.use {
+                uploadedBytes = it.requestBody.readBytes()
+                uploadCalls.incrementAndGet()
+            }
+        }
+        server.createContext("/api/tasks/$uploadId") { request ->
+            request.use {
+                taskCalls.incrementAndGet()
+                val reply = """{"taskId":"$uploadId","state":"completed","result":{"draftId":"draft"}}""".toByteArray()
+                it.sendResponseHeaders(200, reply.size.toLong())
+                it.responseBody.write(reply)
+            }
+        }
+        server.start()
+        try {
+            val file = temporary.newFile().apply { writeBytes(payload) }
+            val client = TvBridgeClient(session(server.address.port))
+            val frame = TvBridgeFrame("", "generation", "revision", 0, JSONObject(), JSONObject(), JSONObject())
+            val task = client.upload(frame, file, "backup", "backup.zip", "application/zip", apply = false)
+            assertEquals("completed", task.getString("state"))
+            assertEquals("draft", task.getJSONObject("result").getString("draftId"))
+            assertEquals(1, beginCalls.get())
+            assertEquals(1, uploadCalls.get())
+            assertEquals(1, taskCalls.get())
+            assertArrayEquals(payload, uploadedBytes)
+        } finally {
+            server.stop(0)
         }
     }
 

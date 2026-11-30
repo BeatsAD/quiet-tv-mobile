@@ -688,7 +688,11 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                         "remote-control" -> RemoteControlScreen(state, model, { go("connect") }) { go("screenshot"); model.screenshot() }
                         "screenshot" -> ScreenshotScreen(state, model) { go("connect") }
                     }
-                    state.error?.takeIf { it != state.currentQuietTvUpdate?.message && sheet == null && route == errorPage && route !in setOf("connect", "authorize", "appearance", "about") }?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
+                    state.error?.takeIf {
+                        it != state.currentQuietTvUpdate?.message && sheet == null && route == errorPage &&
+                            route !in setOf("connect", "authorize", "appearance", "about") &&
+                            !(route == "tv-backup" && it == state.tvBridge.message)
+                    }?.let { Text(it, color = if (state.device == null && state.connectionStatus.tone == ConnectionTone.Warning) connectionColor(state.connectionStatus) else c.danger,
                         fontSize = QtType.Footnote.fontSize, lineHeight = QtType.Footnote.lineHeight, modifier = Modifier.padding(top = QtSpacing.Related).semantics { liveRegion = LiveRegionMode.Polite }) }
                 }
             }

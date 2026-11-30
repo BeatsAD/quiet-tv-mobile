@@ -243,6 +243,20 @@ internal fun TvBackupScreen(state: AssistantState, model: AssistantViewModel, go
         })
     }
 
+    if (bridge.syncing) {
+        QtGap(QtSpacing.Related)
+        QtNotice(bridge.message)
+    } else {
+        state.error?.takeIf { it == bridge.message }?.let {
+            QtGap(QtSpacing.Related)
+            QtNotice(it, warning = true)
+        }
+    }
+    message?.let {
+        QtGap(QtSpacing.Related)
+        QtNotice(it)
+    }
+
     val needsRetry = restore?.optBoolean("canRetry") == true
     val restoreMessage = restore?.optString("message").orEmpty().ifBlank { backup.optString("backupRecoveryError") }
     if (pendingRestore != null || restoreMessage.isNotBlank() || needsRetry) {
@@ -317,8 +331,6 @@ internal fun TvBackupScreen(state: AssistantState, model: AssistantViewModel, go
             state.error?.let { QtNotice(it, true) }
         }
     }
-    if (bridge.syncing) QtNotice(bridge.message)
-    message?.let { QtNotice(it) }
 }
 
 @Composable
