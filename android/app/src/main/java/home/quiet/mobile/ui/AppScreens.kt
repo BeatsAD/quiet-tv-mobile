@@ -67,7 +67,7 @@ import kotlinx.coroutines.withContext
     }
 }
 
-@Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit, connect: () -> Unit = {}, performance: () -> Unit = {}, pickIcon: () -> Unit = {}) {
+@Composable fun ManagedAppScreen(state: AssistantState, model: AssistantViewModel, pkg: String, ask: () -> Unit, install: () -> Unit, connect: () -> Unit = {}, performance: () -> Unit = {}, pickIcon: () -> Unit = {}, moveToFolder: () -> Unit = {}) {
     val c = LocalPrototypeColors.current
     val detail = state.appDetails?.takeIf { it.state.packageName == pkg && it.deviceKey == state.device?.key && it.user == state.device.user }
     val listed = state.visibleApps.firstOrNull { it.packageName == pkg }
@@ -174,6 +174,11 @@ import kotlinx.coroutines.withContext
         val available = actions?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
         QtGap(QtSpacing.Section); QtSection("外观与桌面"); QtGap(QtSpacing.Text)
         val editable = enabled && !state.tvBridge.syncing
+        val folderAvailable = bridgeFrame.bool("appFolders", "enabled") && bridgeFrame.folderApps().any { it.optString("id") == pkg }
+        val folder = bridgeFrame.domain("appFolders").objectList("folders").firstOrNull { entry ->
+            val members = entry.optJSONArray("apps")
+            (0 until (members?.length() ?: 0)).any { members?.optString(it) == pkg }
+        }
         QtGroup {
             if (actions == null && !removed) QtRow("读取桌面应用", enabled = editable, last = true, onClick = { model.bridgeApply("apps", "refresh", true, true) })
             val order = listOf("cover", "rename", "dockAdd", "dockRemove", "boot", "hide", "show")
@@ -192,7 +197,7 @@ import kotlinx.coroutines.withContext
                 }
                 val value = reason.takeIf(String::isNotEmpty)
                     ?: if (id == "cover" && catalogTarget?.optBoolean("customCover") == true) "自定义图标" else null
-                QtRow(title, value = value, enabled = editable && reason.isEmpty(), last = idx == shown.lastIndex, onClick = {
+                QtRow(title, value = value, enabled = editable && reason.isEmpty(), last = idx == shown.lastIndex && !folderAvailable, onClick = {
                     when (id) {
                         "rename" -> { renameDraft = bridgeApp?.optString("customName").orEmpty(); renameSheet = true }
                         "cover" -> if (catalogTarget != null) pickIcon() else coverPicker.launch(arrayOf("image/*"))
@@ -200,6 +205,8 @@ import kotlinx.coroutines.withContext
                     }
                 })
             }
+            if (folderAvailable) QtRow("移到文件夹", value = folder?.optString("name"), icon = Glyph.Files,
+                enabled = editable, last = true, onClick = moveToFolder)
         }
     }
     if (detail != null) {

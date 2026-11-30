@@ -480,14 +480,16 @@ private fun HomeCategorySection(
     val dateEnabled = frame.bool("appearance", "showDate")
     QtGroup {
         SettingsChoice(frame, "appearance", "layout", "桌面布局", !syncing, onOpenPicker)
-        SettingsToggle(frame, model, "greeting", "showGreeting", "问候语", !syncing)
-        if (frame.fieldMeta("showTime") == null) {
-            QtRow("问候语", value = frame.str("greeting", "greeting").takeIf(String::isNotBlank),
-                last = true, onClick = { go("personal-greeting") })
-            return@QtGroup
+        val greeting = frame.str("greeting", "greeting")
+        val greetingStatus = when {
+            frame.fieldMeta("showGreeting") == null -> greeting.takeIf(String::isNotBlank)
+            !frame.bool("greeting", "showGreeting") -> if (frame.bool("greeting", "showAvatar")) "仅头像" else "已关闭"
+            else -> greeting.ifBlank { "跟随时间" }
         }
-        QtRow("问候语与头像", value = frame.str("greeting", "greeting").takeIf(String::isNotBlank),
-            onClick = { go("personal-greeting") })
+        val simple = frame.fieldMeta("showTime") == null
+        QtRow(if (simple) "问候语" else "问候语与头像", value = greetingStatus,
+            last = simple, onClick = { go("personal-greeting") })
+        if (simple) return@QtGroup
         SettingsToggle(frame, model, "appearance", "showTime", "时间", !syncing)
         if (frame.str("appearance", "layout") == "gallery") {
             SettingsChoice(frame, "appearance", "clockStyle", "时钟样式", !syncing && timeEnabled, onOpenPicker)

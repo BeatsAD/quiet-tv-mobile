@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import home.quiet.mobile.personal.TvBridgeExport
 import home.quiet.mobile.task.*
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -154,96 +155,170 @@ private fun WallpaperWeatherSources(frame: home.quiet.mobile.personal.TvBridgeFr
 
 @Composable
 internal fun TvBackupScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
-    val context = LocalContext.current
     val bridge = state.tvBridge
     val frame = bridge.frame
-    var pendingDownloadPath by rememberSaveable { mutableStateOf("") }
-    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null && pendingDownloadPath.isNotBlank()) model.bridgeDownload(pendingDownloadPath, uri)
+    val session = bridge.session
+    val context = LocalContext.current
+    val confirmation = LocalConfirmation.current
+    var pendingExport by remember(session) { mutableStateOf<TvBridgeExport?>(null) }
+    var message by remember(session) { mutableStateOf<String?>(null) }
+    var exportId by remember(session) { mutableStateOf<String?>(null) }
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val ticket = pendingExport
+        pendingExport = null
+        if (uri != null && ticket != null) model.bridgeDownload(ticket, uri) { message = "备份已保存到手机" }
     }
     val importBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+        if (uri != null && session != null && model.state.value.tvBridge.session == session) {
             val name = runCatching {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                    if (it.moveToFirst()) it.getString(0) else null
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
             }.getOrNull() ?: "desktop-backup.zip"
-            model.bridgeUpload(uri, "backup", name, "", apply = false)
+            model.bridgeUpload(uri, "backup", name, apply = false)
         }
     }
     LaunchedEffect(state.device?.key, bridge.status) {
         if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
     }
-
-    if (!bridge.connected || frame == null) {
+    if (!bridge.connected || frame == null || session == null) {
         QtNotice(if (state.device == null) "连接电视后管理桌面备份。" else bridge.message)
         QtGap()
         if (state.device == null) QtButton("连接电视") { go("connect") }
-        else QtButton("通过 ADB 读取备份列表") { model.connectTvBridge(false) }
+        else QtButton("重新读取电视备份", enabled = !bridge.syncing) { model.connectTvBridge() }
         return
     }
+    if (!frame.hasDomain("backup")) {
+        QtEmpty("当前电视未提供桌面备份")
+        return
+    }
+
     val backup = frame.domain("backup")
-    val syncing = bridge.syncing
-    val list = backup.optJSONArray("backups")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
+    val restore = backup.optJSONObject("restoreState")
+    val record = backup.optJSONObject("lastRestore")
+    val pendingRestore = bridge.backupRestore
+    val matchesRestore = pendingRestore != null && record?.optString("target") == pendingRestore.id &&
+        record.toString() != pendingRestore.previousRecord
+    val list = backup.objectList("backups").sortedByDescending { it.optLong("created") }
+    val drafts = backup.objectList("backupDrafts")
+    val revision = frame.domainRevision("backup")
+    val idle = !bridge.syncing && !state.busy
+    val writable = idle && restore?.optBoolean("canChangeBackups") != false && (pendingRestore == null || matchesRestore)
+    val timeFormat = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.CHINA).apply {
+        timeZone = TimeZone.getTimeZone(frame.metadata.optString("timeZone", TimeZone.getDefault().id))
+    }
+    fun date(item: JSONObject) = item.optLong("created").takeIf { it > 0 }?.let { timeFormat.format(Date(it)) }.orEmpty()
+
+    fun checkedLatest(latest: AssistantState): Boolean = latest.matchesConfirmation(state) &&
+        latest.tvBridge.session == session && !latest.tvBridge.syncing &&
+        latest.tvBridge.frame?.domainRevision("backup") == revision
+
+    fun export(id: String, media: Boolean) {
+        message = null
+        model.bridgeApply("backup", "export", JSONObject().put("id", id).put("media", media), awaitTask = true) { receipt ->
+            val ticket = TvBridgeExport.fromReceipt(receipt, "backup", session)
+            if (ticket == null) {
+                message = "电视未返回可下载的备份，请重新导出。"
+            } else {
+                exportId = null
+                pendingExport = ticket
+                saveBackup.launch(if (media) "QuietTV_桌面备份.zip" else "QuietTV_桌面配置.json")
+            }
+        }
+    }
+
+    PollTvTool(state, model, pendingRestore != null && !matchesRestore || restore?.optString("phase") == "running")
     QtGroup {
-        QtRow("自动备份", last = true, trailing = {
-            QtSwitch(backup.optBoolean("autoBackup", false), "自动备份", !syncing) { model.bridgeApply("backup", "autoBackup", it) }
+        QtRow("立即备份", value = "保存到电视", enabled = writable, onClick = {
+            model.bridgeApply("backup", "create", true, awaitTask = true)
+        })
+        QtRow("导出当前桌面", enabled = writable, onClick = { exportId = "" })
+        QtRow("从手机导入备份文件", enabled = writable, onClick = {
+            importBackup.launch(arrayOf("application/zip", "application/json", "application/octet-stream"))
+        })
+        QtRow("自动备份", last = true, enabled = writable, trailing = {
+            QtSwitch(backup.optBoolean("backupAutomatic"), "自动备份", writable) {
+                model.bridgeApply("backup", "automatic", it, awaitTask = true)
+            }
         })
     }
-    QtGap()
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(QtSpacing.Related)) {
-        Box(Modifier.weight(1f)) {
-            QtButton("备份仅配置", enabled = !syncing) {
-                model.bridgeApply("backup", "create", JSONObject().put("includeAssets", false), fullRefresh = true)
-            }
-        }
-        Box(Modifier.weight(1f)) {
-            QtButton("备份含素材", secondary = true, enabled = !syncing) {
-                model.bridgeApply("backup", "create", JSONObject().put("includeAssets", true), fullRefresh = true)
-            }
-        }
+
+    val needsRetry = restore?.optBoolean("canRetry") == true
+    val restoreMessage = restore?.optString("message").orEmpty().ifBlank { backup.optString("backupRecoveryError") }
+    if (pendingRestore != null || restoreMessage.isNotBlank() || needsRetry) {
+        QtGap()
+        if (pendingRestore != null && !matchesRestore) QtNotice("本次恢复结果待核对，请刷新电视状态。")
+        if (restoreMessage.isNotBlank()) QtNotice(restoreMessage, needsRetry)
+        if (needsRetry) QtTextButton("重新核对恢复记录", enabled = idle, onClick = {
+            model.bridgeApply("backup", "retry", true, awaitTask = true)
+        })
+        else if (pendingRestore != null && !matchesRestore) QtTextButton("刷新电视状态", enabled = idle, onClick = {
+            model.refreshTvBridge(full = true)
+        })
     }
-    QtGap(QtSpacing.Related)
-    QtButton("从手机导入备份文件", secondary = true, enabled = !syncing) {
-        importBackup.launch(arrayOf("application/zip", "application/json", "*/*"))
+    backup.optString("backupError").takeIf(String::isNotBlank)?.let { QtNotice(it, true) }
+
+    if (drafts.isNotEmpty()) {
+        QtGap(); QtSection("待核对的导入"); QtGap(QtSpacing.Text)
+        QtGroup {
+            drafts.forEachIndexed { index, draft ->
+                val id = draft.optString("id")
+                val version = draft.optString("version")
+                val count = draft.optInt("assets")
+                val info = listOfNotNull(date(draft).takeIf(String::isNotBlank), version.takeIf(String::isNotBlank), "$count 项素材")
+                    .joinToString("  ")
+                QtRow("保存导入的备份", detail = info, enabled = writable && id.isNotBlank(), last = index == drafts.lastIndex,
+                    onClick = {
+                        confirmation.ask(ConfirmationContent("保存导入的备份？", confirmationDevice(state),
+                            "将这份文件加入电视备份。当前桌面配置会保留。", "保存"),
+                            ::checkedLatest) { model.bridgeApply("backup", "admit", id, awaitTask = true) }
+                    })
+            }
+        }
     }
 
     QtGap(QtSpacing.Section); QtSection("电视已有备份（${list.size}）"); QtGap(QtSpacing.Text)
-    if (list.isEmpty()) {
-        QtEmpty("暂无桌面备份", "点击上方立即创建一份电视桌面备份。", illustration = EmptyIllustration.Records)
-    } else {
-        list.forEach { item ->
-            val id = item.optString("id")
-            val created = item.optLong("created", 0L)
-            val timeText = if (created > 0) SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(created)) else ""
-            val kindText = when (item.optString("kind")) {
-                "auto" -> "自动备份"; "before" -> "恢复前备份"; "upgrade" -> "升级前备份"; "imported" -> "导入备份"; else -> "手动备份"
-            }
-            val sizeText = item.optLong("bytes", 0L).takeIf { it > 0 }?.let(::formatSize).orEmpty()
+    if (list.isEmpty()) QtEmpty("暂无桌面备份", illustration = EmptyIllustration.Records)
+    list.forEach { item ->
+        val id = item.optString("id")
+        val kind = when (item.optString("kind")) {
+            "auto" -> "自动备份"
+            "before" -> "恢复前备份"
+            "upgrade" -> "升级前备份"
+            "imported" -> "导入备份"
+            else -> "手动备份"
+        }
+        val detail = listOf(date(item), item.optString("version"), "${item.optInt("assets")} 项素材")
+            .filter(String::isNotBlank).joinToString("  ")
+        QtGroup {
+            QtRow(kind, detail = detail, icon = Glyph.Record)
+            QtRow("恢复此备份", enabled = writable, onClick = {
+                confirmation.ask(ConfirmationContent("恢复此备份？", confirmationDevice(state) + ("备份" to detail),
+                    "当前桌面配置将由这份备份替换。恢复时设置会话会结束，完成后可重新读取核对。", "恢复"),
+                    ::checkedLatest) { model.bridgeApply("backup", "restore", id) }
+            })
+            QtRow("导出到手机", enabled = writable, onClick = { exportId = id })
+            QtRow("删除这份备份", danger = true, last = true, enabled = writable, onClick = {
+                confirmation.ask(ConfirmationContent("删除这份备份？", confirmationDevice(state) + ("备份" to detail),
+                    "将移除这份备份。当前桌面和素材会保留。", "删除", tone = ConfirmationTone.Danger),
+                    ::checkedLatest) { model.bridgeApply("backup", "remove", id, awaitTask = true) }
+            })
+        }
+        QtGap(QtSpacing.Related)
+    }
+    exportId?.let { id ->
+        QtSheet("导出备份", "", { exportId = null }) {
             QtGroup {
-                QtRow(item.optString("name", kindText), detail = listOf(kindText, timeText, sizeText).filter(String::isNotBlank).joinToString("  "), icon = Glyph.Record)
-                Row(Modifier.fillMaxWidth().padding(horizontal = QtSpacing.Text)) {
-                    Box(Modifier.weight(1f)) {
-                        QtTextButton("恢复此备份", enabled = !syncing) {
-                            model.bridgeApply("backup", "restore", id, fullRefresh = true)
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        QtTextButton("保存到手机", enabled = !syncing) {
-                            pendingDownloadPath = "/api/downloads/backup/$id"
-                            saveBackup.launch("QuietTV_备份_${id.take(8)}.zip")
-                        }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        QtTextButton("删除", danger = true, enabled = !syncing) {
-                            model.bridgeApply("backup", "remove", id, fullRefresh = true)
-                        }
-                    }
-                }
+                QtRow("仅配置", value = "JSON", enabled = writable, onClick = { export(id, false) })
+                QtRow("配置及素材", value = "ZIP", enabled = writable, last = true, onClick = { export(id, true) })
             }
-            QtGap(QtSpacing.Related)
+            if (bridge.syncing) QtNotice(bridge.message)
+            message?.let { QtNotice(it, true) }
+            state.error?.let { QtNotice(it, true) }
         }
     }
+    if (bridge.syncing) QtNotice(bridge.message)
+    message?.let { QtNotice(it) }
 }
 
 @Composable
@@ -261,9 +336,6 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
         return
     }
     val syncing = bridge.syncing
-    val boot = frame.domain("boot")
-    val inputs = frame.domain("inputs")
-    val bootAds = frame.domain("bootAds")
     val sysSettings = frame.domain("systemSettings")
 
     if (frame.fieldMeta("secondHideHomeApps") != null) {
@@ -279,47 +351,12 @@ internal fun TvInputsAndBootScreen(state: AssistantState, model: AssistantViewMo
         QtGap(QtSpacing.Section)
     }
 
-    QtSection("开机去向"); QtGap(QtSpacing.Text)
-    QtGroup {
-        QtRow("当前开机进入", value = boot.optString("bootLabel", "QuietTV 首页"), icon = Glyph.Home)
-        QtRow("恢复默认进入 QuietTV 首页", last = true, enabled = !syncing, onClick = {
-            model.bridgeApply("boot", "target", "", fullRefresh = true)
-        })
-    }
-
-    QtGap(QtSpacing.Section); QtSection("信号源配置"); QtGap(QtSpacing.Text)
-    QtGroup {
-        QtRow("默认信号源", value = inputs.optString("watchLabel", inputs.optString("watchTarget", "尚未配置")))
-        if (frame.fieldMeta("showWatchTv") != null) {
-            val title = frame.fieldTitle("showWatchTv", "在桌面显示「看电视」")
-            QtRow(title, enabled = !syncing, trailing = {
-                QtSwitch(frame.bool("appearance", "showWatchTv"), title, !syncing) {
-                    model.bridgeApply("appearance", "showWatchTv", it)
-                }
-            })
-        }
-        QtRow("开机自动进入信号源", trailing = {
-            QtSwitch(inputs.optBoolean("autoBootSource", false), "开机自动进入信号源", !syncing) {
-                model.bridgeApply("inputs", "autoBoot", it)
-            }
-        })
-        QtRow("重新检测信号源", icon = Glyph.Refresh, enabled = !syncing, onClick = { model.bridgeApply("inputs", "rescan", true, fullRefresh = true) })
-        QtRow("在电视打开当前信号源", icon = Glyph.Tv, last = true, enabled = !syncing, onClick = { model.bridgeApply("quick", "run", "source") })
-    }
-
-    if (bootAds.length() > 0) {
-        QtGap(QtSpacing.Section); QtSection("开机广告管理"); QtGap(QtSpacing.Text)
-        val status = bootAds.optString("status", "未检测")
-        QtGroup {
-            QtRow("开机广告状态", detail = bootAds.optString("summary", ""), value = status, icon = Glyph.Tv)
-            QtRow("重新检测开机广告", icon = Glyph.Refresh, enabled = !syncing, onClick = { model.bridgeApply("bootAds", "refresh", true, fullRefresh = true) })
-            if (bootAds.optBoolean("canDisable", false)) {
-                QtRow("关闭开机广告", enabled = !syncing, onClick = { model.bridgeApply("bootAds", "disable", true, fullRefresh = true) })
-            }
-            if (bootAds.optBoolean("canRestore", false)) {
-                QtRow("恢复原广告设置", last = true, enabled = !syncing, onClick = { model.bridgeApply("bootAds", "restore", true, fullRefresh = true) })
-            }
-        }
+    if (frame.hasDomain("boot")) TvBootOptions(state, frame, model)
+    TvInputOptions(state, frame, model)
+    TvBootAds(state, frame, model)
+    if (syncing) {
+        QtGap(QtSpacing.Related)
+        QtNotice(bridge.message)
     }
 
     if (sysSettings.length() > 0) {
@@ -397,9 +434,12 @@ internal fun TvMemosScreen(state: AssistantState, model: AssistantViewModel, go:
 internal fun TvUpdateAndDiagnosticsScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
     val bridge = state.tvBridge
     val frame = bridge.frame
-    var pendingDiagPath by rememberSaveable { mutableStateOf("") }
+    var pendingExport by remember(bridge.session) { mutableStateOf<TvBridgeExport?>(null) }
+    var exportMessage by remember(bridge.session) { mutableStateOf<String?>(null) }
     val saveDiag = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null && pendingDiagPath.isNotBlank()) model.bridgeDownload(pendingDiagPath, uri)
+        val ticket = pendingExport
+        pendingExport = null
+        if (uri != null && ticket != null) model.bridgeDownload(ticket, uri) { exportMessage = "诊断日志已保存到手机" }
     }
     LaunchedEffect(state.device?.key, bridge.status) {
         if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
@@ -460,13 +500,61 @@ internal fun TvUpdateAndDiagnosticsScreen(state: AssistantState, model: Assistan
         })
     }
     QtGap(QtSpacing.Related)
-    QtButton("导出电视诊断日志包到手机", secondary = true, enabled = !syncing) {
-        model.bridgeApply("diagnostics", "export", true) { receipt ->
-            val download = receipt?.optJSONObject("operation")?.optString("download").orEmpty()
-            if (download.isNotBlank()) {
-                pendingDiagPath = "/$download"
-                saveDiag.launch("QuietTV_诊断日志_${System.currentTimeMillis()}.zip")
+    val session = bridge.session
+    if (session != null && frame.metadata.optJSONObject("actions")?.optBoolean("diagnostics.export") == true) {
+        QtButton("导出电视诊断日志包到手机", secondary = true, enabled = !syncing) {
+            exportMessage = null
+            model.bridgeApply("diagnostics", "export", true, awaitTask = true) { receipt ->
+                val ticket = TvBridgeExport.fromReceipt(receipt, "diagnostics", session)
+                if (ticket == null) {
+                    exportMessage = "电视未返回可下载的诊断日志，请重新导出。"
+                } else {
+                    pendingExport = ticket
+                    saveDiag.launch("QuietTV_诊断日志_${System.currentTimeMillis()}.zip")
+                }
+            }
+        }
+        if (syncing) QtNotice(bridge.message)
+        exportMessage?.let { QtNotice(it) }
+    }
+}
+
+@Composable
+internal fun TvCacheScreen(state: AssistantState, model: AssistantViewModel, go: (String) -> Unit) {
+    val bridge = state.tvBridge
+    val frame = bridge.frame
+    var result by remember(bridge.session) { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.device?.key, bridge.status) {
+        if (state.device != null && bridge.status == "IDLE") model.connectTvBridge(silent = true)
+    }
+    if (!bridge.connected || frame == null) {
+        QtNotice(if (state.device == null) "连接电视后读取 QuietTV 缓存。" else bridge.message)
+        QtGap()
+        if (state.device == null) QtButton("连接电视") { go("connect") }
+        else QtButton("读取电视设置", enabled = !bridge.syncing) { model.connectTvBridge() }
+        return
+    }
+    if (!frame.hasDomain("cache")) {
+        QtEmpty("当前电视版本未提供缓存清理")
+        return
+    }
+    val label = frame.str("cache", "label").ifBlank { formatSize(frame.domain("cache").optLong("bytes")) }
+    val confirmation = LocalConfirmation.current
+    QtGroup { QtRow("当前缓存占用", value = label, last = true) }
+    QtGap()
+    QtNotice("清理壁纸缩略图、图标库缓存与过期临时文件。上传中的图片、已上传素材和桌面设置会保留。")
+    QtGap()
+    QtButton("清除缓存", enabled = !bridge.syncing && !state.busy) {
+        confirmation.ask(ConfirmationContent("清除电视缓存？", confirmationDevice(state) + ("当前缓存占用" to label),
+            "电视将清除可重新生成的 QuietTV 缓存。", "确认清除"),
+            { latest -> latest.matchesConfirmation(state) && latest.tvBridge.session == bridge.session &&
+                !latest.tvBridge.syncing && latest.tvBridge.frame?.hasDomain("cache") == true }) {
+            result = null
+            model.bridgeApply("cache", "clear", true, fullRefresh = true) { receipt ->
+                result = receipt?.optJSONObject("operation")?.optString("message")?.takeIf(String::isNotBlank)
             }
         }
     }
+    if (bridge.syncing) QtNotice(bridge.message)
+    result?.let { QtNotice(it) }
 }

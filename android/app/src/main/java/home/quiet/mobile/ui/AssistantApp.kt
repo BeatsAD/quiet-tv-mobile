@@ -109,7 +109,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
     var allDeviceRecords by rememberSaveable { mutableStateOf(false) }
     var pendingPermission by remember { mutableStateOf("search") }
     var appPackage by rememberSaveable { mutableStateOf("") }
-    var appFilter by rememberSaveable { mutableStateOf("全部") }
+    var appFilter by rememberSaveable { mutableStateOf(defaultAppFilter) }
     var appOutcomeName by rememberSaveable { mutableStateOf<String?>(null) }
     var outcomesFromHome by rememberSaveable { mutableStateOf(false) }
     var appOutcomeTarget by rememberSaveable { mutableStateOf<String?>(null) }
@@ -151,7 +151,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         if (next !in setOf("connect", "authorize")) pairCode = ""
         if (next in rootRoutes) {
             history.clear(); selected = next; outcomesFromHome = false
-            if (next == "apps") { appFilter = "全部"; appOutcomeName = null }
+            if (next == "apps") { appFilter = defaultAppFilter; appOutcomeName = null }
         } else if (next != route) history.add(route)
         route = next
     }
@@ -431,7 +431,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         if (!state.ready) return@LaunchedEffect
         val target = "${state.outcomeDeviceKey}:${state.outcomeUser}"
         if (appOutcomeTarget != null && appOutcomeTarget != target) {
-            appFilter = "全部"; appOutcomeName = null; outcomesFromHome = false; appPackage = ""
+            appFilter = defaultAppFilter; appOutcomeName = null; outcomesFromHome = false; appPackage = ""
             if (route == "app-detail") navigate("apps")
             if(sheet=="performance")sheet=null
             if(sheet=="ad-observation")closeAd()
@@ -552,7 +552,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         Box(Modifier.fillMaxSize()) {
         Scaffold(containerColor = c.background, contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = { QtBottomBar(selected, true) { next ->
-                if (next == route) { history.clear(); outcomesFromHome = false; if (next == "apps") { appFilter = "全部"; appOutcomeName = null } }
+                if (next == route) { history.clear(); outcomesFromHome = false; if (next == "apps") { appFilter = defaultAppFilter; appOutcomeName = null } }
                 else go(next)
             } }) { insets ->
             Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
@@ -636,7 +636,7 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                                 }
                             })
                         "app-recommendations" -> AppRecommendationsScreen(state,model,{ appPackage = it; model.clearAppInspection(); go("app-detail") },{go("connect")})
-                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") }, ::openPerformance, { go("app-icon-picker") })
+                        "app-detail" -> ManagedAppScreen(state, model, appPackage, { go("ai") }, { sheet = "package" }, { go("connect") }, ::openPerformance, { go("app-icon-picker") }, { go("tv-app-folder-destination") })
                         "file-transfers" -> FileTransfersScreen(state)
                         "file-detail" -> FileDetailScreen(state, model, state.files.firstOrNull { it.path == filePath }, fileDeviceKey, { go("files") }, { sheet = "package" })
                         "tools" -> ToolsScreen(state, model, ::go, ::openQuietTvConfiguration)
@@ -660,6 +660,9 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
                             TvWeatherSettingsScreen(state, model, ::go, section = route, back = ::back)
                         "tv-backup" -> TvBackupScreen(state, model, ::go)
                         "tv-inputs" -> TvInputsAndBootScreen(state, model, ::go)
+                        "tv-app-folders", "tv-app-folder-destination" ->
+                            TvAppFolderSettings(state, model, appPackage.takeIf { route == "tv-app-folder-destination" }, ::go, ::back)
+                        "tv-cache" -> TvCacheScreen(state, model, ::go)
                         "tv-memos" -> TvMemosScreen(state, model, ::go)
                         "tv-update" -> TvUpdateAndDiagnosticsScreen(state, model, ::go)
                         "device" -> DeviceScreen(state, model) { go(if (state.device == null) "connect" else "home") }
@@ -890,7 +893,12 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         QtRow("儿童模式", value = if (frame?.bool("child", "childEnabled") == true) "已开启" else null, icon = Glyph.Child, color = QtTint.Orange, onClick = { go("personal-child") })
         QtRow("天气与定位", value = weatherVal, icon = Glyph.Sun, color = QtTint.Blue, onClick = { go("tv-weather") })
         QtRow("备忘录", value = if (memoCount > 0) "$memoCount 条" else null, icon = Glyph.Record, color = QtTint.Green, onClick = { go("tv-memos") })
-        QtRow("启动与信号源", value = bootVal, icon = Glyph.Plug, color = QtTint.Purple, last = true, onClick = { go("tv-inputs") })
+        val showFolders = frame == null || frame.hasDomain("appFolders")
+        QtRow("启动与信号源", value = bootVal, icon = Glyph.Plug, color = QtTint.Purple, last = !showFolders, onClick = { go("tv-inputs") })
+        if (showFolders) QtRow("应用文件夹", icon = Glyph.Files, color = QtTint.Blue, last = true,
+            value = frame?.domain("appFolders")?.let {
+                if (it.optBoolean("enabled")) "${it.optJSONArray("folders")?.length() ?: 0} 个文件夹" else "已关闭"
+            }, onClick = { go("tv-app-folders") })
     }
 
     QtGap(QtSpacing.Section); QtSection("电视管理"); QtGap(QtSpacing.Text)
@@ -900,6 +908,9 @@ private data class ConnectionCommand(val host: String, val port: String, val pai
         QtRow("文件", icon = Glyph.Files, color = QtTint.Orange, onClick = { go("files") })
         QtRow("备份与恢复", value = if (backupCount > 0) "$backupCount 份" else null, icon = Glyph.Record, color = QtTint.Green, onClick = { go("tv-backup") })
         QtRow("恢复中心", icon = Glyph.Restore, color = QtTint.Purple, onClick = { go("recovery") })
+        val showCache = frame == null || frame.hasDomain("cache")
+        if (showCache) QtRow("清除缓存", value = frame?.str("cache", "label")?.takeIf(String::isNotBlank),
+            icon = Glyph.Trash, onClick = { go("tv-cache") })
         QtRow("电视更新与诊断", icon = Glyph.Download, color = QtTint.DarkGray, last = true, onClick = { go("tv-update") })
     }
 
@@ -929,6 +940,7 @@ internal fun pageTitle(route: String) = personalCategories.firstOrNull { route =
     "personal-child" to "儿童模式", "personal-wallpaper" to "桌面背景", "personal-wallpaper-media" to "壁纸素材", "personal-saver-media" to "屏保素材",
     "personal-home-background" to "首页背景", "personal-second-background" to "第二屏背景", "personal-section-quick" to "快捷控制", "personal-saver" to "屏保", "personal-display" to "桌面显示", "personal-greeting" to "问候语与头像", "personal-moviewall" to "电影海报来源", "personal-moviewall-feiniu" to "媒体服务器",
     "personal-moviewall-plex" to "Plex", "personal-moviewall-smb" to "NAS 共享文件夹（SMB）", "personal-icons" to "一键换图标", "app-icon-picker" to "更换图标", "tv-weather" to "天气设置", "tv-weather-location" to "天气位置", "tv-weather-city" to "手动选择位置", "tv-weather-sources" to "来源与服务", "tv-backup" to "桌面备份与恢复", "tv-inputs" to "启动与信号源", "tv-memos" to "电视备忘录", "tv-update" to "电视软件更新与诊断", "adb" to "ADB 与守护", "adb-close" to "关闭网络 ADB", "adb-guide" to "电视调试设置",
+    "tv-app-folders" to "应用文件夹", "tv-app-folder-destination" to "移到文件夹", "tv-cache" to "清除缓存",
     "app-recommendations" to "停用建议", "recovery" to "恢复中心", "restore" to "恢复原桌面", "remote" to "Tailscale 组网", "remote-login" to "登录私有网络", "remote-bind" to "扫码绑定电视", "remote-tv-auth" to "电视入网授权", "remote-status" to "远程访问", "remote-check" to "远程连接检查", "ai" to "AI 助手", "ai-settings" to "模型设置", "remote-control" to "遥控器", "screenshot" to "屏幕截图",
     "records" to "操作记录", "about" to "关于", "updates" to "版本更新", "help" to "帮助反馈")[route] ?: "QuietTV 助手"
 internal fun recordObject(record: TaskEntry): String? {

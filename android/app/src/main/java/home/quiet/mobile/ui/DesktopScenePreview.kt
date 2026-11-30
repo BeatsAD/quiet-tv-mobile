@@ -138,10 +138,11 @@ internal fun DesktopScenePreview(scene: DesktopPreviewScene, bridge: TvBridgeSta
                 weather -> frame.domainRevision("weatherInfo") + frame.domainRevision("wallpaper")
                 else -> frame.str("wallpaper", "previewKey")
             }
+            val posterVersion = frame.wallpapers().firstOrNull { it.optString("id") == imageId }?.optString("posterVersion").orEmpty()
             val prefix = if (second) "second" else "home"
             val brightness = if (saver) 100 else bridge.previewValue(frame, "appearance", "${prefix}Brightness", 100)
             val blur = if (saver) 0 else bridge.previewValue(frame, "appearance", "${prefix}Blur", 0)
-            SceneImage(source, path, imageRevision, 1050, Modifier.fillMaxSize().blur(maxWidth * (blur.coerceIn(0, 100) / 2000f)))
+            SceneImage(source, path, if (weather) imageRevision else "$imageRevision:$posterVersion", 1050, Modifier.fillMaxSize().blur(maxWidth * (blur.coerceIn(0, 100) / 2000f)))
             Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = (100 - brightness.coerceIn(20, 100)) / 100f)))
         }
         when (scene) {

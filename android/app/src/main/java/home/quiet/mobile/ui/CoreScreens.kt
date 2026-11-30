@@ -42,6 +42,8 @@ import kotlinx.coroutines.withContext
 import home.quiet.mobile.results.AppOutcomeFilter
 import kotlin.math.roundToInt
 
+internal const val defaultAppFilter = "用户"
+
 @Composable fun AppListScreen(
     state: AssistantState,
     refresh: () -> Unit,
@@ -49,7 +51,7 @@ import kotlin.math.roundToInt
     add: () -> Unit,
     connect: () -> Unit,
     recommendations: () -> Unit = {},
-    filter: String = "全部",
+    filter: String = defaultAppFilter,
     selectFilter: (String) -> Unit = {},
     outcomeFilter: AppOutcomeFilter? = null,
     showAllOutcomes: () -> Unit = {},
@@ -72,6 +74,23 @@ import kotlin.math.roundToInt
     var sortSheet by rememberSaveable { mutableStateOf(false) }
     val canRefresh = state.device != null && !state.busy
     val visible = state.visibleApps
+    val changes = state.appChanges.filter { it.deviceKey == state.outcomeDeviceKey && it.user == state.outcomeUser }.distinctBy { it.pkg }
+    val managed = remember(frame?.raw) { frame?.managedApps().orEmpty().associateBy { it.optString("id") } }
+    val localRecoverable = changes.filter { change ->
+        change.status == "APPLIED" && change.beforeInstalled && !change.expectedInstalled &&
+            (change.backup != null || change.source == "SYSTEM" && managed[change.pkg]?.optBoolean("recoverable") == true)
+    }.filterNot { change -> visible.any { it.packageName == change.pkg } }
+        .map { ListedApp(it.pkg, it.source == "SYSTEM", it.label ?: it.backup?.label) }
+    val categories = linkedMapOf(
+        defaultAppFilter to visible.filterNot { it.system },
+        "预装" to visible.filter { it.system },
+        "已隐藏" to visible.filter { item ->
+            managed[item.packageName]?.let { it.optBoolean("hidden") && !it.optBoolean("childHidden") } == true
+        },
+        "已停用" to visible.filter { it.enabled in 2..4 },
+        "可恢复" to localRecoverable,
+    )
+    val categoryCountsReady = state.appsRead || state.showingCachedApps
     val showList = state.device != null || state.cachedAppList != null || filter in setOf("已处理", "可恢复")
     val header: @Composable () -> Unit = header@{
         returnHome?.let { QtTextButton("返回电视", onClick = it) }
@@ -170,15 +189,17 @@ import kotlin.math.roundToInt
                     Text("一键换图标", color = QtTint.Purple, fontSize = QtType.Footnote.fontSize, fontWeight = FontWeight.SemiBold)
                 }
             }
-            listOf("全部", "用户", "预装", "已隐藏", "已停用", "可恢复").forEach { item ->
+            categories.forEach { (item, apps) ->
                 val selected = filter == item
+                val count = apps.size.takeIf { categoryCountsReady && (item != "已隐藏" || frame != null) }
+                val label = when (item) { defaultAppFilter -> "用户应用"; "预装" -> "预装应用"; else -> item }
                 Box(
                     Modifier.height(34.dp).clip(CircleShape).background(if (selected) c.accent else c.surface)
                         .clickable(role = Role.Button) { selectFilter(item) }
                         .padding(horizontal = QtSpacing.Related),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(item, color = if (selected) Color.White else c.ink, fontSize = QtType.Footnote.fontSize, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(if (count == null) label else "$label ($count)", color = if (selected) Color.White else c.ink, fontSize = QtType.Footnote.fontSize, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
             Box(
@@ -202,32 +223,14 @@ import kotlin.math.roundToInt
             QtTextButton("查看已处理记录", onClick = { selectFilter("已处理"); sortSheet = false })
         }
     }
-    val changes = state.appChanges.filter { it.deviceKey == state.outcomeDeviceKey && it.user == state.outcomeUser }.distinctBy { it.pkg }
-    val managed = remember(frame?.raw) { frame?.managedApps().orEmpty().associateBy { it.optString("id") } }
     val covers = remember(frame?.raw) { frame?.homeApps().orEmpty().associateBy { it.optString("id") } }
     val available = covers.keys.filter(String::isNotBlank)
     val saved = frame?.list("dock", "gridOrder").orEmpty().filter { it in covers }.distinct()
     val fullOrder = saved + available.filterNot { it in saved }
-    val localRecoverable = changes.filter { change ->
-        change.status == "APPLIED" && change.beforeInstalled && !change.expectedInstalled &&
-            (change.backup != null || change.source == "SYSTEM" && managed[change.pkg]?.optBoolean("recoverable") == true)
-    }
-    val sources = when (filter) {
-        "已处理" -> changes.map { change -> visible.firstOrNull { it.packageName == change.pkg }
+    val sources = if (filter == "已处理") {
+        changes.map { change -> visible.firstOrNull { it.packageName == change.pkg }
             ?: ListedApp(change.pkg, change.source == "SYSTEM", change.label ?: change.backup?.label) }
-        "可恢复" -> localRecoverable
-            .filterNot { change -> visible.any { it.packageName == change.pkg } }
-            .map { ListedApp(it.pkg, it.source == "SYSTEM", it.label ?: it.backup?.label) }
-        else -> visible.filter { item ->
-            when (filter) {
-                "用户" -> !item.system
-                "预装" -> item.system
-                "已隐藏" -> managed[item.packageName]?.let { it.optBoolean("hidden") && !it.optBoolean("childHidden") } == true
-                "已停用" -> item.enabled in 2..4
-                else -> true
-            }
-        }
-    }
+    } else categories[filter] ?: categories.getValue(defaultAppFilter)
     fun display(app: ListedApp) = managed[app.packageName]?.optString("name")?.takeIf(String::isNotBlank) ?: app.label ?: app.packageName
     val query = search.trim()
     val filtered = sources.filter { display(it).contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true) }
@@ -271,9 +274,12 @@ import kotlin.math.roundToInt
                         else -> "此分类暂无应用"
                     }
                     QtEmpty(message, illustration = EmptyIllustration.Apps)
-                    if (filter != "全部") {
+                    if (search.isNotBlank()) {
                         QtGap(QtSpacing.Section)
-                        QtTextButton("查看全部应用") { selectFilter("全部") }
+                        QtTextButton("清除搜索") { search = "" }
+                    } else if (filter != defaultAppFilter && categories.getValue(defaultAppFilter).isNotEmpty()) {
+                        QtGap(QtSpacing.Section)
+                        QtTextButton("查看用户应用") { selectFilter(defaultAppFilter) }
                     }
                 }
             }

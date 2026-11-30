@@ -3,6 +3,7 @@ package home.quiet.mobile.personal
 import home.quiet.mobile.adb.AdbClient
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -54,7 +55,7 @@ data class TvBridgeSession(
     }
 }
 
-/** Immutable snapshot of QuietTV 2.1.1's 34-domain PhoneSettingsState v2 frame. */
+/** Immutable snapshot of the television's PhoneSettingsState v2 frame. */
 data class TvBridgeFrame(
     val raw: String,
     val generation: String,
@@ -73,6 +74,7 @@ data class TvBridgeFrame(
     fun list(domain: String, key: String): List<String> = domain(domain).optJSONArray(key)?.let { arr ->
         (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
     }.orEmpty()
+    fun hasDomain(name: String) = domains.optJSONObject(name) != null
     fun fieldMeta(name: String): JSONObject? = metadata.optJSONObject("fields")?.optJSONObject(name)
     fun fieldDisabledReason(name: String): String? = fieldMeta(name)?.optString("disabledReason")?.takeIf(String::isNotBlank)
     fun fieldOptions(name: String): List<Pair<Any, String>> {
@@ -98,6 +100,7 @@ data class TvBridgeFrame(
         }
     }
     fun wallpapers(): List<JSONObject> = arrayObjects(metadata.optJSONArray("wallpapers"))
+    fun folderApps(): List<JSONObject> = arrayObjects(metadata.optJSONArray("folderApps"))
     fun homeApps(): List<JSONObject> = arrayObjects(metadata.optJSONArray("homeApps"))
     fun managedApps(): List<JSONObject> = arrayObjects(metadata.optJSONArray("apps"))
     fun iconTargets(): List<JSONObject> = arrayObjects(metadata.optJSONObject("iconLibrary")?.optJSONArray("targets"))
@@ -166,6 +169,21 @@ class TvBridgeHttpException(val status: Int, message: String) : IOException(mess
  * HTTP client for QuietTV 2.1.1 PhoneSettingsServer v2.
  * Supports direct LAN HTTP and automatic ADB TCP tunnel fallback (for emulators / NAT / Tailscale).
  */
+internal data class TvBridgeExport(val path: String, val bytes: Long, val session: TvBridgeSession) {
+    companion object {
+        fun fromReceipt(receipt: JSONObject?, domain: String, session: TvBridgeSession): TvBridgeExport? {
+            val result = receipt?.optJSONObject("operation")?.optJSONObject("result") ?: return null
+            val path = result.optString("download").removePrefix("/")
+            val prefix = "api/downloads/$domain/"
+            val ticket = path.removePrefix(prefix)
+            val bytes = result.optLong("bytes")
+            if (domain !in setOf("backup", "diagnostics") || !path.startsWith(prefix) || bytes <= 0 ||
+                !runCatching { UUID.fromString(ticket).toString() == ticket }.getOrDefault(false)) return null
+            return TvBridgeExport("/$path", bytes, session)
+        }
+    }
+}
+
 class TvBridgeClient(
     val session: TvBridgeSession,
     private val adbProvider: () -> AdbClient? = { null },
@@ -318,6 +336,12 @@ class TvBridgeClient(
         return reply.body
     }
 
+    internal fun download(export: TvBridgeExport, target: File, check: () -> Unit) {
+        require(export.session == session) { "电视设置会话已变化，请重新导出" }
+        val reply = request("GET", export.path, check = check, download = target to export.bytes)
+        if (reply.status != 200) throw TvBridgeHttpException(reply.status, "导出文件不可用 (${reply.status})")
+    }
+
     private fun parseError(reply: RawReply, fallback: String): String =
         runCatching { reply.json().optString("message").takeIf(String::isNotBlank) }.getOrNull() ?: fallback
 
@@ -327,11 +351,12 @@ class TvBridgeClient(
         body: ByteArray? = null,
         contentType: String? = null,
         check: () -> Unit = {},
+        download: Pair<File, Long>? = null,
     ): RawReply {
         check()
         if (!forceTunnel) {
             try {
-                return directHttp(method, path, body, contentType, check)
+                return directHttp(method, path, body, contentType, check, download)
             } catch (e: IOException) {
                 if (adbProvider() == null) throw e
                 forceTunnel = true
@@ -339,7 +364,7 @@ class TvBridgeClient(
                 if (method != "GET") throw IOException("电视写入结果待核对，请刷新状态", e)
             }
         }
-        return adbTunnelHttp(method, path, body, contentType, check)
+        return adbTunnelHttp(method, path, body, contentType, check, download)
     }
 
     private fun directHttp(
@@ -348,6 +373,7 @@ class TvBridgeClient(
         body: ByteArray?,
         contentType: String?,
         check: () -> Unit,
+        download: Pair<File, Long>?,
     ): RawReply {
         val url = URL("${session.origin}$path")
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -371,7 +397,12 @@ class TvBridgeClient(
             check()
             val status = conn.responseCode
             val stream = if (status in 200..399) conn.inputStream else (conn.errorStream ?: byteArrayOf().inputStream())
-            val bytes = stream.use { readLimited(it, 16 * 1024 * 1024, check) }
+            val bytes = stream.use {
+                if (download != null && status == 200) {
+                    saveDownload(it, conn.contentLengthLong, download, check)
+                    ByteArray(0)
+                } else readLimited(it, 16 * 1024 * 1024, check)
+            }
             return RawReply(status, bytes, conn.contentType.orEmpty())
         } finally {
             conn.disconnect()
@@ -464,6 +495,7 @@ class TvBridgeClient(
         body: ByteArray?,
         contentType: String?,
         check: () -> Unit,
+        download: Pair<File, Long>?,
     ): RawReply {
         val adb = adbProvider() ?: throw IOException("电视连接不可用，请重新连接")
         val header = buildString {
@@ -484,9 +516,52 @@ class TvBridgeClient(
             adb.openTcp(session.port, session.host).use { stream ->
                 stream.output.write(payload)
                 stream.output.flush()
-                parseHttpResponse(stream.input, 16 * 1024 * 1024, check)
+                if (download == null) parseHttpResponse(stream.input, 16 * 1024 * 1024, check)
+                else receiveTunnelDownload(BufferedInputStream(stream.input), download, check)
             }
         }
+    }
+
+    private fun receiveTunnelDownload(input: InputStream, download: Pair<File, Long>, check: () -> Unit): RawReply {
+        val header = ByteArrayOutputStream()
+        var ending = 0
+        while (ending != 0x0d0a0d0a && header.size() < 32768) {
+            check()
+            val byte = input.read()
+            if (byte < 0) throw IOException("电视下载响应已中断")
+            header.write(byte)
+            ending = (ending shl 8) or byte
+        }
+        if (ending != 0x0d0a0d0a) throw IOException("电视下载响应格式无效")
+        val lines = header.toString(Charsets.ISO_8859_1.name()).split("\r\n")
+        val status = lines.firstOrNull()?.split(' ')?.getOrNull(1)?.toIntOrNull()
+            ?: throw IOException("电视下载状态无效")
+        if (status == 200) {
+            val length = lines.firstNotNullOfOrNull { line ->
+                if (line.substringBefore(':').equals("Content-Length", ignoreCase = true)) {
+                    line.substringAfter(':').trim().toLongOrNull()
+                } else null
+            } ?: -1L
+            saveDownload(input, length, download, check)
+        }
+        return RawReply(status, ByteArray(0), "")
+    }
+
+    private fun saveDownload(input: InputStream, length: Long, download: Pair<File, Long>, check: () -> Unit) {
+        val (target, expected) = download
+        if (length != expected) throw IOException("电视下载长度与导出结果不符")
+        target.outputStream().use { output ->
+            val buffer = ByteArray(64 * 1024)
+            var remaining = expected
+            while (remaining > 0) {
+                check()
+                val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                if (count < 0) throw IOException("电视下载未传完，请重新保存")
+                remaining -= count
+                output.write(buffer, 0, count)
+            }
+        }
+        check()
     }
 
     private fun parseHttpResponse(input: InputStream, maxBody: Int, check: () -> Unit): RawReply {

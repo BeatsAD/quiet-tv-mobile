@@ -48,6 +48,8 @@ private data class AppsReadResult(
     val apps: List<ListedApp>, val message: String?, val profile: FirmwareProfile?,
     val retained: Set<RetainedFunction>, val snapshot: AppListSnapshot?,
 )
+data class BackupRestoreRequest(val id: String, val previousRecord: String)
+
 data class TvBridgeState(
     val status: String = "IDLE",
     val session: TvBridgeSession? = null,
@@ -55,6 +57,7 @@ data class TvBridgeState(
     val message: String = "连接电视后自动读取桌面设置",
     val syncing: Boolean = false,
     val parentRecovery: String? = null,
+    val backupRestore: BackupRestoreRequest? = null,
     val weatherPlaces: List<JSONObject> = emptyList(),
     val aboutDevice: JSONObject? = null,
     val aboutRuntime: JSONObject? = null,
@@ -647,7 +650,10 @@ class AssistantViewModel internal constructor(application: Application, private 
         }
     }
 
-    fun bridgeApply(domain: String, field: String, value: Any, fullRefresh: Boolean = false, onDone: ((JSONObject?) -> Unit)? = null): Job? {
+    fun bridgeApply(
+        domain: String, field: String, value: Any, fullRefresh: Boolean = false,
+        awaitTask: Boolean = false, onDone: ((JSONObject?) -> Unit)? = null,
+    ): Job? {
         if (mutable.value.tvBridge.syncing) return null
         val bridge = tvBridgeClient ?: run { connectTvBridge(); return null }
         val frame = mutable.value.tvBridge.frame ?: run { refreshTvBridge(true); return null }
@@ -665,20 +671,32 @@ class AssistantViewModel internal constructor(application: Application, private 
                     val res = try {
                         bridge.apply(base, domain, field, value, check = ::requireActive)
                     } catch (conflict: TvBridgeHttpException) {
-                        if (conflict.status == 409 && domain !in setOf("power", "apps", "dock", "files", "backup", "memos", "icons", "wallpaper", "movieWall") &&
-                            !(domain == "screensaver" && field in setOf("saverMedia", "builtinMediaVisible"))) {
-                            base = bridge.bootstrap(::requireActive)
-                            bridge.apply(base, domain, field, value, check = ::requireActive)
-                        } else throw conflict
+                        if (conflict.status != 409) throw conflict
+                        base = bridge.bootstrap(::requireActive)
+                        if (awaitTask || domain in setOf("power", "apps", "dock", "files", "backup", "memos", "icons",
+                                "wallpaper", "movieWall", "inputs", "boot", "bootAds", "appFolders", "cache") ||
+                            domain == "screensaver" && field in setOf("saverMedia", "builtinMediaVisible")) {
+                            if (active()) mutable.update { it.copy(tvBridge = it.tvBridge.copy(frame = base)) }
+                            throw conflict
+                        }
+                        bridge.apply(base, domain, field, value, check = ::requireActive)
                     }
-                    val taskId = res.optJSONObject("operation")?.optString("taskId").orEmpty()
-                    if (domain == "icons" && field != "match") {
+                    val operation = res.optJSONObject("operation")
+                    if (operation?.optBoolean("endsConnection") == true && domain == "backup" && field == "restore") {
+                        return@withContext res to null
+                    }
+                    val taskId = operation?.optString("taskId").orEmpty()
+                    if (awaitTask || domain == "icons" && field != "match") {
                         require(taskId.isNotBlank()) { "未收到操作凭据，请重新读取电视状态核对" }
                     }
-                    if (taskId.isNotBlank() && domain in setOf("icons", "wallpaper")) {
+                    if (taskId.isNotBlank() && (awaitTask || domain in setOf("icons", "wallpaper"))) {
                         val finished = withTimeoutOrNull(90_000) {
                             var task = bridge.task(taskId, ::requireActive)
                             while (task.optString("state") in setOf("queued", "running", "ready")) {
+                                val stage = task.optString("message")
+                                if (awaitTask && stage.isNotBlank() && active()) {
+                                    mutable.update { it.copy(tvBridge = it.tvBridge.copy(message = stage)) }
+                                }
                                 delay(600)
                                 task = bridge.task(taskId, ::requireActive)
                             }
@@ -687,10 +705,11 @@ class AssistantViewModel internal constructor(application: Application, private 
                         if (finished.optString("state") != "completed") {
                             throw IOException(finished.optString("message").ifBlank { "操作未完成，请刷新电视状态核对" })
                         }
-                        res.optJSONObject("operation")?.put("message", finished.optString("message"))
+                        operation?.put("message", finished.optString("message"))
+                        finished.optJSONObject("result")?.let { operation?.put("result", it) }
                         if (domain == "wallpaper") bridgeImageCache.evictAll()
                     }
-                    val needsMetadata = fullRefresh || domain in setOf("catalog", "icons", "wallpaper", "apps", "backup", "files") ||
+                    val needsMetadata = fullRefresh || domain in setOf("catalog", "icons", "wallpaper", "apps", "backup", "files", "appFolders") ||
                         (domain == "appearance" && field == "showWatchTv") ||
                         (domain == "screensaver" && field in setOf("saverContent", "saverMedia"))
                     val immediate = if (!needsMetadata && res.optJSONObject("operation") == null &&
@@ -699,9 +718,18 @@ class AssistantViewModel internal constructor(application: Application, private 
                     } else null
                     val next = immediate ?: if (needsMetadata) bridge.bootstrap(::requireActive)
                         else bridge.poll(base, ::requireActive) ?: bridge.bootstrap(::requireActive)
+                    if (domain == "cache") bridgeImageCache.evictAll()
                     res to next
                 }
                 if (!active()) return@launch
+                if (refreshed == null) {
+                    tvBridgeClient = null
+                    bridgeImageCache.evictAll()
+                    val pending = BackupRestoreRequest(value.toString(), frame.domain("backup").optJSONObject("lastRestore")?.toString().orEmpty())
+                    mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "RESTORING", session = null, frame = null,
+                        syncing = false, backupRestore = pending, message = "电视已受理恢复  恢复完成后请重新读取结果")) }
+                    return@launch
+                }
                 val msg = receipt.optJSONObject("operation")?.optString("message").orEmpty().ifBlank { "已同步到电视" }
                 mutable.update { it.copy(tvBridge = it.tvBridge.copy(status = "CONNECTED", frame = refreshed, syncing = false, message = msg),
                     feedback = if (copyingText) "已写入电视剪贴板，请在电视输入框粘贴。" else msg) }
@@ -820,7 +848,7 @@ class AssistantViewModel internal constructor(application: Application, private 
                     result to bridge.bootstrap(::requireActive)
                 }
                 if (!active() || mutable.value.device?.user != bridge.session.androidUser) return@launch
-                if ((kind == "wallpaper" || kind == "icon") && task.optString("state") != "completed") {
+                if (kind in setOf("wallpaper", "icon", "backup") && task.optString("state") != "completed") {
                     throw IOException(task.optString("message").ifBlank { "上传结果待核对" })
                 }
                 val msg = task.optString("message").ifBlank { "上传已完成" }
@@ -836,21 +864,36 @@ class AssistantViewModel internal constructor(application: Application, private 
             }
         }
     }
-    fun bridgeDownload(relativePath: String, destination: Uri, onDone: (String) -> Unit = {}) {
+    internal fun bridgeDownload(export: TvBridgeExport, destination: Uri, onDone: () -> Unit = {}) {
         val bridge = tvBridgeClient ?: return
+        if (bridge.session != export.session || mutable.value.tvBridge.syncing) return
+        fun active() = tvBridgeClient === bridge && mutable.value.tvBridge.session == export.session
+        fun requireActive() { if (!active()) throw CancellationException("电视设置会话已变化") }
         mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = true, message = "正在从电视保存文件…"), error = null) }
         viewModelScope.launch {
+            var temp: File? = null
             try {
                 withContext(Dispatchers.IO) {
-                    val bytes = bridge.fetchBytes(relativePath)
-                    requireNotNull(app.contentResolver.openOutputStream(destination)).use { it.write(bytes) }
+                    requireActive()
+                    if (app.cacheDir.usableSpace < export.bytes) throw IOException("手机空间不足，无法保存这份导出文件")
+                    val file = File.createTempFile("bridge-export-", ".bin", app.cacheDir).also { temp = it }
+                    bridge.download(export, file, ::requireActive)
+                    requireActive()
+                    (app.contentResolver.openOutputStream(destination, "wt") ?: throw IOException("无法写入所选位置")).use { output ->
+                        file.inputStream().use { input -> input.copyTo(output) }
+                    }
                 }
+                if (!active()) return@launch
                 mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = "文件已保存到手机")) }
-                onDone("文件已保存到手机")
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                val msg = e.message ?: "保存未完成"
-                mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = msg), error = msg) }
+                onDone()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (active()) {
+                    val msg = e.message ?: "保存未完成"
+                    mutable.update { it.copy(tvBridge = it.tvBridge.copy(syncing = false, message = msg), error = msg) }
+                }
+            } finally {
+                temp?.delete()
             }
         }
     }

@@ -75,7 +75,7 @@ internal fun MediaLibraryScreen(
                         if (entry.optLong("bytes") > 0) {
                             BridgeImage("/wallpaper/${Uri.encode(id)}", model,
                                 Modifier.size(64.dp, 38.dp).clip(RoundedCornerShape(6.dp)),
-                                revision = entry.optLong("bytes").toString())
+                                revision = entry.optString("posterVersion").ifBlank { entry.optLong("bytes").toString() })
                         } else QtIcon(if (video) Glyph.Video else Glyph.Image)
                     },
                     onClick = {

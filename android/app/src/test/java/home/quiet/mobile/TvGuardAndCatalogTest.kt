@@ -11,30 +11,30 @@ import org.junit.Test
 import java.io.File
 
 class TvGuardAndCatalogTest {
-    @Test fun bundledCatalogVerifies211AndSelectsByAndroidApi() {
+    @Test fun bundledCatalogVerifies214AndSelectsByAndroidApi() {
         val rawDir = File("src/main/res/raw")
         val key = SignedRelease.publicKey(File(rawDir, "quiettv_update_public.der").readBytes())
-        val catalog = SignedRelease.verify(File(rawDir, "quiettv_install_catalog.json").readBytes(), key, 27)
-        assertTrue(catalog.revision >= 27L)
+        val catalog = SignedRelease.verify(File(rawDir, "quiettv_install_catalog.json").readBytes(), key, 30)
+        assertTrue(catalog.revision >= 30L)
 
         val api31 = catalog.select(31, listOf("arm64-v8a"))
         assertEquals(ReleaseStatus.AVAILABLE, api31.status)
-        assertEquals("2.1.1", api31.artifact!!.versionName)
+        assertEquals("2.1.4", api31.artifact!!.versionName)
         assertEquals("standard", api31.artifact!!.compatibility)
-        assertEquals(10481L, api31.artifact!!.code)
+        assertEquals(10532L, api31.artifact!!.code)
         assertTrue(api31.artifact!!.features.isNotEmpty())
 
         val api19 = catalog.select(19, listOf("armeabi-v7a"))
         assertEquals(ReleaseStatus.AVAILABLE, api19.status)
-        assertEquals("2.1.1", api19.artifact!!.versionName)
+        assertEquals("2.1.4", api19.artifact!!.versionName)
         assertEquals("legacy19", api19.artifact!!.compatibility)
-        assertEquals(10483L, api19.artifact!!.code)
+        assertEquals(10534L, api19.artifact!!.code)
 
         val api17 = catalog.select(17, listOf("armeabi-v7a"))
         assertEquals(ReleaseStatus.AVAILABLE, api17.status)
-        assertEquals("2.1.1", api17.artifact!!.versionName)
+        assertEquals("2.1.4", api17.artifact!!.versionName)
         assertEquals("legacy14", api17.artifact!!.compatibility)
-        assertEquals(10482L, api17.artifact!!.code)
+        assertEquals(10533L, api17.artifact!!.code)
     }
 
     @Test fun parseBroadcastReplyAndTvGuardStatus() {
