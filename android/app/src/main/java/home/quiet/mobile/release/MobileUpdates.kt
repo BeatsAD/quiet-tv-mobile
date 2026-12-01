@@ -99,29 +99,59 @@ class MobileUpdates(private val context: Context) {
     }
     fun check(minimumRevision: Long, active: () -> Unit): MobileCatalog {
         val trusted = trust ?: throw IllegalStateException("助手的独立签名发布渠道尚未配置，当前不能确认最新版本")
+        val deadline = System.nanoTime() + 40_000_000_000L
+        val sources = trusted.manifests.flatMap(GithubReleaseMirrors::candidates).distinct()
         var best: MobileCatalog? = null
-        for (url in trusted.manifests) {
+        var received = false
+        for (url in sources) {
             active()
+            if (System.nanoTime() >= deadline) break
             try {
                 val out = ByteArrayOutputStream()
-                request(url, setOf(requireNotNull(URI(url).host)), 262144, active) { bytes, n -> out.write(bytes, 0, n) }
+                val sourceDeadline = minOf(deadline, System.nanoTime() + 7_000_000_000L)
+                request(url, setOf(requireNotNull(URI(url).host)), SignedRelease.MAX_ENVELOPE.toLong(),
+                    sourceDeadline, active) { bytes, n -> out.write(bytes, 0, n) }
+                received = true
                 val catalog = verify(out.toByteArray(), trusted, minimumRevision)
                 if ((best?.revision ?: 0) < catalog.revision) best = catalog
             } catch (_: Exception) { active() }
         }
-        return best ?: throw IllegalStateException("未取得受信且未回退的助手发布清单")
+        return best ?: throw ReleaseSourceUnavailable(
+            if (received) "助手更新清单未通过验签或版本核对，请稍后重试。"
+            else "所有助手更新源均未返回清单，请检查手机网络后重试。"
+        )
     }
     fun download(release: MobileRelease, active: () -> Unit, progress: (Long) -> Unit): File {
         val trusted = trust ?: error("助手发布渠道尚未配置")
         trusted.validateDownload(release.url)
         val dir = File(context.filesDir, "mobile_updates"); check(dir.isDirectory || dir.mkdirs())
         require(dir.usableSpace >= release.bytes * 3 + 64L * 1024 * 1024) { "手机可用空间不足" }
-        val target = File(dir, "assistant-${UUID.randomUUID()}.apk"); var count = 0L
-        FileOutputStream(target).use { out ->
-            request(release.url, trusted.redirectHosts + requireNotNull(URI(release.url).host), release.bytes, active) { b, n -> out.write(b, 0, n); count += n; progress(count) }
-            out.fd.sync()
+        val target = File(dir, "assistant-${UUID.randomUUID()}.apk")
+        var received = false
+        for (url in GithubReleaseMirrors.candidates(release.url)) {
+            active()
+            progress(0)
+            var count = 0L
+            try {
+                val hosts = trusted.redirectHosts + requireNotNull(URI(url).host)
+                FileOutputStream(target).use { out ->
+                    request(url, hosts, release.bytes, System.nanoTime() + 600_000_000_000L, active) { b, n ->
+                        out.write(b, 0, n)
+                        count += n
+                        progress(count)
+                    }
+                    out.fd.sync()
+                }
+                active()
+                received = true
+                validateFile(target, release)
+                return target
+            } catch (_: Exception) { active() }
         }
-        active(); validateFile(target, release); return target
+        throw ReleaseSourceUnavailable(
+            if (received) "助手安装包未通过完整性或身份核对，请稍后重试。"
+            else "助手安装包下载失败，请检查手机网络后重试。"
+        )
     }
     fun validateFile(file: File, release: MobileRelease, currentCode: Long = installedCode()): ApkArtifact {
         require(file.isFile && file.canonicalFile.parentFile == File(context.filesDir, "mobile_updates").canonicalFile) { "更新包不在助手私有更新目录" }
@@ -132,13 +162,19 @@ class MobileUpdates(private val context: Context) {
             actual.minimumSdk == release.minSdk && actual.minimumSdk <= Build.VERSION.SDK_INT && actual.abis.sorted() == release.abis.sorted() && (actual.abis.isEmpty() || actual.abis.any(Build.SUPPORTED_ABIS::contains))) { "助手更新包实际身份与受信清单不一致" }
         return actual
     }
-    private fun request(start: String, hosts: Set<String>, max: Long, active: () -> Unit, chunk: (ByteArray, Int) -> Unit) {
-        var uri = URI(start); val deadline = System.nanoTime() + 600_000_000_000L
+    private fun request(start: String, hosts: Set<String>, max: Long, deadline: Long, active: () -> Unit, chunk: (ByteArray, Int) -> Unit) {
+        var uri = URI(start)
         repeat(5) {
-            active(); require(uri.scheme == "https" && uri.host in hosts && uri.userInfo == null && uri.port in setOf(-1, 443) && uri.fragment == null) { "助手更新跳转地址不受信任" }
+            active()
+            val remaining = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtMost(15_000).toInt()
+            if (remaining <= 0) throw java.net.SocketTimeoutException("助手下载超时")
+            require(GithubReleaseMirrors.redirectAllowed(start, uri, hosts)) { "助手更新跳转地址不受信任" }
             val c = uri.toURL().openConnection() as HttpURLConnection
             try {
-                c.instanceFollowRedirects = false; c.connectTimeout = 8000; c.readTimeout = 15000; c.setRequestProperty("Accept-Encoding", "identity")
+                c.instanceFollowRedirects = false
+                c.connectTimeout = minOf(remaining, 8000)
+                c.readTimeout = remaining
+                c.setRequestProperty("Accept-Encoding", "identity")
                 if (c.responseCode in setOf(301, 302, 303, 307, 308)) uri = uri.resolve(c.getHeaderField("Location") ?: error("更新跳转地址缺失"))
                 else {
                     require(c.responseCode == 200 && c.contentLengthLong <= max) { "更新服务未返回完整内容" }

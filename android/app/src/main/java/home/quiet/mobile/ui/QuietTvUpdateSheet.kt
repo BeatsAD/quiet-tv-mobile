@@ -143,8 +143,7 @@ internal fun QuietTvUpdateSheet(
                 QuietTvUpdatePhase.InstallFailed -> UpdateStatus("更新未完成", Glyph.Warning)
             }
             update.message?.takeIf {
-                phase in setOf(QuietTvUpdatePhase.InvalidApk, QuietTvUpdatePhase.InstallFailed) ||
-                    phase == QuietTvUpdatePhase.CheckFailed && !it.endsWith("电视连接保留。")
+                phase in setOf(QuietTvUpdatePhase.CheckFailed, QuietTvUpdatePhase.InvalidApk, QuietTvUpdatePhase.InstallFailed)
             }?.let {
                 Text(it, color = colors.muted, style = QtType.Footnote, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = QtSpacing.Text))

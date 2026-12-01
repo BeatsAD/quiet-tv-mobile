@@ -193,6 +193,7 @@ class QuietInstallationPhoneTest {
             ui.runOnUiThread { flow.value = flow.value.copy(quietTvUpdate = update.copy(phase = QuietTvUpdatePhase.CheckFailed,
                 message = "安装包来源超时，可重试或选择本地 APK。电视连接保留。")) }
             ui.onNodeWithText("无法检查更新").assertIsDisplayed()
+            ui.onNodeWithText("安装包来源超时，可重试或选择本地 APK。电视连接保留。").assertIsDisplayed()
             ui.onNodeWithText("选择本地 APK").assertIsEnabled()
             ui.onNodeWithText("重试").assertIsEnabled()
             ui.onNodeWithText("目标电视", substring = true).assertDoesNotExist()

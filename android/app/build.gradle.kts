@@ -11,7 +11,7 @@ android {
         applicationId = "home.quiet.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 114
+        versionCode = 115
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
         resValue("string", "app_name", "QuietTV 助手")
@@ -62,6 +62,23 @@ val buildPackageQuery by tasks.registering(Exec::class) {
     outputs.file(layout.buildDirectory.file("packageQuery/assets/package-query.jar"))
 }
 tasks.named("preBuild").configure { dependsOn(buildPackageQuery) }
+val updateTrust = providers.gradleProperty("quietTvMobileUpdateTrustFile").map { file(it) }
+if (updateTrust.isPresent) {
+    val updateResources = layout.buildDirectory.dir("mobileUpdateTrust/res")
+    val generatedTrust = updateResources.map { it.file("raw/mobile_update_trust.json") }
+    val generateMobileUpdateTrust by tasks.registering {
+        inputs.file(updateTrust)
+        outputs.file(generatedTrust)
+        doLast {
+            val source = updateTrust.get()
+            require(source.isFile && source.length() in 1L..32768L) { "手机助手发布信任配置文件缺失或大小无效" }
+            source.copyTo(generatedTrust.get().asFile, overwrite = true)
+        }
+    }
+    android.sourceSets.getByName("release").res.srcDir(updateResources.get().asFile)
+    android.sourceSets.getByName("debug").res.srcDir(updateResources.get().asFile)
+    tasks.named("preBuild").configure { dependsOn(generateMobileUpdateTrust) }
+}
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
     implementation(platform(libs.compose.bom))

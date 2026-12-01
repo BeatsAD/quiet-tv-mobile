@@ -12,27 +12,30 @@ import java.util.UUID
 
 /** Bounded HTTPS requests. Never changes the platform HTTPS trust configuration. */
 class ReleaseRepository(private val context: Context) {
-    private val mirrors = listOf("https://ghfast.top/", "https://gh-proxy.com/", "https://v4.gh-proxy.org/")
     private val raw = "https://raw.githubusercontent.com/BeatsAD/quiet-tv/main/updates/updates-v2.json"
     private val pages = "https://beatsad.github.io/quiet-tv/updates-v2.json"
-    private val trustedHosts = setOf("ghfast.top", "gh-proxy.com", "v4.gh-proxy.org", "raw.githubusercontent.com", "beatsad.github.io", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
+    private val trustedHosts = GithubReleaseMirrors.mirrorHosts + GithubReleaseMirrors.githubHosts +
+        GithubReleaseMirrors.assetHosts + "beatsad.github.io"
     fun catalog(minimumRevision: Long, checkActive: () -> Unit = {}): SignedCatalog {
         val key = context.resources.openRawResource(R.raw.quiettv_update_public).use { SignedRelease.publicKey(it.readBytes()) }
         val deadline = System.nanoTime() + 40_000_000_000L
-        var best: SignedCatalog? = null; var bestBytes: ByteArray? = null; var valid = 0
+        var best: SignedCatalog? = null; var bestBytes: ByteArray? = null; var received = false
         val floor=catalogFloor(minimumRevision)
-        for (url in mirrors.map { it + raw } + listOf(pages, raw)) {
+        for (url in GithubReleaseMirrors.candidates(raw).dropLast(1) + listOf(pages, raw)) {
             checkActive(); if (System.nanoTime() >= deadline) break
             try {
                 val out = ByteArrayOutputStream()
-                request(url, SignedRelease.MAX_ENVELOPE.toLong(), deadline, checkActive) { b, n -> out.write(b, 0, n) }
+                request(url, SignedRelease.MAX_ENVELOPE.toLong(), minOf(deadline, System.nanoTime() + 7_000_000_000L), checkActive) { b, n -> out.write(b, 0, n) }
+                received = true
                 val parsed = SignedRelease.verify(out.toByteArray(), key, floor)
                 if (parsed.revision > (best?.revision ?: 0)) { best = parsed; bestBytes=out.toByteArray() }
-                if (++valid >= 2) break
             } catch (e: Exception) { checkActive() /* invalid/unavailable sources never replace a valid catalog */ }
         }
         checkActive()
-        if(best==null)throw IOException("无法取得受信且未回退的发布清单，请稍后重试或选择本地 APK")
+        if (best == null) throw ReleaseSourceUnavailable(
+            if (received) "电视更新清单未通过验签或版本核对，可重试或选择本地 APK。"
+            else "所有电视更新源均未返回清单，请检查手机网络后重试，或选择本地 APK。"
+        )
         return writeVerifiedCatalog(requireNotNull(bestBytes),minimumRevision)
     }
     private fun bundled(): SignedCatalog = context.resources.openRawResource(R.raw.quiettv_install_catalog).use { input ->
@@ -68,9 +71,11 @@ class ReleaseRepository(private val context: Context) {
         SignedRelease.validateArtifactUrl(artifact.url)
         val dir = File(context.filesDir, "apk_artifacts")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("手机安装包目录无法创建")
-        for (url in mirrors.map { it + artifact.url } + artifact.url) {
+        val target = File(dir, "release-${UUID.randomUUID()}.apk")
+        var received = false
+        for (url in GithubReleaseMirrors.candidates(artifact.url)) {
             checkActive()
-            val target = File(dir, "release-${UUID.randomUUID()}.apk")
+            progress(0L, artifact.bytes)
             try {
                 var count = 0L
                 FileOutputStream(target).use { out ->
@@ -79,11 +84,15 @@ class ReleaseRepository(private val context: Context) {
                     }; out.fd.sync()
                 }
                 checkActive()
+                received = true
                 require(count == artifact.bytes && ApkInspector.sha256(target) == artifact.sha256) { "安装包长度或摘要校验失败" }
                 return target
-            } catch (e: Exception) { checkActive() /* leave the partial private file; never install it */ }
+            } catch (e: Exception) { checkActive() }
         }
-        throw IOException("安装包下载或完整性校验未通过，请重试或选择本地 APK")
+        throw ReleaseSourceUnavailable(
+            if (received) "电视安装包长度或摘要未通过核对，可重试或选择本地 APK。"
+            else "电视安装包下载失败，请检查手机网络后重试，或选择本地 APK。"
+        )
     }
     private fun request(start: String, max: Long, deadline: Long, active: () -> Unit, chunk: (ByteArray, Int) -> Unit) {
         var url = start
@@ -91,10 +100,7 @@ class ReleaseRepository(private val context: Context) {
             active(); val remaining = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtMost(10000).toInt()
             if (remaining <= 0) throw IOException("下载超时")
             val uri = URI(url)
-            require(uri.scheme == "https" && uri.host in trustedHosts && uri.port in setOf(-1, 443) && uri.userInfo == null && uri.fragment == null) { "下载跳转地址不受信任" }
-            if (start.startsWith("https://gh") || start.startsWith("https://v4.")) {
-                if (uri.host in setOf("github.com", "raw.githubusercontent.com")) throw IOException("镜像返回原源地址")
-            }
+            require(GithubReleaseMirrors.redirectAllowed(start, uri, trustedHosts)) { "下载跳转地址不受信任" }
             val connection = uri.toURL().openConnection() as HttpURLConnection
             try {
                 connection.instanceFollowRedirects = false; connection.connectTimeout = remaining; connection.readTimeout = remaining

@@ -38,6 +38,12 @@ cd android
 
 调试签名及随机密码只保存到仓库忽略的`private/`，不复用电视或全局Android调试签名。脚本沿用已有材料，发现缺失不会覆盖或批量清理。将来release交付须另外指定持久交付签名，当前release未配置签名。
 
+### 手机助手独立更新渠道
+
+构建时可用 `-PquietTvMobileUpdateTrustFile=/绝对路径/mobile-update-trust.json` 注入公开信任配置。配置包含 `schemaVersion: 1`、`configured: true`、独立 `keyId` 和 `publicKeySpkiBase64`，以及 `manifestUrls`、`downloadPrefixes`、`redirectHosts`、`minimumRevision`、`channel`。私钥保存在构建目录之外。
+
+手机助手的签名清单发布到公开可读的 HTTPS 分发位置，清单记录手机包名、递增的构建号、APK 签名证书摘要及文件摘要。客户端优先尝试受信的 GitHub 镜像，随后尝试源地址，下载后独立校验。私有源码仓库的 Releases 无法供匿名镜像读取。对外 Pages 只应部署独立 APK 和签名清单。
+
 ## 运行与检查
 
 历史开发包为0.1.0构建59，仅ARM64。修复双HOME声明与短/全组件比较导致的默认桌面误判，保留原配置/恢复流程。Motorola保留数据更新58→59，23项相关JVM、13项手机专项通过，原394条任务、2台设备、41项资料及全部原数据库内容保持。后续不同字节交付包构建号须高于59，电视验证继续暂停，见[默认桌面修复记录](../docs/DEFAULT_HOME_DETECTION_FIX.zh-CN.md)。

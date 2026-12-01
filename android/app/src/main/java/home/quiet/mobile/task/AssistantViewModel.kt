@@ -2222,6 +2222,7 @@ class AssistantViewModel internal constructor(application: Application, private 
     private fun <T> fromInstallSource(work:()->T):T = try { work() }
         catch(e:CancellationException){throw e}
         catch(e:Exception){throw InstallSourceException(when(e){
+            is ReleaseSourceUnavailable -> e.message.orEmpty()
             is ApkValidationException,is IllegalArgumentException -> "安装包或发布信息校验未通过，可选择可信本地 APK。电视连接保留。"
             is SocketTimeoutException -> "安装包来源超时，可重试或选择本地 APK。电视连接保留。"
             else -> "安装包获取失败，请检查网络与手机空间，或选择本地 APK。电视连接保留。"
