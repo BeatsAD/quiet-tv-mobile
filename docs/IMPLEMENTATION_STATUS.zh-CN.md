@@ -1,5 +1,11 @@
 # QuietTV 手机助手原生实施状态
 
+## 2026-12-01 手机助手公开发布（正式构建 117）
+
+- `BeatsAD/quiet-tv-mobile` 已公开。正式 APK 使用 `home.quiet.mobile`，独立于开发版应用身份和签名。APK 和签名清单分别使用独立签名材料，公钥随正式版打包。
+- [构建 117](https://github.com/BeatsAD/quiet-tv-mobile/releases/tag/mobile-v0.1.0-117) 已发布。公开清单位于 `mobile-updates` 分支的 `updates/mobile-v1.json`，修订号 1。GitHub 与三个镜像取得的清单一致。GitHub 和两个镜像完整下载的 APK 与清单中的长度和摘要一致。
+- 5 项定向 JVM 测试通过。正式 APK 已核对签名、ARM64 和 16 KB 对齐。Motorola 的在线检查在当前 VPN 环境未取得清单。通过从 GitHub 匿名下载的同一 APK，已保留正式版数据从 116 覆盖到 117，并确认开发版构建仍为 115。
+
 ## 2026-12-01 手机助手与电视镜像更新（开发构建 115）
 
 - 手机助手和 Quiet TV 的更新校验各用独立信任根。对 GitHub 清单和 APK 先尝试镜像，再尝试原地址，清单采用取得的最高已验证修订。更新失败时区分清单获取、验签和 APK 下载阶段。电视更新浮窗保留重试和本地 APK 入口。
