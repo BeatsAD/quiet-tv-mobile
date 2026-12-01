@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "configured": true,
+  "keyId": "quiettv-mobile-update-1",
+  "publicKeySpkiBase64": "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA80lkgqy1f+IBbon+CLkTJk1bChAhWaBBhuFY5G9JoA/Msr8fx7VT9JERn64rdIFHvl6bz5CpuYrhlEv11qr3iPz3Rnp2bokbNtKoc/qFOwD4GpZwomM/Cg8LRV8wNkq9CiWPfVrIZnSK9mHsj2knjsp0LCtr6DSRASaaQt/hKsMfRv8XO6rTkYUeONd7e2HXnS4lx9KQ4sv2/W9gidrNB/i7ZVbiNbiq7R127hCSUyg3Hkii/dCgRjOuXe45YzVW7SWao2nspSBG3CN607pvHBUfCDwRDZpxXOpbtojyRMk4sR7K7dwGM7ChbOrvFHQgqzkvBLcetoSZc/QiyO99SuCyNYHP2mV0f7JbclhC5Eud9aECvV66Osj03P7P7Rx3nyUCDeVdwQxWJz5LeVfYReV1ZU/LcYNzyCVOlQI1vqTCUSO3LDS956Tl2u1Yy3P/XXgj2xt4sZSYtM3H9xYCysNtIwapSmUG0wPW1gxW/MwWJqNibHOpgAzh7iJZPMRXAgMBAAE=",
+  "manifestUrls": [
+    "https://raw.githubusercontent.com/BeatsAD/quiet-tv-mobile/mobile-updates/updates/mobile-v1.json"
+  ],
+  "downloadPrefixes": [
+    "https://github.com/BeatsAD/quiet-tv-mobile/releases/download/"
+  ],
+  "redirectHosts": [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com"
+  ],
+  "minimumRevision": 1,
+  "channel": "stable"
+}
